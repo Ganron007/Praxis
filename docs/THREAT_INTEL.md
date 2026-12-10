@@ -187,7 +187,7 @@ on the next `praxis intel update` run.
 | `ghsa` | core | `GITHUB_TOKEN` or `GH_TOKEN` *(optional, raises rate limit)* | 12h | GitHub Advisory DB |
 | `kev` | core | — | 24h | CISA Known Exploited Vulnerabilities |
 | `epss` | core | — | 24h | FIRST.org exploit-likelihood scores |
-| `nvd` | core | `NVD_API_KEY` *(optional, faster requests)* | 7d | CVE detail enrichment |
+| `nvd` | core | `NVD_API_KEY` *(optional, faster requests)* | 7d | CVE detail enrichment (KEV-first priority, capped at 500 CVEs, resumable checkpoints; the no-key crawl is rate-limited to ~6s/CVE) |
 | `gitleaks` | core | — | 7d | Gitleaks regex rule set |
 | `threatpack` | core | — (override with `PRAXIS_THREATPACK_URL`) | 7d | Praxis AI attack-vector signature pack — prompt-injection probes, EAA additions, model-gateway allowlists. Bundled seed at `cli/data/threatpacks/latest.json`; a fetch failure degrades to the seed |
 | `snyk` | optional | `SNYK_TOKEN` (+ `SNYK_ORG_ID`) | 12h | Snyk Vulnerability DB |

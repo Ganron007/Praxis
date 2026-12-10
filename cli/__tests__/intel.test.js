@@ -313,3 +313,88 @@ regex = '''ghp_[a-zA-Z0-9]{36}'''
     assert.match(result.rules[0].regex, /AKIA/);
   });
 });
+
+// =============================================================================
+// NVD enrichment crawl (priority order, progress, checkpoints, resume)
+// =============================================================================
+
+describe('NVD enrichment crawl', async () => {
+  before(() => { redirectHome(); mockFetch(); });
+  after(() => { restoreHome(); restoreFetch(); });
+
+  const nvdBody = (id) => ({
+    vulnerabilities: [{
+      cve: {
+        id,
+        published: '2024-01-01T00:00:00.000',
+        lastModified: '2024-01-02T00:00:00.000',
+        descriptions: [{ lang: 'en', value: 'desc' }],
+        metrics: {},
+        references: [],
+        weaknesses: [],
+      },
+    }],
+  });
+
+  function mockNvd() {
+    const requested = [];
+    fetchHandlers = [{
+      match: (url) => String(url).includes('services.nvd.nist.gov'),
+      response: (url) => {
+        const id = new URL(url).searchParams.get('cveId');
+        requested.push(id);
+        return jsonResponse(nvdBody(id));
+      },
+    }];
+    return requested;
+  }
+
+  it('collectCves prioritizes KEV, then GHSA, then OSV', async () => {
+    const intel = await import('../utils/intel/index.js');
+    const results = [
+      { name: 'osv', ok: true, payload: { records: [{ cves: ['CVE-1', 'CVE-2'] }] } },
+      { name: 'ghsa', ok: true, payload: { advisories: [{ cveId: 'CVE-3' }] } },
+      { name: 'kev', ok: true, payload: { entries: [{ cve: 'CVE-9' }, { cve: 'CVE-2' }] } },
+    ];
+    assert.deepEqual(intel.collectCves(results), ['CVE-9', 'CVE-2', 'CVE-3', 'CVE-1']);
+  });
+
+  it('emits progress and partial checkpoints, and finishes complete', async () => {
+    const requested = mockNvd();
+    const nvd = await import('../utils/intel/sources/nvd.js');
+    const cves = Array.from({ length: 60 }, (_, i) => `CVE-2024-${1000 + i}`);
+    const progress = [];
+    const checkpoints = [];
+    const result = await nvd.fetchAll({
+      cveList: cves,
+      delayMs: 0,
+      onProgress: (p) => progress.push(p),
+      onCheckpoint: (p) => checkpoints.push(p),
+    });
+    assert.equal(result.complete, true);
+    assert.equal(result.fetchedCount, 60);
+    assert.equal(result.requestedCount, 60);
+    assert.equal(requested.length, 60);
+    assert.deepEqual(progress[0], { fetched: 10, total: 60 });
+    assert.ok(checkpoints.length >= 1, 'expected at least one checkpoint');
+    assert.equal(checkpoints[0].complete, false);
+    assert.equal(checkpoints[0].requestedCount, 60);
+    assert.ok(checkpoints[0].fetchedCount >= 50);
+    assert.equal(Object.keys(checkpoints[0].details).length, checkpoints[0].fetchedCount);
+  });
+
+  it('resumes from existingDetails without re-requesting fetched CVEs', async () => {
+    const requested = mockNvd();
+    const nvd = await import('../utils/intel/sources/nvd.js');
+    const existing = { 'CVE-2024-1000': { id: 'CVE-2024-1000', descriptions: ['cached'] } };
+    const result = await nvd.fetchAll({
+      cveList: ['CVE-2024-1000', 'CVE-2024-1001'],
+      existingDetails: existing,
+      delayMs: 0,
+    });
+    assert.deepEqual(requested, ['CVE-2024-1001']);
+    assert.equal(result.fetchedCount, 2);
+    assert.equal(result.details['CVE-2024-1000'].descriptions[0], 'cached');
+    assert.equal(result.complete, true);
+  });
+});

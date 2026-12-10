@@ -19,48 +19,72 @@ export const description = 'NVD 2.0 — CVE detail enrichment (NIST)';
 
 /**
  * Bulk cache build: enrich a list of CVE IDs (typically pulled from KEV +
- * OSV during merge). Returns { details: { CVE-YYYY-NNNN: {...} } }.
+ * GHSA + OSV during merge, in that priority order). Returns
+ * { details: { CVE-YYYY-NNNN: {...} }, complete: true, ... }.
  *
  * Respects NVD's 6 req / 30s no-key limit (we sleep 6s between requests).
- * With NVD_API_KEY in env, drops to 600ms.
+ * With NVD_API_KEY in env, drops to 600ms. Without a key the capped crawl
+ * takes a long time, so callers may seed `existingDetails` to resume an
+ * interrupted run and receive `onProgress` / `onCheckpoint` callbacks —
+ * checkpoints carry `complete: false` and must not be treated as fresh.
  */
-export async function fetchAll({ cveList = [] } = {}) {
+export async function fetchAll({ cveList = [], existingDetails = {}, onProgress, onCheckpoint, delayMs: delayOverride } = {}) {
   const apiKey = process.env.NVD_API_KEY;
-  const delayMs = apiKey ? 600 : 6000;
+  const delayMs = delayOverride ?? (apiKey ? 600 : 6000);
   const headers = apiKey ? { apiKey } : {};
-  const details = {};
 
-  // Cap to avoid an unbounded job. Caller can pass a smaller list.
+  // Cap to avoid an unbounded job. Caller orders the list by priority
+  // (KEV-exploited first) so the cap keeps the highest-value CVEs.
   const targets = cveList.slice(0, 500);
-  let lastError = null;
 
+  // Resume support: details fetched by an interrupted earlier run are
+  // reused instead of re-requested (each request costs a rate-limit slot).
+  const details = {};
   for (const cve of targets) {
-    try {
-      const res = await fetchJson(`${BASE}?cveId=${encodeURIComponent(cve)}`, { headers });
-      const item = res.vulnerabilities?.[0]?.cve;
-      if (!item) continue;
-      details[cve] = {
-        id: item.id,
-        published: item.published,
-        lastModified: item.lastModified,
-        descriptions: (item.descriptions || []).filter(d => d.lang === 'en').map(d => d.value),
-        cvss: extractCvss(item.metrics),
-        references: (item.references || []).slice(0, 5).map(r => r.url),
-        weaknesses: (item.weaknesses || []).flatMap(w => (w.description || []).map(d => d.value)),
-      };
-    } catch (err) {
-      lastError = err.message;
-    }
-    await sleep(delayMs);
+    if (existingDetails[cve]) details[cve] = existingDetails[cve];
   }
 
-  return {
+  let lastError = null;
+  let completed = 0;
+  const snapshot = (complete) => ({
     fetchedCount: Object.keys(details).length,
     requestedCount: targets.length,
     apiKeyUsed: !!apiKey,
     lastError,
-    details,
-  };
+    complete,
+    details: { ...details },
+  });
+
+  for (const cve of targets) {
+    completed++;
+    if (!details[cve]) {
+      try {
+        const res = await fetchJson(`${BASE}?cveId=${encodeURIComponent(cve)}`, { headers });
+        const item = res.vulnerabilities?.[0]?.cve;
+        if (item) {
+          details[cve] = {
+            id: item.id,
+            published: item.published,
+            lastModified: item.lastModified,
+            descriptions: (item.descriptions || []).filter(d => d.lang === 'en').map(d => d.value),
+            cvss: extractCvss(item.metrics),
+            references: (item.references || []).slice(0, 5).map(r => r.url),
+            weaknesses: (item.weaknesses || []).flatMap(w => (w.description || []).map(d => d.value)),
+          };
+        }
+      } catch (err) {
+        lastError = err.message;
+      }
+      await sleep(delayMs);
+    }
+    // The no-key crawl takes minutes-to-an-hour; report progress and let
+    // the caller checkpoint partial results so an interrupted run keeps
+    // what it fetched instead of restarting (or appearing hung).
+    if (onProgress && completed % 10 === 0) onProgress({ fetched: completed, total: targets.length });
+    if (onCheckpoint && completed % 50 === 0) onCheckpoint(snapshot(false));
+  }
+
+  return snapshot(true);
 }
 
 function extractCvss(metrics) {

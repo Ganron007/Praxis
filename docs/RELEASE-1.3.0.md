@@ -57,7 +57,7 @@ shim scheduled for removal at the next major version.
 
 ## Validation and limitations
 
-Release validation covers the full CLI test suite (669 tests), lint with zero
+Release validation covers the full CLI test suite (672 tests), lint with zero
 warnings, scan determinism (0% drift; 117 distinct identities across 175 raw
 findings on this repo), a zero-critical self-scan, the VS Code extension
 compile + tests (1.1.0), and installed-package smoke tests (redaction +

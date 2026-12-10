@@ -64,6 +64,9 @@ export async function updateIntelCommand(options = {}) {
         case 'error':
           console.log(chalk.red(`    ${pad}  error`) + chalk.gray(` (${message})`));
           break;
+        case 'progress':
+          console.log(chalk.gray(`    ${pad}  ${message}`));
+          break;
       }
     },
   });
