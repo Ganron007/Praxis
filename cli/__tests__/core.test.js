@@ -740,6 +740,18 @@ describe('architecture diagram', async () => {
       `diagram must state the real exportable rule count (${rules.length})`);
   });
 
+  it('states the real verification-ladder tier count', () => {
+    const agentFixPath = path.join(path.dirname(svgPath), '..', 'cli', 'commands', 'agent-fix.js');
+    const agentFix = fs.readFileSync(agentFixPath, 'utf8');
+    const ladder = agentFix.match(/Tier \d\s+(build\/lint|test suite|re-scan)/g) || [];
+    assert.ok(ladder.length >= 3, `expected the VERIFY ladder tiers in agent-fix.js, found ${ladder.length}`);
+    const tiers = ladder.length;
+    assert.ok(visible.some(t => t.includes(`${tiers}-TIER EXECUTABLE VERIFICATION LADDER`)),
+      `diagram must state the real ${tiers}-tier verification ladder`);
+    assert.ok(!visible.some(t => t.includes(`Tier ${tiers + 1} (`)),
+      `diagram invents a Tier ${tiers + 1} oracle that does not exist in agent-fix.js`);
+  });
+
   it('mentions the surfaces that were previously missing', () => {
     for (const needle of ['praxis web', 'praxis rules export', 'security-severity', 'fingerprint']) {
       assert.ok(visible.some(t => t.includes(needle)), `diagram omits "${needle}"`);
