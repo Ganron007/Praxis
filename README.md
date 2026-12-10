@@ -148,7 +148,6 @@ The export manifest identifies pattern rules and explains limitations for AST/ta
 
 - [Usage guide](docs/USAGE.md): commands, options, configuration, and reports
 - [1.3.0 release notes](docs/RELEASE-1.3.0.md): AI/LLM/ML core alignment, standards depth, and targeted SAST
-- [1.2.4 release notes](docs/RELEASE-1.2.4.md): fixes and validation
 - [Release procedure](docs/RELEASING.md): versioning, gates, tags, and npm handoff
 - [Threat intelligence](docs/THREAT_INTEL.md): sources, caching, and freshness
 - [Third-party notices](docs/THIRD_PARTY_NOTICES.md): vendored data attribution
