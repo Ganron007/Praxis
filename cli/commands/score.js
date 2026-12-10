@@ -337,13 +337,13 @@ function printScore(score, grade, ctx) {
     console.log();
     const actions = [];
     if (Object.values(ctx.secretCounts).some(n => n > 0)) {
-      actions.push(chalk.white('  npx praxis-sec agent .') + chalk.gray('     # AI audit: classify + auto-fix secrets'));
+      actions.push(chalk.white('  npx praxis-sec fix quick .') + chalk.gray(' # Auto-fix exposed secrets (rewrites source + writes .env)'));
     }
     if (Object.values(ctx.vulnCounts).some(n => n > 0)) {
-      actions.push(chalk.white('  npx praxis-sec agent .') + chalk.gray('     # AI audit: classify + fix suggestions'));
+      actions.push(chalk.white('  npx praxis-sec fix .') + chalk.gray('      # LLM-guided fixes: scan → plan → diff → verify'));
     }
     if (ctx.runDeps && Object.values(ctx.depCounts).some(n => n > 0) && ctx.pm) {
-      actions.push(chalk.white(`  npx praxis-sec deps .`) + chalk.gray('      # See full dependency CVE details'));
+      actions.push(chalk.white(`  npx praxis-sec intel deps .`) + chalk.gray(' # See full dependency CVE details'));
     }
     if (actions.length > 0) {
       console.log(chalk.gray('  Fix issues:'));

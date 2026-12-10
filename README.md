@@ -88,7 +88,7 @@ praxis hooks      install | remove | status for Claude Code hooks
 
 Full-scan JSON exposes `scanComplete`, `scanErrors`, and `dependencyAudit`. An incomplete scan exits unsuccessfully and cannot verify a fix. A deliberately skipped dependency audit is reported as `skipped`; it provides no dependency assurance.
 
-A normal full scan can exit successfully while reporting findings. Use `scan ci` or `--fail-below` to enforce a gate. A score summarizes detected findings; it does not establish that a project is secure or compliant. Review evidence, false positives, exclusions, and enabled checks.
+A normal full scan can exit successfully while reporting findings. Use `scan ci` or `--fail-below` to enforce a gate. `scan ai` additionally exits non-zero when its score is below 75 or the scan is incomplete. A score summarizes detected findings; it does not establish that a project is secure or compliant. Review evidence, false positives, exclusions, and enabled checks.
 
 ## LLM configuration
 

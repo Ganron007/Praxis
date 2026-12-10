@@ -6,7 +6,7 @@
  * --swarm sends the entire task to Kimi K2.6 and lets its native
  * 300-agent swarm handle parallel analysis.
  *
- * Each of Praxis's 23 attack classes is assigned as an explicit
+ * Each of Praxis's 28 attack classes is assigned as an explicit
  * sub-agent role. K2.6 fans out, each sub-agent scans for its class,
  * and results are returned as a consolidated findings array.
  *
@@ -14,8 +14,8 @@
  * HTML reports, and CI exit codes work unchanged.
  *
  * USAGE:
- *   npx praxis-sec red-team . --swarm
- *   npx praxis-sec red-team . --swarm --provider kimi
+ *   npx praxis-sec scan ai . --swarm
+ *   npx praxis-sec scan ai . --swarm --provider kimi
  */
 
 import fs from 'fs';
