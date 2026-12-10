@@ -158,7 +158,7 @@ export async function doctorCommand() {
   // 10. Version check
   pass(`praxis v${PACKAGE_VERSION}`);
   try {
-    const latest = execFileSync('npm', ['view', 'praxis', 'version'], {
+    const latest = execFileSync('npm', ['view', 'praxis-sec', 'version'], {
       encoding: 'utf-8', timeout: 5000, shell: true,
     }).trim();
     if (latest && latest !== PACKAGE_VERSION && isNewerVersion(latest, PACKAGE_VERSION)) {

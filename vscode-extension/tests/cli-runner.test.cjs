@@ -124,3 +124,47 @@ test('default npx receives literal argv and forbids automatic package installati
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('PraxisCodeActionProvider inserts allowlisted language comments and skips json/css/duplicates', () => {
+  let codeActionProvider;
+  const disposable = { dispose() {} };
+  const makeDoc = (languageId, lines) => ({
+    uri: { fsPath: `/ws/file.${languageId}` },
+    languageId,
+    lineCount: lines.length,
+    lineAt: idx => ({ text: lines[idx], range: { end: { line: idx, character: lines[idx].length } } }),
+  });
+
+  const diag = { source: 'Praxis', code: 'TEST_RULE', range: { start: { line: 0 }, intersection: () => true } };
+  const vscode = {
+    languages: {
+      createDiagnosticCollection: () => ({ ...disposable, set() {}, delete() {}, clear() {} }),
+      registerCodeActionsProvider: (_sel, provider) => { codeActionProvider = provider; return disposable; },
+      getDiagnostics: () => [diag],
+    },
+    window: { createStatusBarItem: () => ({ ...disposable, show() {} }) },
+    commands: { registerCommand: () => disposable },
+    workspace: { getConfiguration: () => ({ get: () => undefined }), onDidSaveTextDocument: () => disposable },
+    StatusBarAlignment: { Left: 1 },
+    DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2 },
+    CodeActionKind: { QuickFix: 'quickfix' },
+    CodeAction: class { constructor(title, kind) { this.title = title; this.kind = kind; } },
+    WorkspaceEdit: class { constructor() { this.inserts = []; } insert(uri, pos, text) { this.inserts.push({ uri, pos, text }); } },
+  };
+
+  const moduleExports = {};
+  const source = fs.readFileSync(path.join(__dirname, '../out/extension.js'), 'utf8');
+  vm.runInNewContext(source, {
+    exports: moduleExports,
+    require: name => name === 'vscode' ? vscode : name === './cli-runner' ? { runCli: async () => ({ stdout: '{}' }) } : require(name === './report-utils' ? '../out/report-utils.js' : name),
+  });
+  moduleExports.activate({ subscriptions: [] });
+
+  assert.equal(codeActionProvider.provideCodeActions(makeDoc('python', ['x = 1']), diag.range)[0].edit.inserts[0].text, ' # praxis-ignore');
+  assert.equal(codeActionProvider.provideCodeActions(makeDoc('sql', ['SELECT *']), diag.range)[0].edit.inserts[0].text, ' -- praxis-ignore');
+  assert.equal(codeActionProvider.provideCodeActions(makeDoc('javascript', ['eval(x)']), diag.range)[0].edit.inserts[0].text, ' // praxis-ignore');
+  assert.equal(codeActionProvider.provideCodeActions(makeDoc('html', ['<div>']), diag.range)[0].edit.inserts[0].text, ' <!-- praxis-ignore -->');
+  assert.equal(codeActionProvider.provideCodeActions(makeDoc('json', ['{"a":1}']), diag.range).length, 0);
+  assert.equal(codeActionProvider.provideCodeActions(makeDoc('css', ['body{}']), diag.range).length, 0);
+  assert.equal(codeActionProvider.provideCodeActions(makeDoc('javascript', ['eval(x) // praxis-ignore']), diag.range).length, 0);
+});

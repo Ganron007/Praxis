@@ -27,15 +27,15 @@ names below in the loaded session.
 
 | Skill | Purpose |
 | --- | --- |
-| `/praxis` | Full static audit and prioritized findings |
-| `/praxis-scan` | Fast secret/pattern scan |
-| `/praxis-score` | Score summary and its limitations |
-| `/praxis-red-team` | Static adversarial scanner pack |
-| `/praxis-baseline` | Review and manage accepted findings |
-| `/praxis-fix` | Preview deterministic fixes, apply authorized changes, verify |
-| `/praxis-deep` | Optional provider-backed analysis |
-| `/praxis-ci` | Severity/score gates and CI examples |
-| `/praxis-hooks` | Install, inspect, or remove Claude Code hooks |
+| `/praxis:praxis` | Full static audit and prioritized findings |
+| `/praxis:praxis-scan` | Fast secret/pattern scan |
+| `/praxis:praxis-score` | Score summary and its limitations |
+| `/praxis:praxis-scan-ai` | Static AI/LLM/ML scanner pack (`praxis scan ai`) |
+| `/praxis:praxis-baseline` | Review and manage accepted findings |
+| `/praxis:praxis-fix` | Preview deterministic fixes, apply authorized changes, verify |
+| `/praxis:praxis-deep` | Optional provider-backed analysis |
+| `/praxis:praxis-ci` | Severity/score gates and CI examples |
+| `/praxis:praxis-hooks` | Install, inspect, or remove Claude Code hooks |
 
 ## Interpreting results
 

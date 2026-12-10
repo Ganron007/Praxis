@@ -4,9 +4,12 @@
  * Praxis CLI
  * ==========
  *
- * Canonical entry point. The 38 legacy `praxis` commands are reorganized
- * into six verb-led groups so a new user reading `--help` builds an accurate
- * mental model in 30 seconds:
+ * Canonical entry point. Commands are organized into eight verb-led groups
+ * (`scan`, `fix`, `agents`, `intel`, `report`, `project`, `rules`, `web`)
+ * plus top-level shortcuts (`vibe`, `score`, `hooks`, and no-arg REPL;
+ * `redteam <endpoint>` is a deprecated hidden compatibility shim — live
+ * runtime testing belongs in RedStrike), with legacy flat aliases kept for
+ * backward compatibility:
  *
  *   praxis scan       run security scans
  *   praxis fix        apply remediations
@@ -26,8 +29,10 @@
 
 import { program } from 'commander';
 import chalk from 'chalk';
+import fs from 'fs';
 import { fileURLToPath } from 'url';
-import { dirname, resolve } from 'path';
+import path, { dirname, resolve } from 'path';
+import { resolveScanDirs, resolveReportFilePath } from '../core/results-dir.js';
 
 import { printBanner, TAGLINE, SUBTITLE } from '../core/branding.js';
 import { toolVersion } from '../core/version.js';
@@ -91,6 +96,20 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const VERSION = toolVersion();
 
+function parseIntArg(flagName) {
+  return (value) => {
+    const parsed = Number.parseInt(value, 10);
+    if (!Number.isFinite(parsed) || String(parsed) !== String(value).trim()) {
+      throw new Error(`Invalid integer value for ${flagName}: "${value}"`);
+    }
+    return parsed;
+  };
+}
+
+function collectHeader(value, previous = []) {
+  return previous.concat([value]);
+}
+
 program
   .name('praxis')
   .description(`${TAGLINE} ${SUBTITLE}`)
@@ -129,30 +148,37 @@ scan
   .option('--sarif', 'Output results in SARIF format')
   .option('--csv', 'Output results as CSV')
   .option('--md', 'Output results as Markdown')
-  .option('--html [file]', 'HTML report path (default: praxis-report.html)')
+  .option('--html [file]', 'HTML report path (default: <results-dir>/praxis-report.html)')
   .option('--html-dir [dir]', 'Generate granular multi-page report suite in directory')
+  .option('--out-dir <dir>', 'Report/scan-results output directory (target repo stays untouched)')
+  .option('--results-dir <dir>', 'Alias for --out-dir')
   .option('--compare', 'Show detailed comparison with last scan')
-  .option('--timeout <ms>', 'Per-agent timeout in milliseconds (default: 30000)', parseInt)
+  .option('--timeout <ms>', 'Per-agent timeout in milliseconds (default: 30000)', parseIntArg('--timeout'))
   .option('--no-deps', 'Skip dependency audit')
   .option('--no-ai', 'Skip AI classification')
+  .option('--ai-limit <n>', 'Max uncached findings to send to AI classification (default: 100)', parseIntArg('--ai-limit'))
+  .option('--keep-ai-fp', 'Keep findings marked FALSE_POSITIVE by AI in scored output and SARIF')
+  .option('--exclude-tests', 'Exclude test files and fixture directories from scan scope')
   .option('--no-cache', 'Force full rescan')
   .option('--baseline', 'Only show findings not in the baseline')
   .option('--pdf [file]', 'Generate PDF report (requires Chrome/Chromium)')
   .option('--deep', 'LLM-powered taint analysis for critical/high findings')
+  .option('--review', 'LLM whole-file review for AI orchestration, RAG, MCP, and authz modules')
+  .option('--review-limit <n>', 'Max files sent to whole-file LLM review (default: 6)', parseIntArg('--review-limit'))
   .option('--think', 'Enable extended thinking mode')
   .option('--local', 'Use local Ollama model for deep analysis')
   .option('--model <model>', 'LLM model for deep/AI analysis')
   .option('--provider <name>', 'LLM provider')
   .option('--base-url <url>', 'Custom OpenAI-compatible endpoint')
-  .option('--budget <cents>', 'Max spend in cents for deep analysis (default: 50)', parseInt)
+  .option('--budget <cents>', 'Max spend in cents for deep analysis (default: 50)', parseIntArg('--budget'))
   .option('--verify', 'Check if leaked secrets are still active')
   .option('--include-legal', 'Also run the legal risk scan')
-  .option('--agentic [iterations]', 'Agentic scan→fix→verify loop', (v) => v ? parseInt(v) : true)
-  .option('--agentic-target <score>', 'Target security score for agentic loop', parseInt)
+  .option('--agentic [iterations]', 'Annotate findings with praxis-ignore review comments and re-scan (applies no code fixes)', (v) => v === undefined ? true : parseIntArg('--agentic')(v))
+  .option('--agentic-target <score>', 'Target security score for agentic loop', parseIntArg('--agentic-target'))
   .option('--hermes-only', 'Run only Hermes-relevant agents')
   .option('--fail-below <threshold>', 'Exit 1 if score is below threshold')
   .option('-b, --branch <name>', 'Git branch or tag to scan (when target is a Git URL)')
-  .option('--depth <n>', 'Git clone depth (default: 1 for shallow clone, 0 for full history)', parseInt)
+  .option('--depth <n>', 'Git clone depth (default: 1 for shallow clone, 0 for full history)', parseIntArg('--depth'))
   .option('--git-token <token>', 'Auth token for private Git repositories (or set PRAXIS_GIT_TOKEN / GITHUB_TOKEN)')
   .option('--git-history', 'Include Git commit history secret scanning')
   .option('--keep-clone', 'Keep cloned repository on disk after scan instead of deleting')
@@ -164,7 +190,7 @@ scan
   .command('git <url>')
   .description('Direct remote Git repository audit: clone to secure temp workspace and scan')
   .option('-b, --branch <name>', 'Git branch or tag to clone and scan')
-  .option('--depth <n>', 'Git clone depth (default: 1 for shallow clone)', parseInt)
+  .option('--depth <n>', 'Git clone depth (default: 1 for shallow clone)', parseIntArg('--depth'))
   .option('--git-token <token>', 'Auth token for private repositories (or set PRAXIS_GIT_TOKEN / GITHUB_TOKEN)')
   .option('--git-history', 'Include Git commit history secret scanning')
   .option('--keep-clone', 'Keep cloned repository on disk after scan')
@@ -173,10 +199,18 @@ scan
   .option('--sarif', 'Output results in SARIF format')
   .option('--csv', 'Output results as CSV')
   .option('--md', 'Output results as Markdown')
-  .option('--html [file]', 'HTML report path (default: praxis-report.html)')
+  .option('--html [file]', 'HTML report path (default: <results-dir>/praxis-report.html)')
+  .option('--out-dir <dir>', 'Report/scan-results output directory')
+  .option('--results-dir <dir>', 'Alias for --out-dir')
   .option('--no-deps', 'Skip dependency audit')
   .option('--no-ai', 'Skip AI classification')
+  .option('--no-cache', 'Force full rescan')
+  .option('--ai-limit <n>', 'Max uncached findings to send to AI classification (default: 100)', parseIntArg('--ai-limit'))
+  .option('--keep-ai-fp', 'Keep findings marked FALSE_POSITIVE by AI in scored output and SARIF')
+  .option('--exclude-tests', 'Exclude test files and fixture directories from scan scope')
   .option('--deep', 'LLM-powered taint analysis for critical/high findings')
+  .option('--review', 'LLM whole-file review for AI orchestration, RAG, MCP, and authz modules')
+  .option('--review-limit <n>', 'Max files sent to whole-file LLM review (default: 6)', parseIntArg('--review-limit'))
   .option('-v, --verbose', 'Verbose output')
   .action((url, opts) => auditCommand(url, opts));
 
@@ -184,14 +218,27 @@ scan
   .command('repo <url>')
   .description('Alias for "praxis scan git <url>"')
   .option('-b, --branch <name>', 'Git branch or tag to clone and scan')
-  .option('--depth <n>', 'Git clone depth (default: 1)', parseInt)
+  .option('--depth <n>', 'Git clone depth (default: 1)', parseIntArg('--depth'))
   .option('--git-token <token>', 'Auth token for private repositories')
   .option('--git-history', 'Include Git commit history secret scanning')
   .option('--keep-clone', 'Keep cloned repository on disk after scan')
+  .option('--submodules', 'Recursively clone Git submodules')
   .option('--json', 'Output results as JSON')
   .option('--sarif', 'Output results in SARIF format')
-  .option('--html [file]', 'HTML report path (default: praxis-report.html)')
+  .option('--csv', 'Output results as CSV')
+  .option('--md', 'Output results as Markdown')
+  .option('--html [file]', 'HTML report path (default: <results-dir>/praxis-report.html)')
+  .option('--out-dir <dir>', 'Report/scan-results output directory')
+  .option('--results-dir <dir>', 'Alias for --out-dir')
   .option('--no-deps', 'Skip dependency audit')
+  .option('--no-ai', 'Skip AI classification')
+  .option('--no-cache', 'Force full rescan')
+  .option('--ai-limit <n>', 'Max uncached findings to send to AI classification (default: 100)', parseIntArg('--ai-limit'))
+  .option('--keep-ai-fp', 'Keep findings marked FALSE_POSITIVE by AI in scored output and SARIF')
+  .option('--exclude-tests', 'Exclude test files and fixture directories from scan scope')
+  .option('--deep', 'LLM-powered taint analysis for critical/high findings')
+  .option('--review', 'LLM whole-file review for AI orchestration, RAG, MCP, and authz modules')
+  .option('--review-limit <n>', 'Max files sent to whole-file LLM review (default: 6)', parseIntArg('--review-limit'))
   .option('-v, --verbose', 'Verbose output')
   .action((url, opts) => auditCommand(url, opts));
 
@@ -202,10 +249,12 @@ scan
   .option('--no-color', 'Disable colored output')
   .option('--json', 'Output results as JSON')
   .option('--sarif', 'Output results in SARIF format')
+  .option('--out-dir <dir>', 'Scan-results output directory (target repo stays untouched)')
+  .option('--results-dir <dir>', 'Alias for --out-dir')
   .option('--include-tests', 'Also scan test files')
   .option('--no-cache', 'Force full rescan')
   .option('-b, --branch <name>', 'Git branch or tag to scan (when target is a Git URL)')
-  .option('--depth <n>', 'Git clone depth (default: 1)', parseInt)
+  .option('--depth <n>', 'Git clone depth (default: 1)', parseIntArg('--depth'))
   .option('--git-token <token>', 'Auth token for private Git repositories')
   .option('--keep-clone', 'Keep cloned repository on disk after scan')
   .action(scanCommand);
@@ -216,7 +265,7 @@ scan
   .option('--staged', 'Scan only staged changes')
   .option('--json', 'Output results as JSON')
   .option('-p, --path <path>', 'Project path (default: cwd)')
-  .option('--timeout <ms>', 'Per-agent timeout in milliseconds', parseInt)
+  .option('--timeout <ms>', 'Per-agent timeout in milliseconds', parseIntArg('--timeout'))
   .action(diffCommand);
 
 scan
@@ -226,23 +275,30 @@ scan
   .action(envAuditCommand);
 
 scan
-  .command('redteam [path]')
-  .description('28 agents in parallel — adversarial scan of 80+ attack classes')
+  .command('ai [path]')
+  .alias('redteam')
+  .description('AI/LLM/ML & agentic static risk assessment pack (28 agents)')
   .option('--agents <list>', 'Comma-separated list of agents to run')
   .option('--json', 'Output results as JSON')
   .option('--sarif', 'Output results in SARIF format')
   .option('--html [file]', 'Generate HTML security report')
   .option('--sbom [file]', 'Generate CycloneDX SBOM')
+  .option('--out-dir <dir>', 'Report/scan-results output directory (target repo stays untouched)')
+  .option('--results-dir <dir>', 'Alias for --out-dir')
   .option('--no-deps', 'Skip dependency audit')
   .option('--no-ai', 'Skip AI classification')
+  .option('--ai-limit <n>', 'Max findings to send to AI classification, severity-prioritized (default: 100)', parseIntArg('--ai-limit'))
+  .option('--keep-ai-fp', 'Keep findings marked FALSE_POSITIVE by AI in scored output')
   .option('--deep', 'LLM-powered taint analysis')
-  .option('--swarm', 'AI swarm mode — 23 parallel agents via DeepSeek/Kimi')
+  .option('--review', 'LLM whole-file review for AI orchestration, RAG, MCP, and authz modules')
+  .option('--review-limit <n>', 'Max files sent to whole-file LLM review (default: 6)', parseIntArg('--review-limit'))
+  .option('--swarm', 'AI swarm mode — parallel agents via DeepSeek/Kimi')
   .option('--think', 'Enable extended thinking mode')
   .option('--local', 'Use local Ollama model')
   .option('--model <model>', 'LLM model')
   .option('--provider <name>', 'LLM provider')
   .option('--base-url <url>', 'Custom OpenAI-compatible endpoint')
-  .option('--budget <cents>', 'Max spend in cents', parseInt)
+  .option('--budget <cents>', 'Max spend in cents', parseIntArg('--budget'))
   .option('-v, --verbose', 'Verbose output')
   .action(redTeamCommand);
 
@@ -253,18 +309,20 @@ scan
   .option('--control <id>', 'Filter to a single control within the standard (e.g., LLM01)')
   .option('--json', 'Output results as JSON')
   .option('--sarif', 'Output results in SARIF format')
-  .option('--format <name>', 'Output format from the registry (json, sarif)')
+  .option('--format <name>', 'Output format from the registry (json, sarif, compliance)')
   .action((name, targetPath, options) => scanStandardCommand(name, targetPath, options));
 
 scan
   .command('ci [path]')
   .description('CI/CD pipeline mode: scan, score, exit 1 on failure')
-  .option('--threshold <score>', 'Minimum passing score (default: 75)', parseInt)
+  .option('--threshold <score>', 'Minimum passing score (default: 75)', parseIntArg('--threshold'))
   .option('--fail-on <severity>', 'Fail on findings at this severity or above')
   .option('--always-fail-on <severity>', 'Severity floor that even an accepted baseline cannot suppress')
   .option('--include-findings', 'Include the finding list (file/rule/severity) in JSON output for diffing')
   .option('--deep', 'Enable LLM deep analysis (requires an API key)')
   .option('--sarif <file>', 'Write SARIF output for GitHub Code Scanning')
+  .option('--out-dir <dir>', 'Report/scan-results output directory (target repo stays untouched)')
+  .option('--results-dir <dir>', 'Alias for --out-dir')
   .option('--json', 'JSON output')
   .option('--no-deps', 'Skip dependency audit')
   .option('--baseline', 'Only check new findings (not in baseline)')
@@ -295,8 +353,8 @@ fix
   .option('--yolo', 'Auto-accept every plan without prompting')
   .option('--auto-low', 'Auto-accept plans marked risk:low')
   .option('--sandbox', 'Verify each fix in a Docker sandbox')
-  .option('--max-attempts <n>', 'Max plan attempts per file (verification ladder retries)', parseInt)
-  .option('--ci', 'Non-interactive CI/CD mode (auto-accept fixes)')
+  .option('--max-attempts <n>', 'Max plan attempts per file (verification ladder retries)', parseIntArg('--max-attempts'))
+  .option('--ci', 'Non-interactive CI/CD mode (auto-accept low-risk plans; fail on remaining criticals)')
   .action(agentFixCommand);
 
 fix
@@ -350,7 +408,8 @@ agents
   .description('Audit agent configs (CLAUDE.md, .cursorrules, MCP servers, skills)')
   .option('--fix', 'Auto-harden agent configurations')
   .option('--preflight', 'Exit non-zero on critical findings (for CI)')
-  .option('--red-team', 'Simulate adversarial attacks against agent configs')
+  .option('--self-test', 'Run synthetic prompt-injection self-tests against agent configs')
+  .option('--red-team', 'Deprecated alias for --self-test')
   .option('--json', 'Output results as JSON')
   .action(openclawCommand);
 
@@ -372,6 +431,8 @@ agents
   .command('bom [path]')
   .description('Generate Agent Bill of Materials (CycloneDX ABOM)')
   .option('-o, --output <file>', 'Output file path', 'abom.json')
+  .option('--out-dir <dir>', 'Report/scan-results output directory')
+  .option('--results-dir <dir>', 'Alias for --out-dir')
   .option('--json', 'Output to stdout as JSON')
   .action(abomCommand);
 
@@ -381,10 +442,10 @@ agents
   .action(mcpCommand);
 
 program
-  .command('redteam [endpoint]')
-  .description('Dynamic AI red teaming & behavioral prober for live LLM endpoints (DAST)')
-  .option('--header <header>', 'Custom HTTP header (can specify multiple)')
-  .option('--timeout <ms>', 'Timeout in ms (default: 10000)')
+  .command('redteam [endpoint]', { hidden: true })
+  .description('[Deprecated — use RedStrike for runtime red-teaming] Minimal endpoint probe')
+  .option('--header <header>', 'Custom HTTP header (can specify multiple)', collectHeader, [])
+  .option('--timeout <ms>', 'Timeout in ms (default: 10000)', parseIntArg('--timeout'))
   .option('--json', 'Output results as JSON')
   .action(redteamCommand);
 
@@ -398,7 +459,7 @@ const intel = program
 
 intel
   .command('update')
-  .description('Refresh threat intel: OSV, GHSA, KEV, EPSS, NVD, Gitleaks, +paid')
+  .description('Refresh threat intel: OSV, GHSA, KEV, EPSS, NVD, Gitleaks, ThreatPack, +paid')
   .option('--only <sources>', 'Comma-separated subset (e.g. osv,kev,epss)')
   .option('--force', 'Ignore per-source TTL caches')
   .option('--list', 'Print available sources and exit')
@@ -408,6 +469,7 @@ intel
   .command('deps [path]')
   .description('Audit deps via package manager (npm/yarn/pnpm/pip-audit/bundler-audit)')
   .option('--fix', 'Run package manager fix command after auditing')
+  .option('--json', 'Output results as JSON')
   .action(depsCommand);
 
 intel
@@ -452,7 +514,7 @@ intel
       }
     } catch (err) {
       console.error(chalk.red(`  Error: ${err.message}\n`));
-      process.exit(1);
+      process.exitCode = 1;
     }
   });
 
@@ -487,11 +549,19 @@ report
   .command('sbom [path]')
   .description('Generate Software Bill of Materials (CycloneDX SBOM)')
   .option('-o, --output <file>', 'Output file path', 'sbom.json')
+  .option('--out-dir <dir>', 'Report/scan-results output directory')
+  .option('--results-dir <dir>', 'Alias for --out-dir')
   .action((targetPath = '.', options) => {
     const absolutePath = resolve(targetPath);
+    const explicitOutDir = options.outDir || options.resultsDir || null;
+    const { reportsDir } = resolveScanDirs(absolutePath, explicitOutDir);
+    const outFile = options.output && options.output !== 'sbom.json'
+      ? (explicitOutDir ? resolveReportFilePath(reportsDir, options.output) : options.output)
+      : path.join(reportsDir, 'sbom.json');
+    fs.mkdirSync(path.dirname(resolve(outFile)), { recursive: true });
     const sbom = new SBOMGenerator();
-    sbom.generateToFile(absolutePath, options.output);
-    console.log(chalk.green(`✔ SBOM saved to ${options.output}`));
+    sbom.generateToFile(absolutePath, outFile);
+    console.log(chalk.green(`✔ SBOM saved to ${outFile}`));
   });
 
 report
@@ -540,15 +610,16 @@ project
 project
   .command('watch [path]')
   .description('Continuous monitoring: watch files for security issues in real-time')
-  .option('--poll', 'Use polling mode')
+  .option('--poll', 'Use polling mode (for network drives / platforms without recursive fs.watch)')
+  .option('--poll-interval <ms>', 'Polling interval in milliseconds (default: 1000)', parseIntArg('--poll-interval'))
   .option('--configs', 'Watch only agent config files')
   .option('--deep', 'Run full agent scanning on changes')
   .option('--stateful', 'Keep Kimi K2.6 conversation context between scans')
   .option('--model <model>', 'LLM model for stateful watch')
   .option('--provider <name>', 'LLM provider for stateful watch')
   .option('--status', 'Show current watch status and exit')
-  .option('--threshold <score>', 'Alert when score drops below threshold', parseInt)
-  .option('--debounce <ms>', 'Debounce interval in ms', parseInt)
+  .option('--threshold <score>', 'Alert when score drops below threshold', parseIntArg('--threshold'))
+  .option('--debounce <ms>', 'Debounce interval in ms', parseIntArg('--debounce'))
   .option('--slack [webhook]', 'Post findings to Slack webhook URL')
   .option('--pr-comment', 'Post inline findings as GitHub PR review comments')
   .action(watchCommand);
@@ -576,7 +647,7 @@ project
   .command('plugins [action]')
   .description('Manage custom security agent plugins from .praxis/agents/')
   .argument('[args...]')
-  .action((action, args, options) => {
+  .action((action, args) => {
     const rootPath = resolve(process.cwd());
     if (action === 'new') {
       const pluginName = args?.[0] || 'my-rule';
@@ -585,7 +656,7 @@ project
         console.log(chalk.green(`  ✔ Plugin scaffolded: ${filePath}`));
       } catch (err) {
         console.error(chalk.red(`  Error: ${err.message}`));
-        process.exit(1);
+        process.exitCode = 1;
       }
     } else {
       const plugins = listPluginFiles(rootPath);
@@ -661,6 +732,7 @@ program
   .command('score [path]')
   .description('Compute a 0-100 security health score for your project')
   .option('--no-deps', 'Skip dependency audit')
+  .option('--json', 'Output results as JSON')
   .action(scoreCommand);
 
 program
@@ -684,12 +756,14 @@ const legacy = (name, description, flags) => {
 };
 
 legacy('ci [path]', 'CI/CD mode: scan, score, exit 1 on failure (alias of `scan ci`)', [
-  ['--threshold <score>', 'Minimum passing score (default: 75)', parseInt],
+  ['--threshold <score>', 'Minimum passing score (default: 75)', parseIntArg('--threshold')],
   ['--fail-on <severity>', 'Fail on findings at this severity or above'],
   ['--always-fail-on <severity>', 'Severity floor that even an accepted baseline cannot suppress'],
   ['--include-findings', 'Include the finding list (file/rule/severity) in JSON output for diffing'],
   ['--deep', 'Enable LLM deep analysis (requires an API key)'],
   ['--sarif <file>', 'Write SARIF output for GitHub Code Scanning'],
+  ['--out-dir <dir>', 'Report/scan-results output directory (target repo stays untouched)'],
+  ['--results-dir <dir>', 'Alias for --out-dir'],
   ['--json', 'JSON output'],
   ['--no-deps', 'Skip dependency audit'],
   ['--baseline', 'Only check new findings (not in baseline)'],
@@ -714,6 +788,7 @@ legacy('openclaw [path]', 'Agent-config security audit (alias of `agents audit`)
 ]).action(openclawCommand);
 
 legacy('scan-mcp [target]', 'Vet an MCP server tool manifest (alias of `agents mcp`)', [
+  ['--test-live', 'Perform runtime JSON-RPC handshakes and tool fuzzing'],
   ['--json', 'Output results as JSON'],
 ]).action(scanMcpCommand);
 
@@ -741,6 +816,7 @@ legacy('update-intel', 'Refresh threat intel feeds (alias of `intel update`)', [
 
 legacy('deps [path]', 'Audit dependency CVEs (alias of `intel deps`)', [
   ['--fix', 'Run package manager fix command after auditing'],
+  ['--json', 'Output results as JSON'],
 ]).action(depsCommand);
 
 legacy('advisories [path]', 'Check deps against live advisory feeds (alias of `intel advisories`)', [
@@ -783,7 +859,7 @@ legacy('advisories [path]', 'Check deps against live advisory feeds (alias of `i
     }
   } catch (err) {
     console.error(chalk.red(`  Error: ${err.message}\n`));
-    process.exit(1);
+    process.exitCode = 1;
   }
 });
 
@@ -808,7 +884,7 @@ legacy('env-template', 'Generate .env.example from found secrets (alias of `fix 
   ['--dry-run', 'Preview without writing'],
 ]).action(legacyFixCommand);
 
-legacy('red-team [path]', 'Adversarial agent pack scan (alias of `scan redteam`)', [
+legacy('red-team [path]', 'AI/agent risk pack scan (alias of `scan ai`)', [
   ['--agents <list>', 'Comma-separated list of agents to run'],
   ['--json', 'Output results as JSON'],
   ['--sarif', 'Output results in SARIF format'],
@@ -816,14 +892,18 @@ legacy('red-team [path]', 'Adversarial agent pack scan (alias of `scan redteam`)
   ['--sbom [file]', 'Generate CycloneDX SBOM'],
   ['--no-deps', 'Skip dependency audit'],
   ['--no-ai', 'Skip AI classification'],
+  ['--ai-limit <n>', 'Max findings to send to AI classification, severity-prioritized (default: 100)', parseIntArg('--ai-limit')],
+  ['--keep-ai-fp', 'Keep findings marked FALSE_POSITIVE by AI in scored output'],
   ['--deep', 'LLM-powered taint analysis'],
+  ['--review', 'LLM whole-file review for AI orchestration, RAG, MCP, and authz modules'],
+  ['--review-limit <n>', 'Max files sent to whole-file LLM review (default: 6)', parseIntArg('--review-limit')],
   ['--swarm', 'AI swarm mode via DeepSeek/Kimi'],
   ['--think', 'Enable extended thinking mode'],
   ['--local', 'Use local Ollama model'],
   ['--model <model>', 'LLM model'],
   ['--provider <name>', 'LLM provider'],
   ['--base-url <url>', 'Custom OpenAI-compatible endpoint'],
-  ['--budget <cents>', 'Max spend in cents', parseInt],
+  ['--budget <cents>', 'Max spend in cents', parseIntArg('--budget')],
   ['-v, --verbose', 'Verbose output'],
 ]).action(redTeamCommand);
 
@@ -872,15 +952,16 @@ legacy('guard [action]', 'Install pre-commit/pre-push secret guard (alias of `pr
 ]).action(guardCommand);
 
 legacy('watch [path]', 'Continuous security monitoring (alias of `project watch`)', [
-  ['--poll', 'Use polling mode'],
+  ['--poll', 'Use polling mode (for network drives / platforms without recursive fs.watch)'],
+  ['--poll-interval <ms>', 'Polling interval in milliseconds (default: 1000)', parseIntArg('--poll-interval')],
   ['--configs', 'Watch only agent config files'],
   ['--deep', 'Run full agent scanning on changes'],
   ['--stateful', 'Keep Kimi K2.6 conversation context between scans'],
   ['--model <model>', 'LLM model for stateful watch'],
   ['--provider <name>', 'LLM provider for stateful watch'],
   ['--status', 'Show current watch status and exit'],
-  ['--threshold <score>', 'Alert when score drops below threshold', parseInt],
-  ['--debounce <ms>', 'Debounce interval in ms', parseInt],
+  ['--threshold <score>', 'Alert when score drops below threshold', parseIntArg('--threshold')],
+  ['--debounce <ms>', 'Debounce interval in ms', parseIntArg('--debounce')],
   ['--slack [webhook]', 'Post findings to Slack webhook URL'],
   ['--pr-comment', 'Post inline findings as GitHub PR review comments'],
 ]).action(watchCommand);

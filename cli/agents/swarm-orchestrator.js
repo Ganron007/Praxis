@@ -20,15 +20,15 @@
 
 import fs from 'fs';
 import path from 'path';
-import { createProvider, autoDetectProvider } from '../providers/llm-provider.js';
-import { ReconAgent } from './recon-agent.js';
+import { autoDetectProvider } from '../providers/llm-provider.js';
+import { resolveProjectFile } from '../core/fs.js';
 import { createFinding } from './base-agent.js';
 
 // =============================================================================
 // AGENT ROLE DEFINITIONS — maps Praxis's 23 attack classes to swarm roles
 // =============================================================================
 
-const SWARM_ROLES = [
+export const SWARM_ROLES = [
   { id: 'injection',           name: 'Injection Tester',            desc: 'SQL injection, command injection, LDAP injection, XPath injection, template injection' },
   { id: 'auth-bypass',         name: 'Auth Bypass Agent',           desc: 'Authentication bypass, authorization flaws, privilege escalation, JWT weaknesses' },
   { id: 'ssrf',                name: 'SSRF Prober',                 desc: 'Server-side request forgery, SSRF via redirects, internal service exposure' },
@@ -38,7 +38,7 @@ const SWARM_ROLES = [
   { id: 'mobile',              name: 'Mobile Scanner',             desc: 'Insecure data storage, weak crypto, insecure communication, exported components' },
   { id: 'git-history',         name: 'Git History Scanner',        desc: 'Secrets committed in git history, deleted files with sensitive data' },
   { id: 'cicd',                name: 'CI/CD Scanner',              desc: 'Insecure GitHub Actions, exposed secrets in workflows, artifact poisoning' },
-  { id: 'api-fuzzer',          name: 'API Fuzzer',                 desc: 'Missing input validation, mass assignment, insecure direct object references (IDOR)' },
+  { id: 'api-fuzzer',          name: 'API Surface Auditor (static)', desc: 'Missing input validation, mass assignment, insecure direct object references (IDOR) — static analysis only, no dynamic fuzzing' },
   { id: 'supabase-rls',        name: 'Supabase RLS Agent',         desc: 'Missing row-level security, exposed Supabase service keys, insecure RLS policies' },
   { id: 'mcp-security',        name: 'MCP Security Agent',         desc: 'Tool poisoning, MCP server misconfiguration, unsafe tool definitions' },
   { id: 'agentic-security',    name: 'Agentic Security Agent',     desc: 'Agentic loop vulnerabilities, unsafe tool use, context window attacks' },
@@ -52,7 +52,15 @@ const SWARM_ROLES = [
   { id: 'hermes-security',     name: 'Hermes Security Agent',      desc: 'Hermes CLI security, agent tool permissions, orchestrator misconfiguration' },
   { id: 'agent-attestation',   name: 'Agent Attestation Agent',    desc: 'Missing agent identity verification, unauthenticated agent-to-agent calls' },
   { id: 'agentic-supply-chain', name: 'Agentic Supply Chain Agent', desc: 'Compromised AI integrations, OAuth scope creep, MCP server supply chain' },
+  { id: 'model-file',          name: 'Model File Scanner',          desc: 'Unsafe pickle/checkpoint formats, missing model cards, malicious model artifacts' },
+  { id: 'prompt-injection',    name: 'Prompt Injection Prober',     desc: 'Direct and indirect prompt injection signatures in code and content' },
+  { id: 'agent-telemetry',     name: 'Agent Telemetry Agent',       desc: 'Transcript/log secret leakage, shell hazards, exfiltration markers in agent telemetry' },
+  { id: 'endpoint-abuse',      name: 'Endpoint Agent Abuse Agent',  desc: 'Local agent abuse techniques: hook persistence, gateway overrides, committed agent state' },
+  { id: 'ai-infra',            name: 'AI Infrastructure Inventory', desc: 'Exposed self-hosted LLM/vector endpoints, gateway misconfiguration, IaC posture' },
 ];
+
+// Blended spend estimate used for budget enforcement: $2.00 per 1M tokens.
+const ESTIMATED_CENTS_PER_1M_TOKENS = 200;
 
 // Max file content to include in the swarm prompt (cost control)
 const MAX_FILE_CHARS = 200_000;
@@ -73,6 +81,8 @@ export class SwarmOrchestrator {
     this.provider = options.provider;
     this.verbose = options.verbose || false;
     this.budgetCents = options.budgetCents ?? 200;
+    this.budgetExceeded = false;
+    this.estimatedSpendCents = 0;
   }
 
   static create(rootPath, options = {}) {
@@ -104,8 +114,27 @@ export class SwarmOrchestrator {
    * @returns {Promise<object[]>} — findings[]
    */
   async run(rootPath, reconData, files) {
-    const codeBundle = this._bundleCode(rootPath, files);
-    const prompt = this._buildSwarmPrompt(reconData, codeBundle, rootPath);
+    this.budgetExceeded = false;
+    let codeBundle = this._bundleCode(rootPath, files);
+    let prompt = this._buildSwarmPrompt(reconData, codeBundle, rootPath);
+
+    // Budget enforcement: estimate spend before calling the provider; shrink
+    // the code bundle to fit, and refuse the call entirely if even the
+    // minimal prompt exceeds budget (surfaced via budgetExceeded, never
+    // silently overspent).
+    const estimateFor = (p) => Math.ceil((((p.length + 4096) / 4) / 1_000_000) * ESTIMATED_CENTS_PER_1M_TOKENS);
+    let estimated = estimateFor(prompt);
+    while (estimated > this.budgetCents && codeBundle.length > 2000) {
+      codeBundle = codeBundle.slice(0, Math.floor(codeBundle.length / 2));
+      prompt = this._buildSwarmPrompt(reconData, codeBundle, rootPath);
+      estimated = estimateFor(prompt);
+    }
+    this.estimatedSpendCents = estimated;
+    if (estimated > this.budgetCents) {
+      this.budgetExceeded = true;
+      if (this.verbose) console.log(`  [Swarm] Budget exceeded: estimated ${estimated}¢ > budget ${this.budgetCents}¢ — provider call refused.`);
+      return [];
+    }
 
     const systemPrompt = `You are a security swarm coordinator. You MUST respond with ONLY a valid JSON object — no prose, no markdown, no explanation, no code fences. Your response must start with { and end with }. Deploy all ${SWARM_ROLES.length} sub-agents, each scanning for their attack class, then output the consolidated JSON findings.`;
 
@@ -181,8 +210,16 @@ ${codeBundle}`;
   _mapFindings(rawFindings, rootPath) {
     return rawFindings.map(r => {
       const role = SWARM_ROLES.find(a => a.id === r.agentId) || { name: 'SwarmAgent', id: r.agentId };
+      let file = null;
+      if (r.file) {
+        try {
+          file = resolveProjectFile(rootPath, r.file);
+        } catch {
+          file = null;
+        }
+      }
       return createFinding({
-        file: r.file ? path.resolve(rootPath, r.file) : null,
+        file,
         line: r.line || 0,
         severity: r.severity || 'medium',
         confidence: 'medium',
@@ -190,8 +227,8 @@ ${codeBundle}`;
         title: r.title,
         description: r.description,
         matched: r.matched || '',
-        remediation: r.remediation || '',
-        category: role.name,
+        fix: r.remediation || r.fix || '',
+        category: 'llm',
       });
     });
   }

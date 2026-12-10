@@ -9,10 +9,9 @@
  * Each category has a weight and max deduction cap.
  */
 
-import fs from 'fs';
-import path from 'path';
 import { getComplianceSummary, getAgenticSummary, enrichAgenticRisk } from '../utils/compliance-map.js';
 import { mapFindingToStandards, getStandardsSummary } from '../utils/standards/index.js';
+import { appendScoreHistory, loadRawHistory, getScoreTrend } from '../utils/score-history.js';
 
 // =============================================================================
 // SCORING CONFIGURATION
@@ -50,6 +49,7 @@ const FALLBACK_CATEGORY_MAP = {
   'vibe': 'injection',        // Vibe coding findings → Code Vulnerabilities
   'exception': 'injection',   // OWASP A10:2025 — Mishandling of Exceptional Conditions
   'agent-config': 'llm',      // Agent config security → AI/LLM category
+  'agentic-security': 'llm',  // Agent telemetry/behavior security → AI/LLM category
   'memory-poisoning': 'llm',  // Memory poisoning → AI/LLM category
   'recon': null,               // skip recon findings
 };
@@ -195,77 +195,22 @@ export class ScoringEngine {
   /**
    * Save score to history file for trend tracking.
    */
-  saveToHistory(rootPath, scoreResult, suppressions = null) {
-    const historyDir = path.join(rootPath, '.praxis');
-    const historyFile = path.join(historyDir, 'history.json');
-
-    try {
-      if (!fs.existsSync(historyDir)) {
-        fs.mkdirSync(historyDir, { recursive: true });
-      }
-
-      let history = [];
-      if (fs.existsSync(historyFile)) {
-        try {
-          history = JSON.parse(fs.readFileSync(historyFile, 'utf-8'));
-        } catch { history = []; }
-      }
-
-      const entry = {
-        timestamp: new Date().toISOString(),
-        score: scoreResult.score,
-        grade: scoreResult.grade.letter,
-        totalFindings: scoreResult.totalFindings,
-        totalDepVulns: scoreResult.totalDepVulns,
-        categoryScores: Object.fromEntries(
-          Object.entries(scoreResult.categories).map(([k, v]) => [k, {
-            deduction: v.deduction,
-            counts: v.counts,
-          }])
-        ),
-      };
-      if (suppressions) entry.suppressions = suppressions;
-      history.push(entry);
-
-      // Keep last 100 entries
-      if (history.length > 100) history = history.slice(-100);
-
-      fs.writeFileSync(historyFile, JSON.stringify(history, null, 2));
-    } catch {
-      // Don't fail if history save fails
-    }
+  saveToHistory(rootPath, scoreResult, suppressions = null, options = {}) {
+    appendScoreHistory(rootPath, scoreResult, suppressions, options);
   }
 
   /**
    * Load score history for trend display.
    */
-  loadHistory(rootPath) {
-    const historyFile = path.join(rootPath, '.praxis', 'history.json');
-    try {
-      if (fs.existsSync(historyFile)) {
-        return JSON.parse(fs.readFileSync(historyFile, 'utf-8'));
-      }
-    } catch { /* ignore */ }
-    return [];
+  loadHistory(rootPath, options = {}) {
+    return loadRawHistory(rootPath, options);
   }
 
   /**
    * Get trend summary comparing current to last scan.
    */
-  getTrend(rootPath, currentScore) {
-    const history = this.loadHistory(rootPath);
-    if (history.length < 2) return null;
-
-    const previous = history[history.length - 2];
-    const diff = currentScore - previous.score;
-
-    return {
-      previousScore: previous.score,
-      currentScore,
-      diff,
-      direction: diff > 0 ? 'improved' : diff < 0 ? 'regressed' : 'unchanged',
-      previousDate: previous.timestamp,
-    };
+  getTrend(rootPath, currentScore, options = {}) {
+    return getScoreTrend(rootPath, currentScore, options);
   }
 }
 

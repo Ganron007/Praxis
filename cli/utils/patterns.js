@@ -691,21 +691,21 @@ export const SECRET_PATTERNS = [
   // =========================================================================
   {
     name: 'Generic API Key Assignment',
-    pattern: /["']?(?:api[_-]?key|apikey)["']?\s*[:=]\s*["']([a-zA-Z0-9_\-]{20,})["']/gi,
+    pattern: /["']?(?:api[_-]?key|apikey)["']?\s*[:=]\s*["']([a-zA-Z0-9_-]{20,})["']/gi,
     severity: 'medium',
     requiresEntropyCheck: true,
     description: 'Hardcoded API keys should be moved to environment variables.'
   },
   {
     name: 'Generic Secret Assignment',
-    pattern: /["']?(?:secret|secret[_-]?key)["']?\s*[:=]\s*["']([a-zA-Z0-9_\-]{20,})["']/gi,
+    pattern: /["']?(?:secret|secret[_-]?key)["']?\s*[:=]\s*["']([a-zA-Z0-9_-]{20,})["']/gi,
     severity: 'medium',
     requiresEntropyCheck: true,
     description: 'Hardcoded secrets should be moved to environment variables.'
   },
   {
     name: 'Password Assignment',
-    pattern: /["']?password["']?\s*[:=]\s*["']([^"']{8,})["']/gi,
+    pattern: /(?<![.\w-])["']?(?:password|passwd|db_password|admin_password|root_password)["']?\s*[:=]\s*["']([^"']{8,})["']/gi,
     severity: 'medium',
     requiresEntropyCheck: true,
     description: 'Hardcoded passwords are a critical vulnerability.'
@@ -719,7 +719,7 @@ export const SECRET_PATTERNS = [
   },
   {
     name: 'Bearer Token in Code',
-    pattern: /["']Bearer\s+[a-zA-Z0-9_\-\.=]{20,}["']/gi,
+    pattern: /["']Bearer\s+[a-zA-Z0-9_.=-]{20,}["']/gi,
     severity: 'medium',
     requiresEntropyCheck: true,
     description: 'Hardcoded bearer tokens should not be in source code.'
@@ -747,6 +747,7 @@ export const SECRET_PATTERNS = [
 export const SKIP_DIRS = new Set([
   'node_modules',
   '.git',
+  'scan-results',
   'venv',
   'env',
   '.venv',
@@ -884,32 +885,87 @@ const SECURITY_SENSITIVE_PATTERNS = new Set([
  * but ALWAYS scans security-sensitive files (.env, *.key, *.pem, etc.)
  * even if they appear in .gitignore.
  */
+function parseGitignoreFile(filePath, relDir = '', ignoredDirBasenames = new Set(), ignoredDirPaths = new Set()) {
+  const prefix = relDir ? `${relDir}/` : '';
+  const content = fs.readFileSync(filePath, 'utf-8');
+  return content
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .filter(l => l && !l.startsWith('#') && !l.startsWith('!'))
+    .filter(p => !isSecuritySensitive(p))
+    .flatMap(p => {
+      if (p.startsWith('/')) {
+        const clean = p.slice(1).replace(/\/$/, '');
+        if (clean && !clean.includes('*')) {
+          ignoredDirPaths.add(prefix ? `${prefix}${clean}` : clean);
+        }
+        return prefix + p.slice(1) + (p.endsWith('/') ? '**' : '');
+      }
+      if (p.endsWith('/')) {
+        const clean = p.slice(0, -1);
+        if (clean && !clean.includes('/') && !clean.includes('*')) {
+          ignoredDirBasenames.add(clean);
+        } else if (clean && !clean.includes('*')) {
+          ignoredDirPaths.add(prefix ? `${prefix}${clean}` : clean);
+        }
+        return `${prefix}**/${p}**`;
+      }
+      if (!p.includes('/') && !p.includes('*')) {
+        ignoredDirBasenames.add(p);
+        return [`${prefix}**/${p}`, `${prefix}**/${p}/**`];
+      }
+      return `${prefix}**/${p}`;
+    });
+}
+
 export function loadGitignorePatterns(rootPath) {
-  const gitignorePath = path.join(rootPath, '.gitignore');
+  const patterns = [];
+  const ignoredDirBasenames = new Set();
+  const ignoredDirPaths = new Set();
+  const collect = (dir, relDir, depth) => {
+    if (depth > 8) return;
+    const gi = path.join(dir, '.gitignore');
+    if (fs.existsSync(gi)) {
+      try {
+        patterns.push(...parseGitignoreFile(gi, relDir, ignoredDirBasenames, ignoredDirPaths));
+      } catch { /* ignore unreadable .gitignore */ }
+    }
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+      if (SKIP_DIRS.has(entry.name)) continue;
+      const nextRel = relDir ? `${relDir}/${entry.name}` : entry.name;
+      if (ignoredDirBasenames.has(entry.name) || ignoredDirPaths.has(nextRel)) continue;
+      collect(path.join(dir, entry.name), nextRel, depth + 1);
+    }
+  };
   try {
-    if (!fs.existsSync(gitignorePath)) return [];
-    return fs.readFileSync(gitignorePath, 'utf-8')
+    collect(rootPath, '', 0);
+  } catch { /* fallback empty */ }
+  return patterns;
+}
+
+/**
+ * Parse .praxisignore (or walk upward? local root first) into fast-glob ignore globs.
+ */
+export function loadPraxisignorePatterns(rootPath) {
+  const ignorePath = path.join(rootPath, '.praxisignore');
+  try {
+    if (!fs.existsSync(ignorePath)) return [];
+    return fs.readFileSync(ignorePath, 'utf-8')
       .split('\n')
       .map(l => l.trim())
       .filter(l => l && !l.startsWith('#') && !l.startsWith('!'))
-      .filter(p => !isSecuritySensitive(p))
-      .map(p => {
-        // Convert .gitignore patterns to fast-glob ignore patterns
-        if (p.startsWith('/')) {
-          // Rooted pattern: /build → build/**
-          return p.slice(1) + (p.endsWith('/') ? '**' : '');
-        }
-        if (p.endsWith('/')) {
-          // Directory pattern: logs/ → **/logs/**
-          return `**/${p}**`;
-        }
-        // General pattern: *.log → **/*.log, dist → **/dist, **/dist/**
-        if (!p.includes('/') && !p.includes('*')) {
-          return [`**/${p}`, `**/${p}/**`];
-        }
-        return `**/${p}`;
-      })
-      .flat();
+      .flatMap(p => {
+        if (p.endsWith('/')) return [`**/${p}**`];
+        if (p.startsWith('/')) return [p.slice(1)];
+        return [`**/${p}`, p];
+      });
   } catch {
     return [];
   }

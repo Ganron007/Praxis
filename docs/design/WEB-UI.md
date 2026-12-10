@@ -13,11 +13,10 @@
 
 A local web app for driving scans and managing scan projects:
 
-- register projects (directories to scan)
-- run single or concurrent scans
+- register projects (local directories or validated remote Git URLs)
+- run single or concurrent scans (with optional test exclusion and custom external report directories)
 - watch live progress
-- browse findings, agents, standards, and the fix ledger
-- manage baselines
+- browse findings (grouped/filterable per source: producing agent, secret scanner, governance, LLM review), Standards Matrix coverage across all eight standards (OWASP LLM Top 10, MITRE ATLAS, NIST AI 600-1, AVID, OWASP ML, EU AI Act, ISO/IEC 42001, Google SAIF) with per-source filtering, and Agent BOM (ABOM)
 
 Reuses the existing `Orchestrator` as the scan engine — the UI never reimplements
 detection. All UI is **vanilla JS served from the CLI**, with no bundler, no
@@ -33,12 +32,12 @@ execution by design if done carelessly. Threats, ranked:
 | # | Threat | Why it is serious | Mitigation in v1 |
 |---|--------|-------------------|------------------|
 | T1 | **Fix application over the network** | An endpoint that accepts a path and writes a patch is arbitrary code write on the host. Even "verified" patches are LLM-authored. | **Not implemented.** v1 is read-only. Remediation stays in the CLI, where a human sees the diff. |
-| T2 | **Arbitrary filesystem read via project paths** | A client-supplied path lets a caller scan `/`, read `~/.ssh`, or enumerate the host. | Projects are **registered explicitly by the operator** and stored server-side. The client sends a project *id*, never a path. Paths are resolved once at registration and pinned. |
+| T2 | **Arbitrary filesystem read or unsafe Git clone via project paths** | A client-supplied path lets a caller scan `/`, read `~/.ssh`, or execute unsafe URL schemes. | Operators explicitly register local directories (resolved and pinned server-side) or validated remote Git URLs (`https://`, `http://`, `ssh://`, `git://`, `git@`, `gh:`/`github:`/`gitlab:`; `file://` and shell metacharacters are rejected, inline URL credentials are redacted before persistence, and clones run into an isolated temp workspace cleaned in `finally`). Clients send only project *ids*. |
 | T3 | **Finding data leaks other projects** | Findings contain file paths and source excerpts. A multi-project UI that serves them to any caller leaks the whole workspace. | Every API call is scoped to a registered project id. No endpoint enumerates arbitrary paths. Loopback-only by default. |
 | T4 | **Remote binding without auth** | `0.0.0.0` with no auth exposes everything above to the network. | **Loopback-only by default.** A non-loopback bind requires an explicit `--allow-remote` flag **and** refuses to start unless a token is provided; the token is required in a header. |
-| T5 | **CSRF / DNS rebinding from a browser** | A malicious page can POST to `127.0.0.1:PORT` while the victim has the UI open. | All mutating endpoints require a custom header (`X-Praxis-Client`) that a cross-origin form cannot set, plus `Origin` checking. This is the standard localhost-server defence. |
+| T5 | **CSRF / DNS rebinding from a browser** | A malicious page can POST to `127.0.0.1:PORT` while the victim has the UI open. | Mutating endpoints require `X-Praxis-Client: praxis-web` plus same-origin `Origin` verification, and `GET` loopback requests validate strict `Host`/port headers against DNS rebinding. |
 | T6 | **Path traversal in served assets** | Serving the frontend from disk invites `../../`. | Frontend is generated in memory from the shared theme. No static file serving. |
-| T7 | **Resource exhaustion** | 28 agents × many projects; a scan queue can be flooded. | Bounded concurrency, a max project count, and per-request limits. |
+| T7 | **Resource exhaustion** | 28 agents × many projects; a scan queue can be flooded. | Bounded concurrency, queue cap, max project count, per-request body limit, and in-memory per-IP rate limiting (180 req/min). |
 | T8 | **Scan data egress** | `--deep` sends code to an LLM provider. | The UI does **not** enable `--deep`; LLM-backed analysis stays a CLI opt-in so egress is always an explicit human decision. |
 
 ### Explicit non-goals for v1
@@ -56,22 +55,33 @@ cli/core/web/
   server.js                  node:http server, routing, guards
   projects.js                project registry (pinned, resolved paths)
   jobs.js                    bounded job queue driving Orchestrator
-  api.js                     JSON API handlers
+  ui.js                      vanilla HTML/JS single-page UI renderer
 ```
 
-Storage under `.praxis/web/` in the * Praxis home* (`~/.praxis/web`), not inside a
-scanned project, so scanning a project never reads the UI's own state.
+Project registry and UI state are stored under `~/.praxis/web` (overridable via `PRAXIS_WEB_HOME`), and scan outputs/histories are written externally via `resolveScanDirs()` (`scan-results/<slug>/`, `PRAXIS_RESULTS_DIR`, or per-project `outputDir`), never inside local target repositories.
 
 Endpoints (all project-scoped by id):
 
 ```
-GET  /api/projects                 list registered projects
-POST /api/projects                 register (operator-supplied path, server-side)
-POST /api/projects/:id/scan        enqueue a scan
-GET  /api/jobs                     job states
-GET  /api/jobs/:id/events          SSE progress stream
-GET  /api/projects/:id/report      full JSON report (reuses existing renderer)
+GET    /api/config                   server capabilities & default results root
+GET    /api/projects                 list registered projects
+POST   /api/projects                 register local path or remote Git URL (+ optional outputDir)
+PATCH  /api/projects/:id             update external outputDir
+DELETE /api/projects/:id             unregister a project
+POST   /api/projects/:id/scan        enqueue a scan (optional { excludeTests })
+GET    /api/projects/:id/report      full redacted JSON report (optional ?job=<id>)
+GET    /api/jobs                     job states
+GET    /api/jobs/:id                 single job status (used for authenticated polling)
+GET    /api/jobs/:id/report          redacted JSON report for a specific job
+POST   /api/jobs/:id/cancel          cancel a queued job
+GET    /api/jobs/:id/events          SSE progress stream
+GET    /api/agents                   built-in agent roster metadata
 ```
+
+Job objects expose `scanComplete` / `scanErrorCount` / `intelStale` so partial
+scans and stale intel are visible in job lists, not only inside reports.
+Reports carry per-finding `source` provenance, `skippedAgents` (gated-off
+agents by name), and `scanWarnings` (e.g. `intel-stale`).
 
 ## 4. Honest limitations
 

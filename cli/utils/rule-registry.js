@@ -2,9 +2,9 @@
  * Portable rule registry — export Praxis rules in a form other tools can read.
  * ============================================================================
  *
- * Why this exists. Measured on 2026-10-02:
+ * Why this exists. Measured on 2026-10-02; rule totals re-verified 2026-12-10:
  *
- *   497 pattern rules total — 372 in agent rule tables + 125 in patterns.js
+ *   423 pattern rules total — 298 in agent rule tables + 125 in patterns.js
  *   100% of them are plain {rule, title, regex, severity, cwe, owasp, …} records
  *   regex construct usage: lookbehind 4, negative lookahead 50,
  *                          named groups / backrefs / unicode properties: 0
@@ -15,7 +15,7 @@
  *
  *   - the AST / taint agents      (2 agents) — semantic analysis, not a pattern
  *   - the prompt-injection prober — rules live in a versioned data corpus
- *   - entropy-checked secrets     (11 rules)  — a runtime heuristic, not a static match
+ *   - entropy-checked secrets     (10 rules)  — a runtime heuristic, not a static match
  *
  * Those are declared in the manifest as Praxis-only. The point is a *precise* claim:
  * "portable patterns plus proprietary depth" is checkable; "closed ecosystem" is just
@@ -91,7 +91,6 @@ export function validatePattern(pattern) {
     .replace(/\\x\{([0-9a-fA-F]+)\}/g, '\\u{$1}');
 
   try {
-    // eslint-disable-next-line no-new
     new RegExp(body, 'u'); // praxis-ignore REDOS — validated against adversarial input (15KB of [[: , (? , \A repetition): 0ms. No nested quantifier.
     return { status: 'valid' };
   } catch (err) {
@@ -148,17 +147,19 @@ function normalizeRule(raw, origin) {
   // Rule tables are not uniform: agent tables use `regex`, patterns.js uses `pattern`,
   // and some entries carry a RegExp literal while others carry a plain string. Read
   // either field and either representation, or a whole rule family is silently dropped.
-  let regex = raw.regex ?? raw.pattern;
+  const rawRegex = raw.regex ?? raw.pattern;
+  let source;
   let flags = '';
-  if (regex instanceof RegExp) {
-    flags = regex.flags || '';
-  } else if (typeof regex === 'string') {
+  if (rawRegex instanceof RegExp) {
+    source = rawRegex.source;
+    flags = rawRegex.flags || '';
+  } else if (typeof rawRegex === 'string') {
+    source = rawRegex;
     flags = 'g';
   } else {
     return null;
   }
-  if (typeof regex.source !== 'string') return null;
-  regex = { source: regex.source, flags };
+  const regex = { source, flags };
 
   const { pattern, notes } = toPortablePattern(regex.source, flags);
   const validation = validatePattern(pattern);
@@ -189,9 +190,10 @@ function normalizeRule(raw, origin) {
 /** Rule tables exported by agents and by patterns.js, discovered dynamically. */
 const AGENT_MODULES = [
   'agent-attestation-agent.js', 'agent-config-scanner.js', 'agent-telemetry-agent.js',
-  'agentic-security-agent.js', 'agentic-supply-chain-agent.js', 'api-fuzzer.js',
-  'auth-bypass-agent.js', 'cicd-scanner.js', 'config-auditor.js', 'exception-handler-agent.js',
-  'governance-audits.js', 'hermes-security-agent.js', 'injection-tester.js', 'llm-redteam.js',
+  'agentic-security-agent.js', 'agentic-supply-chain-agent.js', 'ai-infra-inventory-agent.js',
+  'api-fuzzer.js', 'auth-bypass-agent.js', 'cicd-scanner.js', 'config-auditor.js',
+  'endpoint-agent-abuse-agent.js', 'exception-handler-agent.js', 'governance-audits.js',
+  'hermes-security-agent.js', 'injection-tester.js', 'llm-redteam.js',
   'managed-agent-scanner.js', 'mcp-security-agent.js', 'memory-poisoning-agent.js',
   'mobile-scanner.js', 'pii-compliance-agent.js', 'rag-security-agent.js',
   'ssrf-prober.js', 'supabase-rls-agent.js', 'supply-chain-agent.js', 'verifier-agent.js', // praxis-ignore AGENT_CHAIN_NO_ISOLATION — static list of own agent module filenames, not an agent chaining calls
@@ -202,6 +204,7 @@ const EXPORT_NAMES = [
   'PATTERNS', 'SECRET_PATTERNS', 'BROAD_SCOPE_PATTERNS', 'DOCKERFILE_PATTERNS',
   'OVERSIGHT_PATTERNS', 'HERMES_FILE_PATTERNS', 'STATIC_PATTERNS', 'INJECTION_PATTERNS',
   'CLIENT_PATTERNS', 'SUSPICIOUS_NAME_PATTERNS', 'SANITIZATION_PATTERNS',
+  'EVAL_HARNESS_RISK', 'MANAGED_COMPUTE',
 ];
 
 /**
@@ -399,13 +402,14 @@ export function writeBundle({ rules, collisions, errors, skipped, outDir, toolVe
   fs.writeFileSync(yamlPath, toSemgrepYAML(rules, { toolVersion }), 'utf8');
   fs.writeFileSync(manifestPath, JSON.stringify(buildManifest({ rules, collisions, errors, skipped, toolVersion }), null, 2), 'utf8');
 
-  // JSON is the canonical format `praxis rules import` consumes. Praxis has no YAML
-  // runtime dependency, and a bundle that round-trips must not depend on one.
+  // JSON is the canonical format `praxis rules import` consumes. The YAML
+  // sibling is also importable via the strict subset parser in rule-import.js
+  // (Praxis-emitted shape only) — no YAML runtime dependency either way.
   fs.writeFileSync(jsonPath, JSON.stringify({
     generator: 'praxis rules export',
     praxisVersion: toolVersion,
     format: 'praxis-portable-rules/1',
-    note: 'Canonical import format. The sibling .yaml is Semgrep interop and is not importable.',
+    note: 'Canonical import format. The sibling .yaml (Praxis subset only) is also importable.',
     rules: rules.map(r => ({
       id: r.id,
       title: r.title,

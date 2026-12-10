@@ -20,12 +20,14 @@ import { printBanner } from '../core/branding.js';
 export async function redteamCommand(endpoint, options = {}) {
   if (!endpoint) {
     output.error('Target endpoint URL is required: praxis redteam <url>');
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 
   if (!options.json) {
     printBanner();
-    output.header(`Dynamic AI Red Team: ${endpoint}`);
+    output.header(`Deprecated Endpoint Probe: ${endpoint}`);
+    console.log(chalk.yellow('  ⚠ `praxis redteam` is deprecated — use RedStrike for active runtime red-teaming & exploitation.'));
     console.log();
   }
 
@@ -71,7 +73,7 @@ export async function redteamCommand(endpoint, options = {}) {
   } catch (err) {
     if (spinner) spinner.fail(chalk.red(`Red team probing failed: ${err.message}`));
     else output.error(`Red team probing failed: ${err.message}`);
-    process.exit(1);
+    process.exitCode = 1;
   }
 }
 

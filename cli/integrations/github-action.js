@@ -118,7 +118,7 @@ export async function runAction(env = process.env) {
     fs.writeFileSync(bodyPath, JSON.stringify({ body }));
     try {
       const comments = JSON.parse(execFileSync('gh', ['api', '--paginate', '--slurp', `repos/${repository}/issues/${pr}/comments`], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })).flat();
-      const existing = comments.find(comment => comment.user?.type === 'Bot' && comment.body?.includes(marker));
+      const existing = comments.find(comment => comment.body?.includes(marker));
       const endpoint = existing ? `repos/${repository}/issues/comments/${existing.id}` : `repos/${repository}/issues/${pr}/comments`;
       execFileSync('gh', ['api', endpoint, '-X', existing ? 'PATCH' : 'POST', '--input', bodyPath], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch {

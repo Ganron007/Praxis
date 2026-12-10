@@ -1,0 +1,111 @@
+/**
+ * Shared ThreatPack Loader & Compiler
+ * ====================================
+ *
+ * Loads the bundled ThreatPack seed (`cli/data/threatpacks/latest.json`) and
+ * overlays any newer/equal `~/.praxis/threat-intel.json` `threatPack` section
+ * for probes, EAA rules, and AI gateway definitions.
+ */
+
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+export const THREATPACK_SEED_PATH = path.resolve(__dirname, '..', 'data', 'threatpacks', 'latest.json');
+
+const NESTED_QUANTIFIER = /\((?:[^()\\]|\\.)*[+*]\)[+*{]/;
+
+export function readJsonSafe(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+export function compareVersions(a, b) {
+  const pa = String(a).split('.').map(n => parseInt(n, 10) || 0);
+  const pb = String(b).split('.').map(n => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
+export function compileSafeProbeRegex(pattern) {
+  let flags = 'g';
+  let body = String(pattern || '');
+  const m = body.match(/^\(\?([imsux]+)\)/);
+  if (m) {
+    for (const f of m[1]) if ('imsu'.includes(f) && !flags.includes(f)) flags += f;
+    body = body.slice(m[0].length);
+  }
+  if (NESTED_QUANTIFIER.test(body)) {
+    throw new Error('ReDoS-unsafe probe regex (nested quantifiers)');
+  }
+  return new RegExp(body, flags);
+}
+
+/**
+ * Load version-gated ThreatPack overlays (`probes`, `eaa`, `gateways`).
+ */
+export function loadThreatPackState({ seedPath = THREATPACK_SEED_PATH, feedPath } = {}) {
+  const resolvedFeedPath = feedPath || path.join(os.homedir(), '.praxis', 'threat-intel.json');
+  const seed = readJsonSafe(seedPath) || {};
+  const seedVersion = seed.version || null;
+  const feed = readJsonSafe(resolvedFeedPath);
+  const pack = feed?.threatPack || null;
+  const feedVersion = pack?.version || null;
+  const feedIsOlder = Boolean(seedVersion && feedVersion && compareVersions(feedVersion, seedVersion) < 0);
+
+  const probes = [...(seed.probes || [])];
+  const eaa = [...(seed.eaa || [])];
+  const gateways = [...(seed.gateways || [])];
+
+  let feedApplied = 0;
+  let feedRejected = 0;
+
+  if (pack && !feedIsOlder) {
+    for (const p of pack.probes || []) {
+      const idx = probes.findIndex(x => x.id === p.id);
+      if (idx >= 0) probes[idx] = p;
+      else probes.push(p);
+      feedApplied++;
+    }
+    for (const e of pack.eaa || []) {
+      const key = e.id || e.rule;
+      const idx = key ? eaa.findIndex(x => (x.id || x.rule) === key) : -1;
+      if (idx >= 0) eaa[idx] = e;
+      else eaa.push(e);
+      feedApplied++;
+    }
+    for (const g of pack.gateways || []) {
+      const key = typeof g === 'string' ? g : (g.id || g.rule || g.domain);
+      const idx = key
+        ? gateways.findIndex(x => (typeof x === 'string' ? x : (x.id || x.rule || x.domain)) === key)
+        : -1;
+      if (idx >= 0) gateways[idx] = g;
+      else gateways.push(g);
+      feedApplied++;
+    }
+  } else if (pack && feedIsOlder) {
+    feedRejected = (pack.probes?.length || 0) + (pack.eaa?.length || 0) + (pack.gateways?.length || 0);
+  }
+
+  return {
+    seedVersion,
+    feedVersion,
+    feedIsOlder,
+    feedApplied,
+    feedRejected,
+    probes,
+    eaa,
+    gateways,
+  };
+}

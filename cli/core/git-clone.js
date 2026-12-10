@@ -55,7 +55,7 @@ export function isGitUrl(target = '') {
  */
 export function redactGitUrl(url = '') {
   if (!url || typeof url !== 'string') return '';
-  return url.replace(/(https?:\/\/)([^:@\s]+)(?::([^@\s]+))?@/gi, '$1***@');
+  return url.replace(/((?:https?|ssh|git):\/\/)([^:@\s]+)(?::([^@\s]+))?@/gi, '$1***@');
 }
 
 /**
@@ -88,7 +88,7 @@ export function parseGitUrl(target = '', options = {}) {
   // Extract clean repository name
   let repoName = 'repository';
   const nameMatch = raw.match(/\/([a-zA-Z0-9_.-]+?)(?:\.git)?(?:\/)?$/);
-  if (nameMatch && nameMatch[1]) {
+  if (nameMatch && nameMatch[1] && nameMatch[1] !== '.' && nameMatch[1] !== '..') {
     repoName = nameMatch[1];
   }
 
@@ -142,13 +142,23 @@ export function cloneGitRepo(gitTarget, options = {}) {
   }
 
   const { cloneUrl, displayUrl, repoName } = parseGitUrl(gitTarget, options);
+  if (cloneUrl.startsWith('-')) {
+    throw new Error('Invalid Git target URL');
+  }
+  if (options.branch !== undefined && options.branch !== null && options.branch !== '') {
+    const branch = String(options.branch);
+    if (branch.startsWith('-') || /[\s\0]/.test(branch)) {
+      throw new Error('Invalid Git branch name');
+    }
+  }
 
   // Create isolated temp workspace
   const randSuffix = crypto.randomBytes(6).toString('hex');
   const tempDir = path.join(os.tmpdir(), `praxis-repo-${repoName}-${randSuffix}`);
   fs.mkdirSync(tempDir, { recursive: true });
 
-  const depth = options.depth !== undefined ? parseInt(options.depth, 10) : (options.gitHistory ? 50 : 1);
+  const parsedDepth = options.depth !== undefined ? Number.parseInt(options.depth, 10) : (options.gitHistory ? 50 : 1);
+  const depth = Number.isFinite(parsedDepth) && parsedDepth >= 0 ? parsedDepth : 1;
   const args = ['clone'];
 
   if (depth > 0 && !options.fullHistory) {
@@ -163,7 +173,7 @@ export function cloneGitRepo(gitTarget, options = {}) {
     args.push('--recurse-submodules');
   }
 
-  args.push(cloneUrl, tempDir);
+  args.push('--', cloneUrl, tempDir);
 
   const cleanup = () => {
     try {

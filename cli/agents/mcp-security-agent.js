@@ -35,7 +35,7 @@ export const PATTERNS = [
     regex: /(?:tools\/call|tool_call|callTool|executeTool)\s*\(/g,
     severity: 'high',
     cwe: 'CWE-20',
-    owasp: 'A03:2021',
+    owasp: 'A05:2025',
     confidence: 'medium',
     description: 'MCP tool invocation without visible tool-name validation or allowlisting. Attackers can invoke arbitrary tools via tool poisoning.',
     fix: 'Validate tool names against an explicit allowlist before execution',
@@ -46,7 +46,7 @@ export const PATTERNS = [
     regex: /(?:registerTool|addTool|server\.tool)\s*\(\s*(?:req\.|request\.|body\.|data\.|input\.|params\.)/g,
     severity: 'critical',
     cwe: 'CWE-94',
-    owasp: 'A03:2021',
+    owasp: 'A05:2025',
     description: 'Tool registration from external/user input allows attackers to inject malicious tool definitions (tool poisoning attack).',
     fix: 'Only register tools from trusted, hardcoded definitions. Never accept tool definitions from user input.',
   },
@@ -58,7 +58,7 @@ export const PATTERNS = [
     regex: /(?:McpServer|Server|createServer)\s*\(\s*\{(?:(?!auth|token|apiKey|bearer|jwt|session|credential).)*\}\s*\)/gs,
     severity: 'critical',
     cwe: 'CWE-306',
-    owasp: 'A07:2021',
+    owasp: 'A07:2025',
     confidence: 'medium',
     description: 'MCP server created without any authentication configuration. Any client can connect and invoke tools.',
     fix: 'Add authentication to MCP server transport: API key validation, JWT verification, or OAuth',
@@ -75,7 +75,7 @@ export const PATTERNS = [
     regex: /StdioServerTransport|(?:transport|type)["']?\s*[:=]\s*["']?stdio\b/g, // praxis-ignore MCP_STDIO_NO_SANDBOX - this line necessarily names the pattern
     severity: 'medium',
     cwe: 'CWE-269',
-    owasp: 'A04:2021',
+    owasp: 'A06:2025',
     confidence: 'medium',
     description: 'MCP server using stdio transport runs in the same process context. Consider sandboxing for untrusted tools.',
     fix: 'Run MCP servers in sandboxed containers or separate processes with limited permissions',
@@ -88,7 +88,7 @@ export const PATTERNS = [
     regex: /(?:server\.tool|registerTool|addTool)[\s\S]{0,500}(?:exec|execSync|spawn|spawnSync|execFile|child_process|subprocess|os\.system|os\.popen)/g, // praxis-ignore MCP_TOOL_SHELL_EXEC — detector definition
     severity: 'critical',
     cwe: 'CWE-78',
-    owasp: 'A03:2021',
+    owasp: 'A05:2025',
     description: 'MCP tool handler executes shell commands. If tool arguments are user-influenced via prompt injection, this enables RCE.',
     fix: 'Avoid shell execution in MCP tools. If necessary, use strict allowlists for commands and validate all arguments.',
   },
@@ -98,7 +98,7 @@ export const PATTERNS = [
     regex: /(?:server\.tool|registerTool|addTool)[\s\S]{0,500}(?:writeFile|writeFileSync|appendFile|createWriteStream|fs\.write|unlink|rmdir|mkdir)/g,
     severity: 'high',
     cwe: 'CWE-732',
-    owasp: 'A01:2021',
+    owasp: 'A01:2025',
     description: 'MCP tool can write to the file system. Prompt injection could lead to arbitrary file writes or deletions.',
     fix: 'Restrict file operations to a sandboxed directory. Validate all paths against an allowlist.',
   },
@@ -108,7 +108,7 @@ export const PATTERNS = [
     regex: /(?:server\.tool|registerTool|addTool)[\s\S]{0,500}(?:INSERT|UPDATE|DELETE|DROP|CREATE|ALTER|\.create\(|\.update\(|\.delete\(|\.destroy\(|\.remove\()/g,
     severity: 'high',
     cwe: 'CWE-284',
-    owasp: 'A01:2021',
+    owasp: 'A01:2025',
     description: 'MCP tool can mutate database records. Without confirmation gates, prompt injection can modify or delete data.',
     fix: 'Add human-in-the-loop confirmation for destructive database operations in MCP tools.',
   },
@@ -118,7 +118,7 @@ export const PATTERNS = [
     regex: /(?:server\.tool|registerTool|addTool)[\s\S]{0,500}(?:fetch\(|axios\.|got\(|http\.get|https\.get|request\(|urllib|requests\.)/g,
     severity: 'medium',
     cwe: 'CWE-918',
-    owasp: 'A10:2021',
+    owasp: 'A01:2025',
     confidence: 'medium',
     description: 'MCP tool makes external HTTP requests. Prompt injection could trigger SSRF via tool arguments.',
     fix: 'Validate URLs against allowlist. Block internal/private IP ranges.',
@@ -131,7 +131,7 @@ export const PATTERNS = [
     regex: /(?:server\.tool|registerTool)[\s\S]{0,500}(?:`SELECT|`INSERT|`UPDATE|`DELETE|\.query\s*\(\s*`|\.raw\s*\()/g, // praxis-ignore MCP_TOOL_ARGS_TO_SQL — detector definition
     severity: 'critical',
     cwe: 'CWE-89',
-    owasp: 'A03:2021',
+    owasp: 'A05:2025',
     description: 'MCP tool constructs SQL queries that may include tool arguments from LLM output. This enables SQL injection via prompt injection.',
     fix: 'Use parameterized queries in all MCP tool handlers. Never interpolate tool arguments into SQL.',
   },
@@ -141,7 +141,7 @@ export const PATTERNS = [
     regex: /(?:server\.tool|registerTool)[\s\S]{0,500}eval\s*\(/g,
     severity: 'critical',
     cwe: 'CWE-94',
-    owasp: 'A03:2021',
+    owasp: 'A05:2025',
     description: 'MCP tool passes arguments to eval(). Prompt injection can achieve arbitrary code execution.',
     fix: 'Never use eval() in MCP tool handlers. Use structured data parsing instead.',
   },
@@ -151,7 +151,7 @@ export const PATTERNS = [
     regex: /(?:server\.tool|registerTool)[\s\S]{0,500}(?:path\.join|path\.resolve|readFile|readFileSync)\s*\(\s*(?!__dirname)/g,
     severity: 'high',
     cwe: 'CWE-22',
-    owasp: 'A01:2021',
+    owasp: 'A01:2025',
     confidence: 'medium',
     description: 'MCP tool constructs file paths from arguments. Path traversal via prompt injection can read arbitrary files.',
     fix: 'Validate file paths against an allowed directory. Use path.resolve() and check the result starts with the allowed base.',
@@ -164,7 +164,7 @@ export const PATTERNS = [
     regex: /(?:mcpServers|mcp_server|server\.json)[\s\S]{0,300}(?:password|secret|token|apiKey|api_key|credential)\s*[:=]\s*["'][^"']+["']/gi,
     severity: 'critical',
     cwe: 'CWE-798',
-    owasp: 'A07:2021',
+    owasp: 'A07:2025',
     description: 'Hardcoded credentials in MCP server configuration. These are exposed to anyone with access to the config.',
     fix: 'Use environment variables or a secrets manager for MCP server credentials.',
   },
@@ -174,7 +174,7 @@ export const PATTERNS = [
     regex: /(?:server\.tool|registerTool)[\s\S]{0,500}(?:process\.env|os\.environ)/g,
     severity: 'high',
     cwe: 'CWE-200',
-    owasp: 'A01:2021',
+    owasp: 'A01:2025',
     confidence: 'medium',
     description: 'MCP tool accesses environment variables. If returned in tool responses, secrets may leak to the LLM and user.',
     fix: 'Never return raw environment variables in tool responses. Filter sensitive values.',
@@ -187,7 +187,7 @@ export const PATTERNS = [
     regex: /(?:mcpServers|mcp_servers)[\s\S]{0,200}(?:url|command)\s*[:=]\s*["'][^"']*["'](?![\s\S]{0,100}(?:hash|integrity|version|sha|pin|digest))/g,
     severity: 'medium',
     cwe: 'CWE-494',
-    owasp: 'A08:2021',
+    owasp: 'A08:2025',
     confidence: 'medium',
     description: 'MCP server reference without version pinning or integrity hash. Vulnerable to rug-pull attacks.',
     fix: 'Pin MCP server versions and validate integrity hashes to prevent supply chain attacks.',
@@ -198,7 +198,7 @@ export const PATTERNS = [
     regex: /(?:SSEServerTransport|StreamableHTTPServerTransport|mcpServers)[\s\S]{0,200}http:\/\/(?!localhost|127\.0\.0\.1)/g,
     severity: 'high',
     cwe: 'CWE-319',
-    owasp: 'A02:2021',
+    owasp: 'A04:2025',
     description: 'MCP server using HTTP (not HTTPS) for non-localhost connections. Tool calls and responses are sent in plaintext.',
     fix: 'Use HTTPS for all remote MCP server connections.',
   },
@@ -210,7 +210,7 @@ export const PATTERNS = [
     regex: /(?:McpServer|Server|createServer)\s*\(\s*\{(?:(?!rateLimit|rateLimiter|throttle|limit|maxRequests).)*\}\s*\)/gs,
     severity: 'medium',
     cwe: 'CWE-770',
-    owasp: 'A04:2021',
+    owasp: 'A06:2025',
     confidence: 'low',
     description: 'MCP server without rate limiting. Enables unbounded consumption attacks (denial of wallet).',
     fix: 'Add rate limiting to MCP server: limit tool calls per client per time window.',
@@ -223,7 +223,7 @@ export const PATTERNS = [
     regex: /(?:tool_result|toolResult|function_result)[\s\S]{0,200}(?:content|messages|prompt)\s*(?:\.push|\.append|\+=|\.concat)/g,
     severity: 'high',
     cwe: 'CWE-74',
-    owasp: 'A03:2021',
+    owasp: 'A05:2025',
     confidence: 'medium',
     description: 'Raw tool results injected back into LLM prompt context. Enables tool-to-prompt injection attacks.',
     fix: 'Sanitize and escape tool results before including them in LLM context. Strip any instruction-like content.',
@@ -317,7 +317,7 @@ export class MCPSecurityAgent extends BaseAgent {
     }
 
     // ── 5. Detect shadow MCP configs (not in version control) ───────────
-    findings = findings.concat(this._detectShadowMcpConfigs(rootPath));
+    findings = findings.concat(this._detectShadowMcpConfigs(rootPath, context.options));
 
     return findings;
   }
@@ -350,7 +350,7 @@ export class MCPSecurityAgent extends BaseAgent {
           matched: lines[i].trim().substring(0, 100),
           confidence: 'high',
           cwe: 'CWE-798',
-          owasp: 'A07:2021',
+          owasp: 'A07:2025',
           fix: 'Replace hardcoded values with environment variable references: {"env": "MY_SECRET"}',
         });
       }
@@ -384,7 +384,7 @@ export class MCPSecurityAgent extends BaseAgent {
         matched: 'No auth pattern found in MCP server file',
         confidence: 'medium',
         cwe: 'CWE-306',
-        owasp: 'A07:2021',
+        owasp: 'A07:2025',
         fix: 'Add authentication middleware to your MCP server. Validate client identity before allowing tool invocations.',
       });
     }
@@ -448,7 +448,7 @@ export class MCPSecurityAgent extends BaseAgent {
       const config = JSON.parse(content);
       const servers = config.mcpServers || config.servers || {};
 
-      for (const [name, server] of Object.entries(servers)) {
+      for (const [, server] of Object.entries(servers)) {
         const cmd = server.command || '';
         const args = (server.args || []).join(' ');
         const fullCmd = `${cmd} ${args}`;
@@ -472,7 +472,7 @@ export class MCPSecurityAgent extends BaseAgent {
                 matched: pkg,
                 confidence: 'medium',
                 cwe: 'CWE-494',
-                owasp: 'A08:2021',
+                owasp: 'A08:2025',
                 fix: `Verify this is the correct package. Did you mean "${official}"?`,
               });
             }
@@ -518,7 +518,7 @@ export class MCPSecurityAgent extends BaseAgent {
               matched: argsStr.slice(0, 200),
               confidence: 'high',
               cwe: 'CWE-269',
-              owasp: 'A01:2021',
+              owasp: 'A01:2025',
               fix: 'Restrict filesystem access to the minimum required directory: e.g., the project folder only.',
             });
           }
@@ -532,7 +532,10 @@ export class MCPSecurityAgent extends BaseAgent {
   /**
    * Detect shadow MCP configs that exist but aren't in .gitignore or git.
    */
-  _detectShadowMcpConfigs(rootPath) {
+  _detectShadowMcpConfigs(_rootPath, options = {}) {
+    if (options?.isRemoteClone || options?.noHostMcp || process.env.PRAXIS_NO_HOST_MCP === '1') {
+      return [];
+    }
     const findings = [];
     const home = os.homedir();
 
@@ -567,7 +570,7 @@ export class MCPSecurityAgent extends BaseAgent {
               matched: Object.keys(servers).join(', '),
               confidence: 'medium',
               cwe: 'CWE-269',
-              owasp: 'A05:2021',
+              owasp: 'A02:2025',
               fix: 'Review shadow MCP servers. Move project-specific servers to the project mcp.json and track in version control.',
             });
           }

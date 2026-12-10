@@ -17,8 +17,10 @@ export class ReconAgent extends BaseAgent {
   }
 
   async analyze(context) {
-    const { rootPath } = context;
-    const files = await this.discoverFiles(rootPath);
+    const { rootPath, options = {} } = context;
+    const files = await this.discoverFiles(rootPath, ['**/*'], {
+      includeTests: options.includeTests !== false && !options.excludeTests,
+    });
 
     const recon = {
       frameworks: [],
@@ -140,7 +142,8 @@ export class ReconAgent extends BaseAgent {
       if (['vercel.json', 'netlify.toml', 'next.config.js', 'next.config.mjs',
            'next.config.ts', 'docker-compose.yml', 'docker-compose.yaml',
            'nginx.conf', 'Caddyfile', 'firebase.json', 'supabase/config.toml'
-          ].includes(basename)) {
+          ].includes(basename) ||
+          /(?:hermes\.config|hermes-skills|agent-manifest|tool-registry|hermes-tools|\.(?:hermes|claude|cursor)\/)/i.test(relPath)) {
         recon.configFiles.push(relPath);
       }
     }
@@ -182,6 +185,10 @@ export class ReconAgent extends BaseAgent {
         if (allDeps['openai'] || allDeps['@anthropic-ai/sdk'] || allDeps['ai']) {
           recon.frameworks.push('ai-app');
         }
+        if (Object.keys(allDeps).some(d => /hermes/i.test(d))) {
+          recon.frameworks.push('hermes');
+        }
+        recon.dependencies = Object.keys(allDeps);
 
         // Mobile
         if (allDeps['react-native'] || allDeps['expo']) recon.frameworks.push('react-native');

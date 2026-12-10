@@ -8,11 +8,11 @@
  * they're deleted but they're still accessible.
  */
 
-import { execSync, execFileSync } from 'child_process';
+import { execSync, execFileSync, spawn } from 'child_process';
 import path from 'path';
 import { createHash } from 'crypto';
 import { BaseAgent, createFinding } from './base-agent.js';
-import { SECRET_PATTERNS } from '../utils/patterns.js';
+import { SECRET_PATTERNS, TEST_FILE_PATTERNS } from '../utils/patterns.js';
 import { isDocumentedSecretExample } from '../utils/entropy.js';
 
 // Compile a fast combined regex from all secret patterns
@@ -40,54 +40,40 @@ export class GitHistoryScanner extends BaseAgent {
       const maxCommits = options?.maxCommits || 50;
       const since = options?.since || null;
 
-      const gitArgs = ['-C', rootPath, 'log', '--all', '--diff-filter=A', '--diff-filter=M', '-p', '--no-color', `--max-count=${parseInt(maxCommits, 10)}`];
+      const gitArgs = [
+        '-C', rootPath, 'log', '--all',
+        '--no-ext-diff', '--no-textconv',
+        '--diff-filter=A', '--diff-filter=M',
+        '-p', '--no-color',
+        `--max-count=${parseInt(maxCommits, 10)}`,
+      ];
       if (since) {
         gitArgs.push(`--since=${since}`);
       }
 
-      let diffOutput;
-      try {
-        diffOutput = execFileSync('git', gitArgs, {
-          cwd: rootPath,
-          encoding: 'utf-8',
-          maxBuffer: 50 * 1024 * 1024, // 50MB buffer
-          timeout: 60000, // 60s timeout
-        });
-      } catch (err) {
-        throw new Error(`Git history scan failed: ${err.message}`);
-      }
-
-      if (!diffOutput) return [];
-
-      // Parse the diff output
+      // Stream git log line-by-line so multi-megabyte commit diffs (e.g. ML datasets)
+      // never fail with spawnSync ENOBUFS.
       let currentFile = '';
       let currentCommit = '';
       let currentDate = '';
-      const lines = diffOutput.split('\n');
 
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-
-        // Track current commit
+      const processLine = (line) => {
         if (line.startsWith('commit ')) {
-          currentCommit = line.slice(7, 17); // First 10 chars of hash
+          currentCommit = line.slice(7, 17);
         }
         if (line.startsWith('Date:')) {
           currentDate = line.slice(5).trim();
         }
-
-        // Track current file
         if (line.startsWith('diff --git ')) {
           const match = line.match(/diff --git a\/(.+) b\//);
           if (match) currentFile = match[1];
         }
 
-        // Only check added lines (lines starting with +)
-        if (!line.startsWith('+') || line.startsWith('+++')) continue;
+        if (!line.startsWith('+') || line.startsWith('+++')) return;
+        if (line.length > 8192) return;
+        if (options?.excludeTests && currentFile && TEST_FILE_PATTERNS.some(p => p.test(currentFile))) return;
 
-        const addedLine = line.slice(1); // Remove the leading +
-
-        // Check against all secret patterns
+        const addedLine = line.slice(1);
         for (const p of FAST_SECRET_PATTERNS) {
           p.pattern.lastIndex = 0;
           let match;
@@ -96,12 +82,11 @@ export class GitHistoryScanner extends BaseAgent {
             const key = `${p.name}:${createHash('sha256').update(match[0]).digest('hex')}`;
             if (seen.has(key)) continue;
             seen.add(key);
-            // Check if this secret still exists in current working tree
             const stillExists = this.existsInWorkingTree(rootPath, match[0]);
 
             findings.push(createFinding({
               file: path.join(rootPath, currentFile),
-              line: 0, // Line number not meaningful in history
+              line: 0,
               severity: stillExists ? p.severity : this.elevateSeverity(p.severity),
               category: 'history',
               rule: 'GIT_HISTORY_SECRET',
@@ -110,6 +95,8 @@ export class GitHistoryScanner extends BaseAgent {
                 ? `Secret found in current code AND in git history (commit ${currentCommit}).`
                 : `Secret was removed from code but still exists in git history (commit ${currentCommit}, ${currentDate}). Anyone with repo access can retrieve it.`,
               matched: this.maskSecret(match[0]),
+              cwe: 'CWE-798',
+              owasp: 'A04:2025',
               confidence: 'high',
               fix: stillExists
                 ? 'Remove from code, rotate the credential, then clean git history with BFG or git filter-repo'
@@ -117,7 +104,48 @@ export class GitHistoryScanner extends BaseAgent {
             }));
           }
         }
-      }
+      };
+
+      await new Promise((resolve, reject) => {
+        const child = spawn('git', gitArgs, {
+          cwd: rootPath,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        let remainder = '';
+        let stderr = '';
+        let timedOut = false;
+        const timer = setTimeout(() => {
+          timedOut = true;
+          try { child.kill(); } catch { /* ignore */ }
+        }, 60000);
+
+        child.stdout.setEncoding('utf8');
+        child.stdout.on('data', (chunk) => {
+          const combined = remainder + chunk;
+          const parts = combined.split('\n');
+          remainder = parts.pop() ?? '';
+          for (const line of parts) processLine(line);
+        });
+        child.stderr.setEncoding('utf8');
+        child.stderr.on('data', (chunk) => {
+          if (stderr.length < 4096) stderr += chunk;
+        });
+        child.on('error', (err) => {
+          clearTimeout(timer);
+          reject(new Error(`Git history scan failed: ${err.message}`));
+        });
+        child.on('close', (code) => {
+          clearTimeout(timer);
+          if (remainder) processLine(remainder);
+          if (timedOut) {
+            reject(new Error('Git history scan failed: timed out after 60s'));
+          } else if (code !== 0) {
+            reject(new Error(`Git history scan failed: git exited ${code}${stderr ? `: ${stderr.trim().slice(0, 200)}` : ''}`));
+          } else {
+            resolve();
+          }
+        });
+      });
 
       return findings;
 
@@ -160,8 +188,7 @@ export class GitHistoryScanner extends BaseAgent {
   }
 
   maskSecret(secret) {
-    if (secret.length <= 10) return secret.slice(0, 4) + '***';
-    return secret.slice(0, 8) + '***' + secret.slice(-4);
+    return `${String(secret || '').slice(0, 3)}***`;
   }
 }
 

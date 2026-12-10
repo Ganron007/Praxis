@@ -232,4 +232,4 @@ export const PATHS = {
   get META_PATH() { return metaPath(); },
   SEED_PATH,
 };
-export const sources = { osv, ghsa, kev, epss, nvd, gitleaks, snyk, socket, gitguardian, sonatype, phylum };
+export const sources = { osv, ghsa, kev, epss, nvd, gitleaks, threatpack, snyk, socket, gitguardian, sonatype, phylum };

@@ -96,7 +96,9 @@ export class Orchestrator {
     if (reconSpinner) reconSpinner.succeed(chalk.green('Attack surface mapped'));
 
     // ── 2. Discover files once (shared across agents) ─────────────────────────
-    const files = await this.reconAgent.discoverFiles(absolutePath);
+    const files = await this.reconAgent.discoverFiles(absolutePath, ['**/*'], {
+      includeTests: options.includeTests !== false && !options.excludeTests,
+    });
 
     // ── 3. Filter agents if specific ones requested ───────────────────────────
     let agentsToRun = this.agents;
@@ -132,14 +134,21 @@ export class Orchestrator {
       color: 'cyan'
     }).start();
 
-    // Filter agents by framework relevance (shouldRun check)
+    // Filter agents by framework relevance (shouldRun check). Skipped agents
+    // are surfaced by name in the result — a scan must never silently imply
+    // that all 28 agents ran when some were gated off for this target profile.
+    const skippedAgentList = [];
     const relevantAgents = agentsToRun.filter(a => {
-      if (typeof a.shouldRun === 'function') {
-        return a.shouldRun(recon);
+      const runs = typeof a.shouldRun === 'function' ? a.shouldRun(recon) : true;
+      if (!runs) {
+        skippedAgentList.push({
+          agent: a.name,
+          reason: 'shouldRun() returned false for this target profile',
+        });
       }
-      return true;
+      return runs;
     });
-    const skippedAgents = agentsToRun.length - relevantAgents.length;
+    const skippedAgents = skippedAgentList.length;
 
     for (let i = 0; i < relevantAgents.length; i += concurrency) {
       const chunk = relevantAgents.slice(i, i + concurrency);
@@ -153,6 +162,11 @@ export class Orchestrator {
 
         if (result.status === 'fulfilled') {
           const findings = result.value;
+          // Stamp provenance so reports/UI can separate findings per source
+          // instead of one undifferentiated pool.
+          for (const f of findings) {
+            if (f && typeof f === 'object' && !f.source) f.source = agent.name;
+          }
           agentResults.push({
             agent: agent.name,
             category: agent.category,
@@ -184,6 +198,18 @@ export class Orchestrator {
             success: false,
             error: result.reason.message,
           });
+          if (typeof options.onProgress === 'function') {
+            try {
+              options.onProgress({
+                agent: agent.name,
+                category: agent.category,
+                done: agentResults.length,
+                total: relevantAgents.length,
+                findingCount: 0,
+                success: false,
+              });
+            } catch { /* a progress listener must never break a scan */ }
+          }
         }
       }
     }
@@ -229,7 +255,10 @@ export class Orchestrator {
     // ── 7. Second-pass verification (confirms or downgrades findings) ───────
     if (!options.skipVerifier) {
       const verifySpinner = quiet ? null : ora({ text: 'Verifying findings...', color: 'cyan' }).start();
-      allFindings = this.verifierAgent.verify(allFindings, options);
+      allFindings = this.verifierAgent.verify(allFindings, {
+        ...options,
+        verifyMedium: options.verifyMedium !== false,
+      });
       const verified = allFindings.filter(f => f.verified === true).length;
       const downgraded = allFindings.filter(f => f.verified === false).length;
       if (verifySpinner) {
@@ -240,12 +269,16 @@ export class Orchestrator {
     }
 
     // ── 8. Deep LLM analysis (optional, --deep flag) ───────────────────────
-    if (options.deep) {
+    // --no-ai / ai:false deterministically disables every LLM path, deep included.
+    if (options.deep && options.ai !== false && !options.noAi) {
       const analyzer = DeepAnalyzer.create(absolutePath, {
         local: options.local,
+        provider: options.provider,
+        baseUrl: options.baseUrl,
         model: options.model,
         budgetCents: options.budget ?? 50,
         verbose: options.verbose,
+        cache: options.llmCache || null,
       });
 
       if (analyzer) {
@@ -285,6 +318,9 @@ export class Orchestrator {
     try {
       const { runGovernanceAudits } = await import('./governance-audits.js');
       const governance = runGovernanceAudits({ rootPath: absolutePath, files, findings: allFindings });
+      for (const f of governance) {
+        if (f && typeof f === 'object' && !f.source) f.source = 'Governance Audits';
+      }
       allFindings = allFindings.concat(governance);
     } catch { /* governance audits are additive — never break a scan */ }
 
@@ -308,7 +344,7 @@ export class Orchestrator {
     // paths, so no write is redirected by this.
     normalizeFindingPaths(allFindings, absolutePath);
 
-    return { recon, findings: allFindings, agentResults };
+    return { recon, findings: allFindings, agentResults, skippedAgents: skippedAgentList };
   }
 
   /**

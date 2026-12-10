@@ -17,7 +17,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { getStandardsSummary } from '../utils/standards/index.js';
-import { CATEGORIES, FALLBACK_CATEGORY_MAP } from './scoring-engine.js';
+import { CATEGORIES } from './scoring-engine.js';
 import {
   SEVERITY_COLORS as SEV_COLORS,
   GRADE_COLORS,
@@ -32,6 +32,7 @@ import {
 import { buildScanFingerprint, fingerprintLine } from '../utils/scan-fingerprint.js';
 import { readFixLedger, summarizeFixLedger, isReversible } from '../utils/fix-ledger.js';
 import { readScoreHistory, summarizeHistory } from '../utils/score-history.js';
+import { redactFinding, isSecretFinding, maskLineSecrets } from '../core/output/redact.js';
 import { toolVersion } from '../core/version.js';
 import { displayPath } from '../core/paths.js';
 
@@ -63,7 +64,7 @@ export class HTMLReporter {
   }
 
   /** Base theme (shared) + the forensic-report components only this report uses. */
-  getSharedStyles(gradeColor, score) {
+  getSharedStyles(gradeColor, _score) {
     return baseStyles() + `
       .app-header{background:#0d1527;border-bottom:1px solid #1e293b;position:sticky;top:0;z-index:50;padding:0.75rem 2rem}
       .header-inner{max-width:1440px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:1.5rem}
@@ -131,8 +132,6 @@ export class HTMLReporter {
 
   generateHeaderHTML(activeTab, projectName, scoreResult, isMultiPage = false) {
     const gradeLetter = scoreResult.grade?.letter || scoreResult.grade || 'F';
-    const gradeColors = GRADE_COLORS;
-    const gradeColor = gradeColors[gradeLetter] || '#ef4444';
 
     // Single-page reports switch tabs via a delegated click handler on [data-tab].
     // This replaces `href="javascript:switchTab(...)"`, which required an inline
@@ -159,7 +158,7 @@ export class HTMLReporter {
             <span class="brand-badge">v${PKG_VERSION}</span>
           </div>
           <nav class="nav-tabs">
-            ${['overview', 'agents', 'findings', 'standards', 'abom', 'remediation'].map((t, i) => {
+            ${['overview', 'agents', 'findings', 'standards', 'abom', 'remediation'].map(t => {
               const labels = {
                 overview: '1 · Overview',
                 agents: '2 · Agent Coverage',
@@ -194,7 +193,7 @@ export class HTMLReporter {
   /**
    * Generates a Granular Multi-Page Security Report Suite into a target directory.
    */
-  generateReportSuite(scoreResult, findings = [], depVulns = [], recon = {}, remediationPlan = [], rootPath = process.cwd(), outputDir = 'report', agentResults = [], filesScanned = null) {
+  generateReportSuite(scoreResult, findings = [], _depVulns = [], recon = {}, remediationPlan = [], rootPath = process.cwd(), outputDir = 'report', agentResults = [], filesScanned = null) {
     fs.mkdirSync(outputDir, { recursive: true });
 
     const pages = [
@@ -207,11 +206,13 @@ export class HTMLReporter {
     ];
 
     const gradeLetter = scoreResult.grade?.letter || scoreResult.grade || 'F';
-    const gradeColors = GRADE_COLORS;
-    const gradeColor = gradeColors[gradeLetter] || '#ef4444';
-    const projectName = path.basename(rootPath || 'project');
+    const gradeColor = GRADE_COLORS[gradeLetter] || '#ef4444';
+    const projectName = scoreResult.displayName || path.basename(rootPath || 'project');
 
     for (const p of pages) {
+      const pageScripts = p.tab === 'findings'
+        ? `\n<script>\n${this.getFindingsScript()}\n</script>`
+        : '';
       const fullHtml = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -228,7 +229,7 @@ ${this.generateHeaderHTML(p.tab, projectName, scoreResult, true)}
     Praxis AI Security Framework v${PKG_VERSION} · Target: <code>${this.esc(projectName)}</code> · 100% Relative Path Normalization
     <br><span style="font-size:0.72rem">${this.esc(this.getFingerprintLine(filesScanned))}</span>
   </footer>
-</main>
+</main>${pageScripts}
 </body>
 </html>`;
       fs.writeFileSync(path.join(outputDir, p.name), fullHtml, 'utf8');
@@ -240,11 +241,10 @@ ${this.generateHeaderHTML(p.tab, projectName, scoreResult, true)}
   /**
    * Generates a Unified Single-File HTML Report with instant tabbed switching.
    */
-  generateFullReport(scoreResult, findings = [], depVulns = [], recon = {}, remediationPlan = [], rootPath = process.cwd(), outputPath = null, agentResults = [], filesScanned = null) {
-    const projectName = path.basename(rootPath || 'project');
+  generateFullReport(scoreResult, findings = [], _depVulns = [], recon = {}, remediationPlan = [], rootPath = process.cwd(), _outputPath = null, agentResults = [], filesScanned = null) {
+    const projectName = scoreResult.displayName || path.basename(rootPath || 'project');
     const gradeLetter = scoreResult.grade?.letter || scoreResult.grade || 'F';
-    const gradeColors = GRADE_COLORS;
-    const gradeColor = gradeColors[gradeLetter] || '#ef4444';
+    const gradeColor = GRADE_COLORS[gradeLetter] || '#ef4444';
 
     const overviewHTML = this.renderOverviewSection(scoreResult, findings, recon, rootPath);
     const agentsHTML = this.renderAgentCoverageSection(agentResults, scoreResult);
@@ -305,7 +305,13 @@ window.addEventListener('DOMContentLoaded', function () {
   switchTab(TABS.includes(fromHash) ? fromHash : 'overview', false);
 });
 
-let activeSev = 'all';
+${this.getFindingsScript()}
+</script>`,
+    });
+  }
+
+  getFindingsScript() {
+    return `let activeSev = 'all';
 let searchTerm = '';
 
 function filterFindingsSev(sev, btn) {
@@ -340,16 +346,14 @@ function applyFindingFilters() {
 function toggleDetail(id) {
   const el = document.getElementById('detail-' + id);
   if (el) el.style.display = el.style.display === 'none' ? 'block' : 'none';
-}
-</script>`,
-    });
+}`;
   }
 
   renderOverviewSection(scoreResult, findings, recon, rootPath) {
     const bySeverity = countBySeverity(findings);
 
     const catEntries = Object.entries(scoreResult.categories || CATEGORIES);
-    const catRows = catEntries.map(([k, cat]) => {
+    const catRows = catEntries.map(([, cat]) => {
       const deduction = Math.round((cat.deduction || 0) * 10) / 10;
       const count = Object.values(cat.counts || {}).reduce((a, b) => a + b, 0);
       const color = deduction > 5 ? '#ef4444' : deduction > 0 ? '#f97316' : '#22c55e';
@@ -435,12 +439,12 @@ function toggleDetail(id) {
         <div class="table-responsive">
           <table>
             <tbody>
-              <tr><td style="width:220px"><strong>Primary Frameworks</strong></td><td>${(recon.frameworks || []).join(', ') || 'Express, Node.js'}</td></tr>
-              <tr><td><strong>Source Languages</strong></td><td>${(recon.languages || []).join(', ') || 'JavaScript, TypeScript, Python'}</td></tr>
-              <tr><td><strong>Databases &amp; Storage</strong></td><td>${(recon.databases || []).join(', ') || 'Supabase / PostgreSQL'}</td></tr>
-              <tr><td><strong>Cloud &amp; Infrastructure</strong></td><td>${(recon.cloudProviders || []).join(', ') || 'AWS, Docker'}</td></tr>
-              <tr><td><strong>Authentication Patterns</strong></td><td>${(recon.authPatterns || []).join(', ') || 'JWT Bearer, API Keys'}</td></tr>
-              <tr><td><strong>API Routes Discovered</strong></td><td>${(recon.apiRoutes || []).length || 3} endpoint(s) mapped</td></tr>
+              <tr><td style="width:220px"><strong>Primary Frameworks</strong></td><td>${this.renderSignalList(recon.frameworks)}</td></tr>
+              <tr><td><strong>Source Languages</strong></td><td>${this.renderSignalList(recon.languages instanceof Set ? [...recon.languages] : recon.languages)}</td></tr>
+              <tr><td><strong>Databases &amp; Storage</strong></td><td>${this.renderSignalList(recon.databases)}</td></tr>
+              <tr><td><strong>Cloud &amp; Infrastructure</strong></td><td>${this.renderSignalList(recon.cloudProviders)}</td></tr>
+              <tr><td><strong>Authentication Patterns</strong></td><td>${this.renderSignalList(recon.authPatterns)}</td></tr>
+              <tr><td><strong>API Routes Discovered</strong></td><td>${Array.isArray(recon.apiRoutes) ? recon.apiRoutes.length : 0} endpoint(s) mapped</td></tr>
               <tr><td><strong>Frontend Exposure</strong></td><td>${this.renderSignalList(recon.frontendExposure)}</td></tr>
               <tr><td><strong>Model / AI Artifacts</strong></td><td>${this.renderSignalList(recon.modelFiles, recon.hasModelFiles)}</td></tr>
               <tr><td><strong>CI/CD Configs</strong></td><td>${this.renderSignalList(recon.cicd)}</td></tr>
@@ -467,7 +471,12 @@ function toggleDetail(id) {
         ? '<span style="color:#fbbf24">detected (not enumerated)</span>'
         : '<span class="muted">none detected</span>';
     }
-    return list.map(v => `<code style="background:#0a1120;color:#7dd3fc;padding:2px 6px;border-radius:4px;font-size:0.78rem">${this.esc(String(v))}</code>`).join(' ');
+    return list.map(v => {
+      const label = (v && typeof v === 'object')
+        ? (v.file ? `${v.platform || v.name || 'config'}: ${v.file}` : (v.platform || v.name || JSON.stringify(v)))
+        : String(v);
+      return `<code style="background:#0a1120;color:#7dd3fc;padding:2px 6px;border-radius:4px;font-size:0.78rem">${this.esc(label)}</code>`;
+    }).join(' ');
   }
 
   /**
@@ -518,7 +527,7 @@ function toggleDetail(id) {
    * (`{ agent, category, findingCount, success }`) and is optional — the report must
    * still render for callers that don't supply it.
    */
-  renderAgentCoverageSection(agentResults = [], scoreResult = {}) {
+  renderAgentCoverageSection(agentResults = [], _scoreResult = {}) {
     if (!Array.isArray(agentResults) || agentResults.length === 0) {
       return `
         <div class="card">
@@ -617,7 +626,7 @@ function toggleDetail(id) {
   renderFindingsSection(scoreResult, findings, rootPath) {
     const fileCache = new Map();
     const codeContextFor = (f) => {
-      if (!f.file) return [];
+      if (!f.file || !f.line || Number(f.line) <= 0) return [];
       let lines = fileCache.get(f.file);
       if (!lines) {
         try {
@@ -633,18 +642,30 @@ function toggleDetail(id) {
         }
       }
       if (!lines || lines.length === 0) return [];
-      const lineIdx = (f.line || 1) - 1;
+      const lineIdx = Number(f.line) - 1;
       const start = Math.max(0, lineIdx - 3);
       const end = Math.min(lines.length, lineIdx + 4);
-      return lines.slice(start, end).map((text, idx) => ({
-        lineNum: start + idx + 1,
-        text,
-        isVuln: start + idx === lineIdx,
-      }));
+      const secret = isSecretFinding(f);
+      return lines.slice(start, end).map((text, idx) => {
+        const isVuln = start + idx === lineIdx;
+        let safeText = text;
+        if (secret) {
+          safeText = maskLineSecrets(safeText, f.matched);
+          if (isVuln && safeText === text) {
+            safeText = '[REDACTED]';
+          }
+        }
+        return {
+          lineNum: start + idx + 1,
+          text: safeText,
+          isVuln,
+        };
+      });
     };
 
     const findingRows = findings.map((f, idx) => {
-      const relFile = this.normalizePath(f.file, rootPath);
+      const rf = redactFinding(f);
+      const relFile = this.normalizePath(rf.file, rootPath);
       const ctx = codeContextFor(f);
       let codeView = '';
       if (ctx.length > 0) {
@@ -652,8 +673,8 @@ function toggleDetail(id) {
           `<span style="${c.isVuln ? 'background:#ef444426;color:#fca5a5;display:block;font-weight:bold' : ''}">${String(c.lineNum).padStart(4)} | ${this.esc(c.text)}</span>`
         ).join('');
         codeView = `<div class="code-view">${codeLines}</div>`;
-      } else if (f.matched) {
-        codeView = `<div class="code-view">${this.esc(f.matched)}</div>`;
+      } else if (rf.matched) {
+        codeView = `<div class="code-view">${this.esc(rf.matched)}</div>`;
       }
 
       // AST Taint Analysis Block
@@ -695,7 +716,7 @@ function toggleDetail(id) {
         <tr class="finding-row" data-sev="${sevKey}" data-text="${this.esc(searchText)}">
           <td style="width:100px">${severityBadge(f.severity, f.severity || 'unknown')}</td>
           <td style="width:240px"><strong>${this.esc(f.title || f.rule)}</strong><br><small style="color:#64748b">${this.esc(f.category || 'Security')}</small>${f.rule ? `<br><code class="agent-name" style="color:#7dd3fc;font-size:0.72rem">${this.esc(f.rule)}</code>` : ''}</td>
-          <td style="width:240px"><code style="color:#38bdf8">${this.esc(relFile)}:${f.line || 1}</code></td>
+          <td style="width:240px"><code style="color:#38bdf8">${this.esc(relFile)}${f.line && Number(f.line) > 0 ? `:${f.line}` : ''}</code></td>
           <td>
             <div style="font-size:0.88rem;color:#cbd5e1;margin-bottom:0.4rem">${this.esc(f.description || '')}</div>
             <button onclick="toggleDetail(${idx})" style="background:#1e293b;border:1px solid #334155;color:#94a3b8;padding:2px 8px;border-radius:4px;font-size:0.72rem;cursor:pointer">Toggle Code &amp; Dataflow</button>
@@ -703,7 +724,7 @@ function toggleDetail(id) {
               ${codeView}
               ${astHtml}
               ${deepHtml}
-              <div style="margin-top:0.5rem;font-size:0.8rem;color:#86efac"><strong>Remediation:</strong> ${this.esc(f.fix || 'Apply input sanitization or configuration fix.')}</div>
+              <div style="margin-top:0.5rem;font-size:0.8rem;color:#86efac"><strong>Remediation:</strong> ${this.esc(f.fix?.description || (typeof f.fix === 'string' ? f.fix : 'Apply input sanitization or configuration fix.'))}</div>
             </div>
           </td>
         </tr>
@@ -793,14 +814,74 @@ function toggleDetail(id) {
     `;
   }
 
-  renderAbomSection(recon, findings, rootPath) {
-    const agentsDiscovered = findings.filter(f => /AGENT|PROMPT|MCP|MODEL/i.test(f.rule || f.title || ''));
-    
+  renderAbomSection(recon = {}, findings = [], rootPath = process.cwd()) {
+    const rows = [];
+    const seen = new Set();
+    const pushRow = (tagClass, typeLabel, name, location, statusHtml) => {
+      const key = `${typeLabel}::${location}::${name}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      rows.push(`
+              <tr>
+                <td><span class="tag ${tagClass}">${this.esc(typeLabel)}</span></td>
+                <td><strong>${this.esc(name)}</strong></td>
+                <td><code>${this.esc(location)}</code></td>
+                <td>${statusHtml}</td>
+              </tr>`);
+    };
+
+    const agentFindings = (findings || []).filter(f =>
+      /AGENT|PROMPT|MCP|MODEL|HERMES|RAG|SKILL|MEM/i.test(`${f.rule || ''} ${f.category || ''} ${f.title || ''}`)
+    );
+
+    for (const f of agentFindings.slice(0, 40)) {
+      const rel = this.normalizePath(f.file || '', rootPath) || 'project';
+      const ruleText = f.rule || f.title || 'AI Component';
+      const isMcp = /MCP/i.test(ruleText);
+      const isModel = /MODEL/i.test(ruleText);
+      const typeLabel = isMcp ? 'MCP SERVER' : isModel ? 'MODEL ARTIFACT' : 'AI COMPONENT';
+      pushRow(
+        'tag-flagged',
+        typeLabel,
+        f.title || ruleText,
+        `${rel}${f.line ? ':' + f.line : ''}`,
+        `<span style="color:#fca5a5">${this.esc((f.severity || 'medium').toUpperCase())}: ${this.esc(ruleText)}</span>`
+      );
+    }
+
+    for (const cfg of (recon.configFiles || []).slice(0, 20)) {
+      const name = typeof cfg === 'string' ? cfg : (cfg.file || String(cfg));
+      const isMcp = /mcp/i.test(name);
+      const isAgent = /claude|cursor|hermes|windsurf|agent|aider|continue/i.test(name);
+      if (!isMcp && !isAgent) continue;
+      pushRow(
+        'tag-clear',
+        isMcp ? 'MCP CONFIG' : 'AGENT CONFIG',
+        path.basename(name),
+        this.normalizePath(name, rootPath) || name,
+        '<span style="color:#6ee7b7">✓ Discovered</span>'
+      );
+    }
+
+    for (const m of (recon.modelFiles || []).slice(0, 20)) {
+      const name = typeof m === 'string' ? m : String(m);
+      const isSafetensors = /\.safetensors$/i.test(name);
+      pushRow(
+        isSafetensors ? 'tag-clear' : 'tag-flagged',
+        'MODEL ARTIFACT',
+        path.basename(name),
+        this.normalizePath(name, rootPath) || name,
+        isSafetensors
+          ? '<span style="color:#6ee7b7">✓ SafeTensors Format</span>'
+          : '<span style="color:#fbbf24">⚠ Binary / Pickle Check</span>'
+      );
+    }
+
     return `
       <div class="card">
         <div class="card-title">Agent Bill of Materials (ABOM) — CycloneDX 1.5 Specification</div>
         <p style="font-size:0.9rem;color:#94a3b8;margin-bottom:1.2rem">
-          Comprehensive inventory of AI agents, skills, system instructions, MCP tools, models, and third-party data providers.
+          Inventory of AI agents, skills, system instructions, MCP tools, model files, and agentic findings discovered in this target.
         </p>
         <div class="table-responsive">
           <table>
@@ -808,30 +889,7 @@ function toggleDetail(id) {
               <tr><th>Component Type</th><th>Name / Resource</th><th>Location / Origin</th><th>Status / Attestation</th></tr>
             </thead>
             <tbody>
-              <tr>
-                <td><span class="tag tag-clear">SYSTEM PROMPT</span></td>
-                <td><strong>Agent System Instructions</strong></td>
-                <td><code>CLAUDE.md / .cursorrules</code></td>
-                <td><span style="color:#6ee7b7">✓ Validated</span></td>
-              </tr>
-              <tr>
-                <td><span class="tag tag-flagged">MCP SERVER</span></td>
-                <td><strong>Local MCP Tool Registry</strong></td>
-                <td><code>mcp_config.json</code></td>
-                <td><span style="color:#fca5a5">Requires SHA-256 Pinning</span></td>
-              </tr>
-              <tr>
-                <td><span class="tag tag-clear">MODEL ARTIFACT</span></td>
-                <td><strong>Checkpoint Weights</strong></td>
-                <td><code>models/ / safetensors</code></td>
-                <td><span style="color:#6ee7b7">✓ SafeTensors Format</span></td>
-              </tr>
-              <tr>
-                <td><span class="tag tag-clear">LLM GATEWAY</span></td>
-                <td><strong>API Provider Router</strong></td>
-                <td><code>src/routes/ai.py</code></td>
-                <td><span style="color:#6ee7b7">✓ Authenticated</span></td>
-              </tr>
+              ${rows.join('\n') || '<tr><td colspan="4" class="muted" style="text-align:center;padding:1.25rem">No AI agent, MCP, or model artifacts detected in this scan.</td></tr>'}
             </tbody>
           </table>
         </div>
@@ -851,7 +909,7 @@ function toggleDetail(id) {
           <td style="width:60px"><strong>#${idx + 1}</strong></td>
           <td style="width:110px">${severityBadge(sev, sev)}</td>
           <td style="width:260px"><strong>${this.esc(item.title || item.rule || 'Security Fix')}</strong></td>
-          <td style="width:220px"><code>${this.esc(relFile)}:${item.line || 1}</code></td>
+          <td style="width:220px"><code>${this.esc(relFile)}${item.line && Number(item.line) > 0 ? `:${item.line}` : ''}</code></td>
           <td style="color:#86efac;font-size:0.85rem">${this.esc(item.action || item.fix || 'Apply recommended validation patch.')}</td>
         </tr>
       `;
@@ -888,7 +946,7 @@ function toggleDetail(id) {
    *   - always show the sample size and time span beside the chart
    */
   renderTrendSection(scoreResult = {}, rootPath = process.cwd()) {
-    const history = readScoreHistory(rootPath);
+    const history = readScoreHistory(rootPath, scoreResult.historyDir ? { stateDir: scoreResult.historyDir } : {});
     const s = summarizeHistory(history.points, {
       score: scoreResult.score,
       grade: scoreResult.grade?.letter ?? scoreResult.grade ?? null,
@@ -1022,7 +1080,7 @@ function toggleDetail(id) {
         </div>`;
     }
 
-    const appliedRows = ledger.applied.map((e, idx) => {
+    const appliedRows = ledger.applied.map(e => {
       const relFile = this.normalizePath(e.file, rootPath);
       const verified = e.verified === true;
       const reversible = isReversible(e.plan);

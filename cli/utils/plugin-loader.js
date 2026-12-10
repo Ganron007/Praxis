@@ -146,9 +146,7 @@ export async function loadPlugins(rootPath, options = {}) {
  * Validate a plugin class before instantiation.
  * Does static checks only — does not instantiate.
  */
-function validatePlugin(PluginClass, filePath) {
-  const name = path.basename(filePath);
-
+function validatePlugin(PluginClass, _filePath) {
   if (typeof PluginClass !== 'function') {
     return { valid: false, reason: 'default export is not a class/function' };
   }
@@ -174,7 +172,7 @@ export function listPluginFiles(rootPath) {
     return fs.readdirSync(pluginDir)
       .filter(f => f.endsWith('.js') || f.endsWith('.mjs'))
       .map(f => ({
-        name: path.basename(f, '.js'),
+        name: path.basename(f, path.extname(f)),
         path: path.join(pluginDir, f),
         size: fs.statSync(path.join(pluginDir, f)).size,
       }));

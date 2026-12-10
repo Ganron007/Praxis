@@ -52,7 +52,7 @@ Illustrative output (versions and counts depend on the fetched feeds):
     socket        skipped (SOCKET_API_KEY not set)
     ...
 
-  Merged feed v1.0.1 written.
+  Merged feed v1.1.1 written.
 
   Indicators loaded:
     CVE advisories:   ...
@@ -79,7 +79,7 @@ praxis scan ci . --strict-intel
 ```
 cli/
 ├── bin/
-│   └── praxis.js                 # CLI entry; defines update-intel + ci flags
+│   └── praxis.js                 # CLI entry; defines intel update + scan ci flags
 ├── commands/
 │   ├── update-intel.js           # User-facing command (progress, summary)
 │   └── ci.js                     # Reads intel-meta.json, applies strict-intel
@@ -97,6 +97,7 @@ cli/
 │           ├── epss.js           # core
 │           ├── nvd.js            # core
 │           ├── gitleaks.js       # core
+│           ├── threatpack.js     # core
 │           ├── snyk.js           # optional
 │           ├── socket.js         # optional
 │           ├── gitguardian.js    # optional
@@ -127,7 +128,10 @@ cli/
    - `ghsaIndex[ecosystem/package]` → array of advisories
    - `cveAdvisories[]` (deduplicated by CVE)
    - `kevList[]`, `kevDetails{}`, `epssScores{}`, `nvdDetails{}`
-   - `secretRules[]` (Gitleaks regex rules)
+   - `secretRules[]` (Gitleaks regex rules — consumed by Phase-1 secret scanning
+     after curation gates in `compileExtraSecretPatterns`: ReDoS-safe compile,
+     rule-count/length caps, generic-duplicate exclusion, and rejection of
+     rules with unanchored bare-entropy branches such as `[a-fA-F0-9]{40}`)
    - `sources{}` (per-source status / stats / error)
 5. The merged feed is written to `~/.praxis/threat-intel.json` and a
    summary to `~/.praxis/intel-meta.json`.
@@ -149,7 +153,8 @@ ThreatIntel.getEpss(cve)                          // → {score, percentile} | n
 ThreatIntel.isInKev(cve)                          // → bool
 ThreatIntel.getKevDetails(cve)
 ThreatIntel.getNvdDetail(cve)
-ThreatIntel.getExtraSecretRules()                 // → [{id, regex, ...}]
+ThreatIntel.getExtraSecretRules()                 // → [{id, regex, ...}] (consumed by Phase-1 secret scan)
+ThreatIntel.getStaleness(maxAgeMs?)               // → {stale, neverUpdated, ageMs, updatedAt} for scanWarnings
 ThreatIntel.stats()                               // → counts for each indicator
 ThreatIntel.isStale(maxAgeMs)
 ```
@@ -200,6 +205,8 @@ sources gracefully report `skipped` and don't fail the run.
 # Optional — speeds up GHSA and NVD by raising rate limits.
 export GITHUB_TOKEN=ghp_...
 export NVD_API_KEY=...
+# Optional — override bundled/remote AI threatpack URL.
+export PRAXIS_THREATPACK_URL=...
 
 # Optional paid sources — enable any subset by setting the corresponding key.
 export SNYK_TOKEN=...

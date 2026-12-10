@@ -1,4 +1,4 @@
-import { describe, it } from 'node:test';
+import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs';
 import os from 'os';
@@ -34,6 +34,20 @@ import { HERMES_TOOLS, registerWithHermes, verifyIntegrity } from '../utils/herm
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 const cli = path.join(repo, 'cli/bin/praxis.js');
 
+let prevResultsDir;
+let isolatedResultsDir;
+before(() => {
+  prevResultsDir = process.env.PRAXIS_RESULTS_DIR;
+  isolatedResultsDir = path.join(repo, 'scan-results', `.tmp-rel-${process.pid}-${Date.now()}`);
+  fs.mkdirSync(isolatedResultsDir, { recursive: true });
+  process.env.PRAXIS_RESULTS_DIR = isolatedResultsDir;
+});
+after(() => {
+  if (prevResultsDir === undefined) delete process.env.PRAXIS_RESULTS_DIR;
+  else process.env.PRAXIS_RESULTS_DIR = prevResultsDir;
+  fs.rmSync(isolatedResultsDir, { recursive: true, force: true });
+});
+
 function fixture(run) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-release-scan-'));
   try { return run(root); }
@@ -66,10 +80,10 @@ describe('release scan completeness and write targeting', () => {
 
   it('suppresses MCP findings on their own line and rejects unsupported formats', () => fixture(root => {
     const file = path.join(root, 'app.js');
-    fs.writeFileSync(file, 'const unsafe = eval(input);\r\nconst next = 1;\r\n');
+    fs.writeFileSync(file, 'const unsafe = eval(expression);\r\nconst next = 1;\r\n');
     const result = mcpSuppressFinding({ file, line: 1, reason: 'Reviewed\nno new code' });
     assert.equal(result.suppressed, true);
-    assert.match(fs.readFileSync(file, 'utf8'), /^const unsafe = eval\(input\); \/\/ praxis-ignore — Reviewed no new code\r\nconst next = 1;/);
+    assert.match(fs.readFileSync(file, 'utf8'), /^const unsafe = eval\(expression\); \/\/ praxis-ignore — Reviewed no new code\r\nconst next = 1;/);
     assert.equal(mcpSuppressFinding({ file, line: 1, reason: 'Replay' }).alreadySuppressed, true);
     assert.ok(mcpSuppressFinding({ file, line: 1.5, reason: 'Invalid' }).error);
     const jsonFile = path.join(root, 'data.json');
@@ -208,14 +222,26 @@ describe('release scan completeness and write targeting', () => {
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 
-  it('labels incomplete HTML reports and refuses partial web scan results', async () => {
+  it('labels incomplete HTML reports and returns partial web scan results with scanErrors', async () => {
     const score = new ScoringEngine().compute([]);
     score.scanComplete = false;
     assert.match(new HTMLReporter().generate(score, [], {}, repo), /SCAN INCOMPLETE/);
     const previous = Orchestrator.prototype.runAll;
     try {
-      Orchestrator.prototype.runAll = async () => ({ findings: [], recon: {}, agentResults: [{ success: false, error: 'failed' }] });
-      await assert.rejects(runScanWithOrchestrator(repo), /incomplete/i);
+      // Matches CLI semantics (audit.js): one failed agent degrades the scan
+      // to partial results with scanComplete=false instead of discarding
+      // every other agent's findings (live SecGPT timeout proved the old
+      // refuse-partial policy loses the whole report).
+      Orchestrator.prototype.runAll = async () => ({
+        findings: [],
+        recon: {},
+        agentResults: [{ agent: 'FakeAgent', success: false, error: 'failed' }],
+        skippedAgents: [{ agent: 'GatedAgent', reason: 'shouldRun() returned false for this target profile' }],
+      });
+      const result = await runScanWithOrchestrator(repo);
+      assert.equal(result.scanComplete, false);
+      assert.deepEqual(result.scanErrors, [{ stage: 'agent', agent: 'FakeAgent', message: 'failed' }]);
+      assert.deepEqual(result.skippedAgents.map(s => s.agent), ['GatedAgent']);
     } finally { Orchestrator.prototype.runAll = previous; }
   });
 
@@ -333,8 +359,10 @@ describe('release scan completeness and write targeting', () => {
 });
 
 describe('release reliability', () => {
-  it('records computed scores in the playbook after full scans', () => {
+  it('records computed scores in the external playbook without modifying target repo', async () => {
+    const { resolveScanDirs } = await import('../core/results-dir.js');
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-release-playbook-'));
+    const { stateDir } = resolveScanDirs(root);
     try {
       fs.writeFileSync(path.join(root, 'app.js'), 'console.log("hello");\n');
       for (let i = 0; i < 2; i++) {
@@ -342,11 +370,15 @@ describe('release reliability', () => {
           { cwd: repo, encoding: 'utf8', timeout: 10000 });
         assert.equal(result.status, 0, result.stderr);
         const report = JSON.parse(result.stdout);
-        const history = JSON.parse(fs.readFileSync(path.join(root, '.praxis/scan-history.json'), 'utf8'));
+        const history = JSON.parse(fs.readFileSync(path.join(stateDir, 'scan-history.json'), 'utf8'));
         assert.equal(history.at(-1).score, report.score);
       }
-      assert.ok(fs.existsSync(path.join(root, '.praxis/playbook.md')));
-    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+      assert.equal(fs.existsSync(path.join(root, '.praxis')), false, 'scan must not create .praxis inside scanned target');
+      assert.ok(fs.existsSync(path.join(stateDir, 'playbook.md')));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+      fs.rmSync(stateDir, { recursive: true, force: true });
+    }
   });
 
   it('finished scans do not consume queue capacity', async () => {

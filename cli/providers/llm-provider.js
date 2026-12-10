@@ -47,7 +47,7 @@ class BaseLLMProvider {
   /**
    * Send a prompt to the LLM and get a text response.
    */
-  async complete(systemPrompt, userPrompt, options = {}) {
+  async complete(systemPrompt, userPrompt, _options = {}) {
     throw new Error(`${this.name}.complete() not implemented`);
   }
 
@@ -74,7 +74,7 @@ class BaseLLMProvider {
     return this.parseJSON(response);
   }
 
-  buildClassificationPrompt(findings, context) {
+  buildClassificationPrompt(findings, _context) {
     const items = findings.map(f => ({
       id: `${f.file}:${f.line}`,
       rule: f.rule,
@@ -121,6 +121,7 @@ class AnthropicProvider extends BaseLLMProvider {
   get supportsStructuredOutput() { return true; }
 
   async complete(systemPrompt, userPrompt, options = {}) {
+    const timeoutMs = options.timeoutMs ?? 60_000;
     const response = await fetch(this.baseUrl, {
       method: 'POST',
       headers: {
@@ -134,6 +135,7 @@ class AnthropicProvider extends BaseLLMProvider {
         system: systemPrompt,
         messages: [{ role: 'user', content: userPrompt }],
       }),
+      signal: AbortSignal.timeout(timeoutMs),
     });
 
     if (!response.ok) {
@@ -158,6 +160,7 @@ class AnthropicProvider extends BaseLLMProvider {
    * @returns {Promise<object|null>} — Parsed tool input object, or null on failure
    */
   async completeWithTools(systemPrompt, userPrompt, toolName, inputSchema, options = {}) {
+    const timeoutMs = options.timeoutMs ?? 60_000;
     const response = await fetch(this.baseUrl, {
       method: 'POST',
       headers: {
@@ -177,6 +180,7 @@ class AnthropicProvider extends BaseLLMProvider {
         }],
         tool_choice: { type: 'tool', name: toolName },
       }),
+      signal: AbortSignal.timeout(timeoutMs),
     });
 
     if (!response.ok) {
@@ -203,34 +207,49 @@ class OpenAIProvider extends BaseLLMProvider {
 
   async complete(systemPrompt, userPrompt, options = {}) {
     const body = {
-      model: this.model,
+      model: options.model || this.model,
       max_tokens: options.maxTokens || 2048,
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
       ],
     };
-
+    if (options.jsonMode) body.response_format = { type: 'json_object' };
     if (options.think) {
       body.reasoning_effort = options.thinkLevel || 'high';
       body.max_tokens = options.maxTokens || 16384;
     }
 
-    const response = await fetch(this.baseUrl, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${this.apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(body),
-    });
+    const send = async (maxTokens) => {
+      const reqBody = { ...body, max_tokens: maxTokens };
+      const response = await fetch(this.baseUrl, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${this.apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(reqBody),
+        signal: AbortSignal.timeout(options.timeoutMs ?? 60_000),
+      });
 
-    if (!response.ok) {
-      throw new Error(`OpenAI API error: HTTP ${response.status}`);
+      if (!response.ok) {
+        throw new Error(`OpenAI API error: HTTP ${response.status}`);
+      }
+
+      return response.json();
+    };
+
+    const data = await send(body.max_tokens);
+    const choice = data.choices?.[0];
+    let content = choice?.message?.content || '';
+    // Reasoning models (DeepSeek/o-series/Step) count hidden reasoning_tokens against
+    // max_tokens and can finish_reason==='length' with empty content; retry once with headroom.
+    if (!content.trim() && choice?.finish_reason === 'length' && body.max_tokens < 16384) {
+      const expanded = Math.min(Math.max(body.max_tokens * 3, 8192), 16384);
+      const retry = await send(expanded);
+      content = retry.choices?.[0]?.message?.content || '';
     }
-
-    const data = await response.json();
-    return data.choices?.[0]?.message?.content || '';
+    return content;
   }
 
   /**
@@ -310,7 +329,10 @@ class GoogleProvider extends BaseLLMProvider {
   }
 
   async complete(systemPrompt, userPrompt, options = {}) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.model}:generateContent`;
+    const model = options.model || this.model;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+    const generationConfig = { maxOutputTokens: options.maxTokens || 2048 };
+    if (options.jsonMode) generationConfig.responseMimeType = 'application/json';
 
     const response = await fetch(url, { // praxis-ignore SSRF_USER_URL_FETCH - operator-set base URL, scheme-validated in constructor
       method: 'POST',
@@ -321,8 +343,9 @@ class GoogleProvider extends BaseLLMProvider {
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: [{ parts: [{ text: userPrompt }] }],
-        generationConfig: { maxOutputTokens: options.maxTokens || 2048 },
+        generationConfig,
       }),
+      signal: AbortSignal.timeout(options.timeoutMs ?? 60_000),
     });
 
     if (!response.ok) {
@@ -346,17 +369,20 @@ class OllamaProvider extends BaseLLMProvider {
   }
 
   async complete(systemPrompt, userPrompt, options = {}) {
+    const body = {
+      model: options.model || this.model,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+      stream: false,
+    };
+    if (options.jsonMode) body.format = 'json';
     const response = await fetch(this.baseUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: this.model,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPrompt },
-        ],
-        stream: false,
-      }),
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(options.timeoutMs ?? 60_000),
     });
 
     if (!response.ok) {
@@ -508,6 +534,7 @@ class OpenAICompatibleProvider extends OpenAIProvider {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(options.timeoutMs ?? 60_000),
     });
 
     if (!response.ok) {
@@ -551,6 +578,7 @@ class OpenAICompatibleProvider extends OpenAIProvider {
         }],
         tool_choice: 'required',
       }),
+      signal: AbortSignal.timeout(options.timeoutMs ?? 60_000),
     });
 
     if (!response.ok) {
@@ -657,10 +685,10 @@ export function autoDetectProvider(rootPath, options = {}) {
     opts.thinkLevel = process.env.PRAXIS_LLM_REASONING;
   }
   // OPENAI_BASE_URL applies to OpenAI-shaped providers only
-  // (never to anthropic / google / ollama).
+  // (never to anthropic / google / ollama, and never overriding higher-priority keys when auto-detecting).
+  const explicitBaseUrl = Boolean(options.baseUrl);
   const requested = (opts.provider || '').toLowerCase();
   const isOpenAIish =
-    !opts.provider ||
     requested === 'openai' ||
     requested === 'gpt' ||
     Boolean(OPENAI_COMPATIBLE_PRESETS[requested]);
@@ -679,8 +707,8 @@ export function autoDetectProvider(rootPath, options = {}) {
     });
   }
 
-  // baseUrl supplied without a provider name → openai-compatible with auto key
-  if (opts.baseUrl) {
+  // Explicit --base-url supplied without a provider name → openai-compatible with auto key
+  if (explicitBaseUrl) {
     const apiKey = process.env.OPENAI_API_KEY || resolveApiKey('openai', rootPath) || '';
     return new OpenAICompatibleProvider('custom', apiKey, {
       baseUrl:    opts.baseUrl,
@@ -696,10 +724,13 @@ export function autoDetectProvider(rootPath, options = {}) {
     OPENAI_API_KEY:    'openai',
     GOOGLE_API_KEY:    'google',
     GEMINI_API_KEY:    'google',
+    GOOGLE_AI_API_KEY: 'google',
     GROQ_API_KEY:      'groq',
     TOGETHER_API_KEY:  'together',
     MISTRAL_API_KEY:   'mistral',
+    COHERE_API_KEY:    'cohere',
     DEEPSEEK_API_KEY:  'deepseek',
+    PERPLEXITY_API_KEY: 'perplexity',
     XAI_API_KEY:       'xai',
     MOONSHOT_API_KEY:  'kimi',
     KIMI_API_KEY:      'kimi',
@@ -707,8 +738,12 @@ export function autoDetectProvider(rootPath, options = {}) {
 
   for (const [envVar, providerName] of Object.entries(envKeys)) {
     if (process.env[envVar]) {
+      const baseUrl = (providerName === 'openai' && process.env.OPENAI_BASE_URL)
+        ? process.env.OPENAI_BASE_URL
+        : undefined;
       return createProvider(providerName, process.env[envVar], {
         model:      opts.model,
+        ...(baseUrl ? { baseUrl } : {}),
         think:      opts.think,
         thinkLevel: opts.thinkLevel,
       });
@@ -724,8 +759,12 @@ export function autoDetectProvider(rootPath, options = {}) {
         for (const [envVar, providerName] of Object.entries(envKeys)) {
           const match = content.match(new RegExp(`^${envVar}\\s*=\\s*["']?([^"'\\s]+)`, 'm'));
           if (match) {
+            const baseUrl = (providerName === 'openai' && process.env.OPENAI_BASE_URL)
+              ? process.env.OPENAI_BASE_URL
+              : undefined;
             return createProvider(providerName, match[1], {
               model:      opts.model,
+              ...(baseUrl ? { baseUrl } : {}),
               think:      opts.think,
               thinkLevel: opts.thinkLevel,
             });
@@ -735,8 +774,29 @@ export function autoDetectProvider(rootPath, options = {}) {
     }
   }
 
+  // Fallback: OPENAI_BASE_URL alone without any provider key -> local OpenAI-compatible server
+  if (process.env.OPENAI_BASE_URL) {
+    return new OpenAICompatibleProvider('custom', '', {
+      baseUrl:    process.env.OPENAI_BASE_URL,
+      model:      opts.model || 'default',
+      think:      opts.think,
+      thinkLevel: opts.thinkLevel,
+    });
+  }
+
   return null;
 }
+
+const PROVIDER_ENV_KEYS = {
+  claude:    ['ANTHROPIC_API_KEY'],
+  anthropic: ['ANTHROPIC_API_KEY'],
+  gpt:       ['OPENAI_API_KEY'],
+  openai:    ['OPENAI_API_KEY'],
+  google:    ['GOOGLE_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_AI_API_KEY'],
+  gemini:    ['GOOGLE_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_AI_API_KEY'],
+  kimi:      ['MOONSHOT_API_KEY', 'KIMI_API_KEY'],
+  moonshot:  ['MOONSHOT_API_KEY', 'KIMI_API_KEY'],
+};
 
 /**
  * Resolve an API key for a given provider name from env or .env file.
@@ -744,17 +804,22 @@ export function autoDetectProvider(rootPath, options = {}) {
 function resolveApiKey(providerName, rootPath) {
   const name = providerName.toLowerCase();
   const preset = OPENAI_COMPATIBLE_PRESETS[name];
-  const envVar = preset?.envKey || `${name.toUpperCase()}_API_KEY`;
+  const candidates = PROVIDER_ENV_KEYS[name] || [preset?.envKey || `${name.toUpperCase()}_API_KEY`];
 
-  if (process.env[envVar]) return process.env[envVar];
+  for (const envVar of candidates) {
+    if (envVar && process.env[envVar]) return process.env[envVar];
+  }
 
   if (rootPath) {
     const envPath = path.join(rootPath, '.env');
     if (fs.existsSync(envPath)) {
       try {
         const content = fs.readFileSync(envPath, 'utf-8');
-        const match = content.match(new RegExp(`^${envVar}\\s*=\\s*["']?([^"'\\s]+)`, 'm'));
-        if (match) return match[1];
+        for (const envVar of candidates) {
+          if (!envVar) continue;
+          const match = content.match(new RegExp(`^${envVar}\\s*=\\s*["']?([^"'\\s]+)`, 'm'));
+          if (match) return match[1];
+        }
       } catch { /* ignore */ }
     }
   }

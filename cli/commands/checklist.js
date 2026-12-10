@@ -13,7 +13,6 @@
 
 import chalk from 'chalk';
 import readline from 'readline';
-import * as output from '../utils/output.js';
 
 // =============================================================================
 // CHECKLIST ITEMS

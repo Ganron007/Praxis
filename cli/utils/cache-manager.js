@@ -20,6 +20,7 @@ import path from 'path';
 import { displayPath } from '../core/paths.js';
 import crypto from 'crypto';
 import { toolVersion } from '../core/version.js';
+import { redactFinding } from '../core/output/redact.js';
 
 // The cache is keyed on the tool version, so a stale one would silently reuse stale
 // findings. It comes from the single source in `cli/core/version.js`, which reports
@@ -33,10 +34,14 @@ const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 export class CacheManager {
   /**
    * @param {string} rootPath — Absolute path to project root
+   * @param {object} [options]
+   * @param {string} [options.stateDir] — External state dir (never write into scanned repo)
    */
-  constructor(rootPath) {
+  constructor(rootPath, options = {}) {
     this.rootPath = rootPath;
-    this.cacheDir = path.join(rootPath, '.praxis');
+    this.cacheDir = options.stateDir
+      ? path.resolve(options.stateDir)
+      : path.join(rootPath, '.praxis');
     this.cachePath = path.join(this.cacheDir, 'context.json');
     this.cache = null;
   }
@@ -103,8 +108,6 @@ export class CacheManager {
     let newCount = 0;
     let modifiedCount = 0;
 
-    const currentSet = new Set(currentFiles);
-
     for (const file of currentFiles) {
       const relPath = path.relative(this.rootPath, file).replace(/\\/g, '/');
       const cached = cachedIndex[relPath];
@@ -141,9 +144,8 @@ export class CacheManager {
       // File unchanged — reuse cached findings
       unchangedCount++;
       if (cachedFindings[relPath]) {
-        // Restore absolute paths for cached findings
         for (const finding of cachedFindings[relPath]) {
-          reusedFindings.push({ ...finding, file });
+          reusedFindings.push({ ...finding, file: relPath });
         }
       }
     }
@@ -203,20 +205,24 @@ export class CacheManager {
       for (const f of allFindings) {
         const relPath = displayPath(f.file, this.rootPath);
         if (!lastFindings[relPath]) lastFindings[relPath] = [];
-        // Store a lightweight copy (no absolute paths)
+        const safe = redactFinding(f);
         lastFindings[relPath].push({
-          line: f.line,
-          column: f.column,
-          severity: f.severity,
-          category: f.category,
-          rule: f.rule,
-          title: f.title,
-          description: f.description,
-          matched: f.matched,
-          confidence: f.confidence,
-          cwe: f.cwe,
-          owasp: f.owasp,
-          fix: f.fix,
+          line: safe.line,
+          column: safe.column,
+          severity: safe.severity,
+          category: safe.category,
+          rule: safe.rule,
+          title: safe.title,
+          description: safe.description,
+          matched: safe.matched,
+          confidence: safe.confidence,
+          cwe: safe.cwe,
+          owasp: safe.owasp,
+          fix: safe.fix,
+          ...(safe.standards ? { standards: safe.standards } : {}),
+          ...(safe.deepAnalysis ? { deepAnalysis: safe.deepAnalysis } : {}),
+          ...(safe.eaa ? { eaa: safe.eaa } : {}),
+          ...(safe.source ? { source: safe.source } : {}),
         });
       }
 

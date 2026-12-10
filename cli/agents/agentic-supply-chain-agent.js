@@ -102,17 +102,10 @@ const NETLIFY_AI_PLUGINS = new Set([
 // We look for route handlers that parse AI platform webhook payloads
 // without verifying a signature.
 
+// NOTE: the former WEBHOOK_NO_HMAC_OPENAI line pattern was dead code — the
+// HMAC-absence rule below (WEBHOOK_NO_HMAC_VERIFICATION) supersedes it with
+// actual signature-marker checking. Only the raw-body pattern remains here.
 const WEBHOOK_PATTERNS = [
-  {
-    rule: 'WEBHOOK_NO_HMAC_OPENAI',
-    title: 'Webhook: OpenAI Payload Without Signature Verification',
-    regex: /(?:openai|stripe|linear|vercel)[._-]?(?:webhook|event|payload|hook)/gi,
-    severity: 'high',
-    cwe: 'CWE-345',
-    owasp: 'ASI-06',
-    description: 'Route appears to handle AI platform webhook events. If the Stripe-Signature / OpenAI-Signature header is not verified via HMAC-SHA256, an attacker can forge arbitrary events to trigger AI agent actions (e.g., invoice.paid spoofing to grant premium access, or forging model completion events to inject malicious output).',
-    fix: 'Verify the webhook signature before processing: compare the HMAC-SHA256 of the raw body against the signature header using a constant-time comparison.',
-  },
   {
     rule: 'WEBHOOK_RAW_BODY_NOT_USED',
     title: 'Webhook: Parsed JSON Body Used for HMAC Input',
@@ -316,7 +309,7 @@ export class AgenticSupplyChainAgent extends BaseAgent {
 
     // Also scan for raw-body anti-pattern in verified webhook files
     for (const file of webhookFiles) {
-      findings.push(...this.scanFileWithPatterns(file, [WEBHOOK_PATTERNS[1]]));
+      findings.push(...this.scanFileWithPatterns(file, [WEBHOOK_PATTERNS[0]]));
     }
 
     // ── Track 4: Cross-boundary token forwarding ──────────────────────────────
@@ -423,7 +416,7 @@ export class AgenticSupplyChainAgent extends BaseAgent {
         description: `The GitHub App webhook_url uses plain HTTP: "${webhookMatch[1]}". All event payloads (including code review comments and CI results) are transmitted unencrypted, and the HMAC signature over HTTP provides no protection against MITM injection.`,
         matched: webhookMatch[1],
         cwe: 'CWE-319',
-        owasp: 'A02:2021',
+        owasp: 'A04:2025',
         fix: 'Use an https:// webhook URL. GitHub will not deliver events to HTTP URLs in production.',
       }));
     }
@@ -434,7 +427,7 @@ export class AgenticSupplyChainAgent extends BaseAgent {
     if (!content) return;
 
     // Look for AI plugins in netlify.toml [[plugins]] sections
-    const pluginMatches = content.matchAll(/\[\[plugins\]\][^\[]*package\s*=\s*["']([^"']+)["']/gs);
+    const pluginMatches = content.matchAll(/\[\[plugins\]\][^[]*package\s*=\s*["']([^"']+)["']/gs);
     for (const m of pluginMatches) {
       const pkg = m[1];
       if (!NETLIFY_AI_PLUGINS.has(pkg) && !/ai|llm|openai|anthropic|langchain|vector/.test(pkg)) continue;

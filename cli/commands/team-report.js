@@ -14,7 +14,6 @@
  */
 
 import fs from 'fs';
-import path from 'path';
 import chalk from 'chalk';
 import * as output from '../utils/output.js';
 import { printBanner } from '../utils/output.js';
@@ -312,12 +311,13 @@ export async function teamReportCommand(inputFile, options = {}) {
   if (inputFile) {
     if (!fs.existsSync(inputFile)) {
       output.error(`File not found: ${inputFile}`);
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
     raw = fs.readFileSync(inputFile, 'utf-8');
   } else {
-    // Read from stdin
-    raw = fs.readFileSync('/dev/stdin', 'utf-8');
+    // Read from stdin (fd 0 works cross-platform including Windows)
+    raw = fs.readFileSync(0, 'utf-8');
   }
 
   // Clean the input
@@ -393,6 +393,6 @@ export async function teamReportCommand(inputFile, options = {}) {
   }
 
   console.log();
-  console.log(chalk.gray('  Generate HTML report: ') + chalk.cyan(`praxis team-report ${inputFile || '<file>'} --html report.html`));
+  console.log(chalk.gray('  Generate HTML report: ') + chalk.cyan(`praxis report team ${inputFile || '<file>'} --html report.html`));
   console.log();
 }

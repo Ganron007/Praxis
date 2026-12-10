@@ -29,7 +29,7 @@ classification; it does not disable those separately requested features.
 11. [`praxis web` — local web UI](#praxis-web--local-web-ui)
 12. [Top-level shortcuts](#top-level-shortcuts)
 13. [AI security standards alignment](#ai-security-standards-alignment)
-14. [AST & CST dataflow analysis engine](#ast--cst-dataflow-analysis-engine)
+14. [Token/AST Scope & Dataflow Analysis](#tokenast-scope--dataflow-analysis)
 15. [Threat packs (AI attack-vector signatures)](#threat-packs-ai-attack-vector-signatures)
 16. [Environment variables](#environment-variables)
 17. [Configuration files](#configuration-files)
@@ -87,7 +87,7 @@ Running `praxis` with no args on a TTY drops into the interactive REPL.
 | `rules` | Inspect and export the detection rules (portable Semgrep-compatible bundle) |
 | `web` | Local web UI for running scans and managing scan projects |
 
-Plus three top-level shortcuts: `praxis vibe`, `praxis score`, and `praxis` alone (REPL on a TTY), plus [legacy flat aliases](#legacy-top-level-aliases) for the original command names.
+Plus top-level shortcuts: `praxis vibe`, `praxis score`, `praxis hooks`, and `praxis` alone (REPL on a TTY), plus [legacy flat aliases](#legacy-top-level-aliases) for compatibility. Live runtime LLM endpoint red-teaming/pentesting belongs in RedStrike (`praxis redteam` is deprecated).
 
 ---
 
@@ -119,19 +119,29 @@ no assurance for that part of the project.
 | `--sarif` | Output as SARIF 2.1.0 |
 | `--csv` | Output as CSV |
 | `--md` | Output as Markdown |
-| `--html [file]` | HTML report path (default: `praxis-report.html`) |
+| `--html [file]` | HTML report path (default: `<results-dir>/praxis-report.html`) |
+| `--html-dir [dir]` | Generate granular multi-page report suite in directory |
+| `--out-dir <dir>` | Custom directory for saved reports (`praxis-report.json`, `.html`, etc.) |
+| `--results-dir <dir>` | Override external results root (defaults to gitignored `scan-results/` or `PRAXIS_RESULTS_DIR`) |
+| `--exclude-tests` | Exclude test directories and files from agent & history scans |
+| `--ai-limit <n>` | Maximum findings sent to LLM classification (default `100`) |
+| `--keep-ai-fp` | Keep AI-flagged false positives in output (tagged rather than dropped) |
+| `--trust-plugins` | Execute trusted local `.praxis/agents` plugins with your permissions |
 | `--pdf [file]` | Generate PDF (requires Chrome/Chromium) |
 | `--compare` | Detailed comparison with last scan |
 | `--timeout <ms>` | Per-agent timeout in ms (default 30000) |
 | `--no-deps` | Skip dependency audit |
+| `--json` | Output clean JSON on stdout (redacted) |
 | `--no-ai` | Skip AI classification |
 | `--no-cache` | Force full rescan |
 | `--baseline` | Only show findings not in the baseline |
 | `--deep` | LLM-powered taint analysis for critical/high findings |
+| `--review` | Opt-in LLM whole-file architectural review for top AI orchestration, RAG, MCP, and authz modules |
+| `--review-limit <n>` | Max files sent to whole-file LLM review (default: 6) |
 | `--think` | Enable extended thinking mode |
 | `--local` | Use local Ollama for deep analysis |
 | `--model <model>` | LLM model for deep/AI analysis |
-| `--provider <name>` | LLM provider (anthropic/openai/google/ollama/openai-compatible) |
+| `--provider <name>` | LLM provider (`anthropic`, `openai`, `google`, `ollama`, preset name, or custom `--provider <name> --base-url <url>`) |
 | `--base-url <url>` | Custom OpenAI-compatible endpoint |
 | `--budget <cents>` | Max spend in cents for deep analysis (default 50) |
 | `--verify` | Check if leaked secrets are still active |
@@ -168,6 +178,8 @@ praxis scan git https://github.com/private-org/repo --git-token "$GITHUB_TOKEN" 
 praxis scan gh:OWASP/wrongsecrets
 ```
 
+Supports remote cloning flags (`-b/--branch`, `--depth`, `--git-token`, `--git-history`, `--keep-clone`, `--submodules`), report output paths (`--out-dir`, `--results-dir`, `--json`, `--sarif`, `--csv`, `--md`, `--html`), and analysis toggles (`--exclude-tests`, `--no-deps`, `--no-ai`, `--ai-limit`, `--keep-ai-fp`, `--deep`, `--review`, `--review-limit`). See `praxis scan git --help` and `praxis scan repo --help` for exact per-subcommand flags.
+
 ### `scan secrets [path]`
 
 Fast pattern-based secret scan only (no agents).
@@ -180,6 +192,12 @@ Fast pattern-based secret scan only (no agents).
 | `--sarif` | SARIF output |
 | `--include-tests` | Also scan test files |
 | `--no-cache` | Force full rescan |
+| `--out-dir <dir>` | Directory for saved reports (`praxis-report.json`, etc.) |
+| `--results-dir <dir>` | Override external results root |
+| `-b, --branch <name>` | Git branch or tag to scan (when target is a Git URL) |
+| `--depth <n>` | Git clone depth (default: 1, when target is a Git URL) |
+| `--git-token <token>` | Auth token for private Git repositories |
+| `--keep-clone` | Keep cloned repository on disk after scan |
 
 ### `scan changed [ref]`
 
@@ -200,12 +218,9 @@ Credential health check: `.env` coverage, source cross-ref, git history.
 | --- | --- |
 | `--json` | JSON output |
 
-### `scan redteam [path]` / `praxis redteam [target]`
+### `scan ai [path]` (alias `scan redteam [path]`)
 
-`scan redteam <directory>` runs the static adversarial agent pack.
-`praxis redteam <endpoint>` runs dynamic probes against an authorized live LLM
-endpoint. These commands have different options; consult each command's `--help`.
-The table below describes the static command.
+`scan ai <directory>` runs the static 28-agent AI/LLM/ML & supporting code risk assessment pack (`scan redteam` remains a compatibility alias). Live runtime DAST/pentesting belongs in **RedStrike** (`praxis redteam <endpoint>` is deprecated). Consult `praxis scan ai --help` for full flags.
 
 | Flag | Description |
 | --- | --- |
@@ -214,12 +229,21 @@ The table below describes the static command.
 | `--sarif` | SARIF output |
 | `--html [file]` | Generate interactive Pro HTML security report |
 | `--sbom [file]` | Generate CycloneDX SBOM / ABOM |
+| `--out-dir <dir>` | Directory for saved HTML/SBOM reports |
+| `--results-dir <dir>` | Override external results root |
 | `--no-deps` | Skip dependency audit |
+| `--json` | Output clean JSON on stdout (redacted) |
 | `--no-ai` | Skip AI classification |
+| `--ai-limit <n>` | Max findings sent to AI classification, severity-prioritized (default: 100) |
+| `--keep-ai-fp` | Keep findings marked FALSE_POSITIVE by AI in scored output |
 | `--deep` | LLM-powered taint analysis with AST scope evaluation |
+| `--review` | Opt-in LLM whole-file architectural review for top AI orchestration, RAG, MCP, and authz modules |
+| `--review-limit <n>` | Max files sent to whole-file LLM review (default: 6) |
 | `--swarm` | Send selected source context and role instructions to a configured swarm provider; provider execution is separate from the 28 local scanners |
-| `--think`, `--local`, `--model`, `--provider`, `--base-url`, `--budget` | LLM controls (same as `scan full`) |
+| `--think`, `--local`, `--model`, `--provider`, `--base-url`, `--budget` | LLM controls |
 | `-v, --verbose` | Verbose output |
+
+*(Deprecated: `praxis redteam <endpoint>` runs 4 legacy endpoint probes; use RedStrike for active runtime red-teaming.)*
 
 ### `scan standard [name] [path]`
 
@@ -231,7 +255,7 @@ Filter findings by AI-security standard.
 | `--control <id>` | Filter to a single control (e.g. `LLM01`) |
 | `--json` | JSON output |
 | `--sarif` | SARIF output |
-| `--format <name>` | Output format from registry (json/sarif) |
+| `--format <name>` | Output format from registry (`json`/`sarif`/`compliance`) |
 
 Standards available: `owasp-llm`, `mitre-atlas`, `nist-ai-600-1`, `avid`,
 `owasp-ml`, `eu-ai-act`, `iso-42001`, `google-saif`. See
@@ -249,11 +273,15 @@ CI/CD pipeline mode: scan, score, exit 1 on failure.
 | `--include-findings` | Include finding identities (`file`/`rule`/`severity`) in JSON output — used by the GitHub Action's net-new PR diff |
 | `--sarif <file>` | Write SARIF for GitHub Code Scanning |
 | `--json` | JSON output |
+| `--deep` | Enable LLM deep analysis (requires an API key) |
 | `--no-deps` | Skip dependency audit |
+| `--json` | Output clean JSON on stdout (redacted) |
 | `--baseline` | Only check new findings |
 | `--github-pr` | Post findings as a GitHub PR comment |
 | `--strict-intel` | Fail if threat-intel feed is stale |
 | `--max-intel-age <duration>` | Max acceptable intel age (default `7d`) — accepts `7d`/`24h`/`30m`/`60s` |
+| `--out-dir <dir>` | Directory for saved CI outputs (SARIF / artifacts) |
+| `--results-dir <dir>` | Override external results root |
 
 ---
 
@@ -263,8 +291,9 @@ CI/CD pipeline mode: scan, score, exit 1 on failure.
 
 Interactive LLM-guided: scan → plan → diff → ask → apply → **verification ladder**.
 
-The verification ladder (all gates are executable oracles, never model judgment):
+The verification ladder (all 4 gates are executable oracles, never model judgment):
 
+0. **AST syntax pre-check** — ensures the patched file still parses cleanly (custom JS/TS AST / Python CST)
 1. **Build/lint** — the project's own build or lint command must still pass (npm/cargo/go/make detected automatically)
 2. **Test suite** — the project's test command must still pass
 3. **Re-scan** — the original findings must be gone from the fixed file
@@ -285,7 +314,7 @@ On failure, the failing tier's evidence is fed into a retry plan; if the final a
 | `--auto-low` | Auto-accept plans marked `risk:low` |
 | `--max-attempts <n>` | Max plan attempts per file (verification-ladder retries, default 2) |
 | `--sandbox` | Verify each fix in a Docker sandbox |
-| `--ci` | Non-interactive CI/CD mode (auto-accept fixes) |
+| `--ci` | Non-interactive CI/CD mode (auto-accept low-risk plans only; fail on remaining criticals) |
 
 ### `fix quick [path]`
 
@@ -347,7 +376,7 @@ Audit AI agent configs (CLAUDE.md, .cursorrules, MCP servers, skills).
 | --- | --- |
 | `--fix` | Auto-harden agent configurations |
 | `--preflight` | Exit non-zero on critical findings (for CI) |
-| `--red-team` | Simulate adversarial attacks against agent configs |
+| `--self-test` (`--red-team`) | Run synthetic prompt-injection self-tests against agent configs |
 | `--json` | JSON output |
 
 ### `agents skill [target]`
@@ -361,11 +390,11 @@ Vet an AI agent skill (URL or path) before installing it.
 
 ### `agents mcp [target]`
 
-Vet an MCP server's tool manifest before connecting, and optionally perform live protocol probing.
+Vet an MCP server's tool manifest before connecting.
 
 | Flag | Description |
 | --- | --- |
-| `--test-live` | Perform runtime JSON-RPC handshakes, tool enumeration, schema validation, and tool fuzzing |
+| `--test-live` | Perform runtime JSON-RPC handshakes and safe fuzz checks against HTTP/HTTPS URLs, `stdio:<cmd>`, or `mcpServers` configs |
 | `--json` | JSON output |
 
 ### `agents bom [path]`
@@ -374,7 +403,9 @@ Generate Agent Bill of Materials (CycloneDX ABOM).
 
 | Flag | Description |
 | --- | --- |
-| `-o, --output <file>` | Output file path (default `abom.json`) |
+| `-o, --output <file>` | Output file path (default `<results-dir>/abom.json`) |
+| `--out-dir <dir>` | Directory for saved ABOM output |
+| `--results-dir <dir>` | Override external results root |
 | `--json` | Output to stdout as JSON |
 
 ### `agents serve`
@@ -426,6 +457,7 @@ Audit deps via package manager (npm/yarn/pnpm/pip-audit/bundler-audit).
 | Flag | Description |
 | --- | --- |
 | `--fix` | Run package manager fix command after auditing |
+| `--json` | Output clean JSON on stdout |
 
 ### `intel advisories [path]`
 
@@ -471,16 +503,17 @@ Generate Software Bill of Materials (CycloneDX SBOM).
 
 | Flag | Description |
 | --- | --- |
-| `-o, --output <file>` | Output file path (default `sbom.json`) |
+| `-o, --output <file>` | Output file path (default `<results-dir>/sbom.json`) |
+| `--out-dir <dir>` | Directory for saved SBOM output |
+| `--results-dir <dir>` | Override external results root |
 
 ### `report benchmark [path]`
 
-Run the ground-truth benchmark harness to evaluate Praxis accuracy, false-positive resistance, precision, recall, and F1 score against curated positive and negative security fixtures.
+Compare a project's scan score and category findings against industry averages (`BENCHMARKS`). Run `node --test cli/__tests__/benchmark.test.js` to execute the internal ground-truth accuracy suite.
 
 | Flag | Description |
 | --- | --- |
 | `--json` | JSON output |
-| `--verbose` | Show per-fixture detection details |
 
 ---
 
@@ -506,7 +539,7 @@ Diagnose environment: Node.js, git, API keys, cache, dependencies.
 
 ### `project hooks [action]`
 
-Manage Claude Code hooks — real-time security gate on tool calls.
+Manage Claude Code hooks (`install`, `remove`, `status`) — real-time security gate on tool calls. Shortcut: `praxis hooks [action]`.
 
 ### `project guard [action]`
 
@@ -523,17 +556,18 @@ Continuous monitoring: watch files for security issues in real-time.
 
 | Flag | Description |
 | --- | --- |
-| `--poll` | Use polling mode |
-| `--configs` | Watch only agent config files |
-| `--deep` | Run full agent scanning on changes |
-| `--stateful` | Keep Kimi K2.6 conversation context between scans |
-| `--model <model>` | LLM model for stateful watch |
-| `--provider <name>` | LLM provider for stateful watch |
-| `--status` | Show current watch status and exit |
+| `--configs` | Focus watch mode on AI config files only |
+| `--deep` | Re-run full multi-agent orchestrator on file changes |
+| `--stateful` | Enable cross-turn stateful LLM watcher |
+| `--model <model>` | Override LLM model for watcher |
+| `--provider <name>` | Override LLM provider for watcher |
+| `--status` | Print watcher status and exit |
 | `--threshold <score>` | Alert when score drops below threshold |
 | `--debounce <ms>` | Debounce interval in ms |
 | `--slack [webhook]` | Post findings to Slack webhook |
 | `--pr-comment` | Post inline findings as GitHub PR review comments |
+| `--poll` | Polling watcher (mtime/size diffing over discovered files; auto-fallback when recursive `fs.watch` is unavailable) |
+| `--poll-interval <ms>` | Polling interval in milliseconds (default: 1000) |
 
 ### `project baseline [path]`
 
@@ -590,9 +624,11 @@ Write a portable bundle. Three files:
 | `praxis-rules.manifest.json` | What is portable, what is Praxis-only, and why |
 
 ```bash
-praxis rules export -o ./rules
-semgrep --config ./rules/praxis-rules.yaml .
+# Fail export unless you explicitly allow invalid regex rules
+praxis rules export -o ./rules --allow-invalid
 ```
+
+Flags: `-o, --out <dir>`, `--allow-invalid`.
 
 Every pattern is validated before the bundle is written, and the export **refuses to
 write** if any pattern is malformed — a partially broken bundle would fail inside
@@ -603,7 +639,7 @@ than silently passed off as checked.
 Rule **ids are identifiers** (`AWS_ACCESS_KEY_ID`, not `AWS Access Key ID`), because
 Semgrep suppressions (`# nosemgrep:`) and baselining key on them.
 
-**Scope — what the export does not cover.** The inventory identifies the rules that are static patterns. Three
+**Scope — what the export does not cover.** The inventory identifies the rules that are static patterns. Four
 layers have no Semgrep representation and are declared in the manifest rather than
 approximated:
 
@@ -660,15 +696,16 @@ praxis web --port 8080
 | `--port <port>` | `7317` | Port to listen on |
 | `--host <host>` | `127.0.0.1` | Host to bind |
 | `--allow-remote` | off | Permit a non-loopback bind (requires `--token`) |
-| `--token <token>` | — | Bearer token required for every request when remotely bound |
+| `--token <token>` | — | Bearer token required for every request when remotely bound (or set `PRAXIS_WEB_TOKEN`) |
 
 ### Security model
 
 - **Loopback-only by default.** A non-loopback bind is refused unless *both*
   `--allow-remote` and a `--token` of at least 16 characters are supplied.
-- **The browser never sends a filesystem path.** Projects are registered by the operator,
-  resolved and pinned server-side, then addressed only by **id** — so no request can ask
-  the server to scan `/` or a home directory.
+- **Scans are addressed by id only.** The one exception is operator registration:
+  `POST /api/projects` accepts a path, which the server resolves, pins, and
+  validates before storing it — thereafter every request uses the project **id**,
+  so no scan request can ask the server to scan `/` or a home directory.
 - **Anti-CSRF.** Mutating requests must carry a header a cross-origin form cannot set,
   plus a same-origin `Origin` (defends against DNS rebinding).
 - **Nothing is served from disk.** The frontend is generated in memory from the shared
@@ -696,6 +733,7 @@ Compute a 0–100 security health score.
 | Flag | Description |
 | --- | --- |
 | `--no-deps` | Skip dependency audit |
+| `--json` | Output clean JSON on stdout (redacted) |
 
 ### `praxis` (no args)
 
@@ -717,7 +755,7 @@ new work — the aliases are maintained for compatibility, not as the primary in
 | `praxis abom` | `praxis agents bom` |
 | `praxis mcp` | `praxis agents serve` |
 | `praxis scan-standard` | `praxis scan standard` |
-| `praxis red-team` | `praxis scan redteam` |
+| `praxis red-team` | `praxis scan ai` (compat `scan redteam`) |
 | `praxis update-intel` | `praxis intel update` |
 | `praxis deps` | `praxis intel deps` |
 | `praxis advisories` | `praxis intel advisories` |
@@ -736,8 +774,7 @@ new work — the aliases are maintained for compatibility, not as the primary in
 | `praxis watch` | `praxis project watch` |
 | `praxis shell` | `praxis` (no args, on a TTY) |
 
-Note: `vibe`, `score` and the no-argument REPL are **not** aliases — they are distinct
-top-level commands.
+Note: `vibe`, `score`, `hooks`, `rules`, `web` and the no-argument REPL are top-level commands, not aliases (`redteam` is a deprecated compatibility shortcut).
 
 ---
 
@@ -802,16 +839,16 @@ produce them, so reports can distinguish tool gaps from absent evidence.
 
 ---
 
-## AST & CST Dataflow Analysis Engine
+## Token/AST Scope & Dataflow Analysis
 
-Praxis incorporates a pure ESM, zero-native-dependency AST & CST analysis engine (`cli/core/ast/`):
+Praxis incorporates a pure ESM, zero-native-dependency token and scope heuristic engine (`cli/core/ast/`):
 
-- **JS/TS Parsing**: Babel parser based AST engine providing complete syntax trees for modern JavaScript, TypeScript, JSX, and TSX.
-- **Python Parsing**: CST tokenizer and indentation block tree parser providing function scope and statement hierarchy without requiring Python runtime dependencies.
-- **Lexical Scope Resolution (`scope-tree.js`)**: Tracks variable declarations, parameter bindings, enclosing function contexts, and variable shadowing.
-- **Intra-File Source-to-Sink Taint Tracking (`taint-tracker.js`)**: Tracks untrusted user inputs (`req.body`, `req.query`, `process.env`, `input()`, `request.args`) as they propagate across variable assignments, template strings, and function calls into dangerous sinks (`eval`, `exec`, `spawn`, `child_process`, SQL queries, filesystem writes).
-- **AI Guardrail Detection (`guardrail-detector.js`)**: Identifies input/output defense wrappers (NeMo Guardrails, Llama Guard, Guardrails AI, LangKit, custom validator functions) and suppresses false positives when inputs are provably sanitized.
-- **Tier 0 Syntax Verification**: Integrates with the LLM remediation ladder to immediately reject syntactically broken patches before running heavier test suites.
+- **JS/TS Parsing**: Fault-tolerant custom lexer and recursive declaration/expression parser (`parser.js`) extracting functions, classes, variables, imports, try/catch blocks, and call expressions without external parser dependencies.
+- **Python Parsing**: Indentation-aware tokenizer and declaration scanner (`parser.js`) tracking functions, classes, assignments, and calls without requiring a Python runtime.
+- **Lexical Scope Resolution (`scope-tree.js`)**: Tracks variable declarations, parameter bindings, enclosing function contexts, and variable mutability across parsed function bodies.
+- **Intra-File Source-to-Sink Taint Tracking (`taint-tracker.js`)**: Matches untrusted user-input sources (`req.body`, `req.query`, `process.env`, `input()`, `request.args`), sanitizer calls, and static literals within enclosing function scopes to adjust finding confidence.
+- **AI Guardrail Detection (`guardrail-detector.js`)**: Identifies nearby input/output defense wrappers (NeMo Guardrails, Llama Guard, Outlines, Instructor, LangChain moderation chains, Zod/Pydantic schemas, DOMPurify/sanitize-html) within the finding's local window.
+- **Tier 0 Syntax Verification**: Integrates with the LLM remediation ladder (`praxis fix`) to reject syntactically unparseable edits before running heavier test suites.
 
 ---
 
@@ -822,10 +859,17 @@ Praxis incorporates a pure ESM, zero-native-dependency AST & CST analysis engine
 | Variable | Purpose |
 | --- | --- |
 | `ANTHROPIC_API_KEY` | Claude (Opus / Sonnet / Haiku) |
-| `OPENAI_API_KEY` | OpenAI (GPT-4 / GPT-4o / o1) |
+| `OPENAI_API_KEY` | OpenAI |
 | `GOOGLE_API_KEY` / `GEMINI_API_KEY` | Gemini |
-| `MOONSHOT_API_KEY` | Kimi |
-| `OPENAI_BASE_URL` | Custom OpenAI-compatible endpoint (OpenRouter, Groq, DeepSeek, LM Studio, vLLM, ...) |
+| `GROQ_API_KEY` | Groq |
+| `TOGETHER_API_KEY` | Together AI |
+| `MISTRAL_API_KEY` | Mistral |
+| `COHERE_API_KEY` | Cohere |
+| `DEEPSEEK_API_KEY` | DeepSeek |
+| `PERPLEXITY_API_KEY` | Perplexity |
+| `XAI_API_KEY` | xAI (Grok) |
+| `MOONSHOT_API_KEY` / `KIMI_API_KEY` | Kimi (Moonshot AI) |
+| `OPENAI_BASE_URL` | Custom OpenAI-compatible endpoint (OpenRouter, LM Studio, vLLM, ...) |
 | `PRAXIS_LLM_MODEL` | Default model when no `--model` flag is given |
 | `PRAXIS_LLM_REASONING` | `low`/`medium`/`high` — enables extended thinking (reasoning_effort) |
 
@@ -874,11 +918,15 @@ operator's, not the target's).
 None are required. The seven core intel sources — OSV, GHSA, KEV, EPSS, NVD, Gitleaks and
 the bundled AI threatpack — plus pattern-based scanning all work with zero config.
 
-### State location override (used by tests)
+### State & service configuration overrides
 
 | Variable | Purpose |
 | --- | --- |
 | `HOME` (Unix) / `USERPROFILE` (Windows) | Relocates `~/.praxis/` |
+| `PRAXIS_RESULTS_DIR` | Overrides external `scan-results/` root directory |
+| `PRAXIS_WEB_HOME` | Relocates Web UI registry (`~/.praxis/web`) |
+| `PRAXIS_WEB_TOKEN` | Fallback bearer token for `praxis web --allow-remote` |
+| `PRAXIS_THREATPACK_URL` | Overrides the AI threat-pack fetch URL for `intel update` |
 
 ---
 
@@ -961,8 +1009,9 @@ The output formatter registry lives in `cli/core/output/`. Built-in formats:
 
 | Format | Flag | Notes |
 | --- | --- | --- |
-| `json` | `--json` | `schemaVersion: 3`, `findings[]`, `standardsSummary`, `compliance`, `agenticSummary`, and a `fingerprint` block (see below) |
-| `sarif` | `--sarif [file]` | SARIF 2.1.0 with **`security-severity`** (critical 9.5 / high 7.5 / medium 5.0 / low 2.5) so GitHub Code Scanning ranks alerts correctly; `result.properties.standards` + flat `tags` |
+| `json` | `--json` | Registry formatter (`cli/core/output/json.js`) emits `schemaVersion: 3` + redacted findings; `scan full` JSON exposes `findings[]`, `standardsSummary`, `compliance`, `agenticSummary`, and `fingerprint` |
+| `sarif` | `--sarif` (`--sarif <file>` on `scan ci`) | SARIF 2.1.0 with **`security-severity`** (critical 9.5 / high 7.5 / medium 5.0 / low 2.5); `scan ci --sarif <file>` writes to `<file>`, other scan commands write SARIF to stdout |
+| `compliance` | `--format compliance` (or `scan standard --format compliance`) | Compliance summary table/JSON across mapped frameworks |
 | `html` | `--html [file]` | **Professional assessment report** — tabbed single-file report: Overview (KPIs, severity distribution, category breakdown, discovered attack surface, OWASP ASI agentic-risk coverage, score trend), **Agent Coverage**, Findings & AST Dataflow (per-finding rule IDs, severity filter, search, evidence + dataflow panels, LLM verdicts), Standards Matrix, Agent BOM (ABOM), Remediation Plan + **Remediation Ledger** |
 | `pdf` | `--pdf [file]` | Print-rendered PDF (requires Chrome/Chromium) |
 | `csv` | `--csv` | Tabular |
@@ -1037,7 +1086,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: Ganron007/Praxis@v1.2.4
+      - uses: Ganron007/Praxis@v1.3.0
         with:
           path: '.'
           threshold: '80'
@@ -1068,10 +1117,10 @@ unavailable. The security gate operates independently of those integrations.
 
 ### Plain CLI in CI
 
-After 1.2.4 is published to npm, install that exact version in your CI setup:
+After 1.3.0 is published to npm, install that exact version in your CI setup:
 
 ```bash
-npm install -g praxis-sec@1.2.4
+npm install -g praxis-sec@1.3.0
 praxis scan ci . --fail-on high --sarif results.sarif
 ```
 
@@ -1100,7 +1149,7 @@ justify drift between two scans of the same checkout.
 ### Pre-commit hook
 
 ```bash
-praxis project guard install --pre-commit
+praxis project guard --pre-commit
 ```
 
 ### Agentic loop (auto-fix until score target)
@@ -1156,7 +1205,7 @@ export default class HardcodedAdminCheck extends BaseAgent {
           regex: /admin\s*:\s*['"](password|admin)['"]/gi,
           severity: 'critical',
           cwe: 'CWE-798',
-          owasp: 'A07:2021',
+          owasp: 'A07:2025',
           description: 'Admin credential hardcoded in source.',
           fix: 'Move to environment variables.',
         },
@@ -1187,7 +1236,7 @@ plugin-side wiring required.
 | `rules import` rejects a bundle | Only static pattern rules are importable. The rejection reason is printed per rule; AST/taint, probe-corpus and entropy rules cannot be expressed as a pattern. |
 | `rules import` says "YAML is an export format" | Import the sibling `praxis-rules.json`. Praxis has no YAML runtime dependency, so YAML is export-only. |
 | `praxis web` refuses to start on a non-loopback host | Remote bind requires **both** `--allow-remote` and `--token` of at least 16 characters. This is deliberate. |
-| `praxis web` won't load a project path | Projects are registered by the operator and addressed by **id**. The API intentionally does not accept client-supplied paths. |
+| `praxis web` won't load a project path | Projects are registered by the operator (registration accepts a path, resolved and pinned server-side) and thereafter addressed by **id** only; scan/report requests never take client-supplied paths. |
 | Determinism gate fails in CI | Two scans of identical inputs disagreed on `file::rule`. Investigate unstable discovery, caches, ordering, or external state; a detection change between commits does not justify drift in one checkout. |
 
 ---

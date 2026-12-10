@@ -18,7 +18,7 @@
 import fs from 'fs';
 import path from 'path';
 import fg from '../core/glob.js';
-import { SKIP_DIRS, SKIP_EXTENSIONS, SKIP_FILENAMES, MAX_FILE_SIZE, MAX_SCAN_FILES, loadGitignorePatterns } from '../utils/patterns.js';
+import { SKIP_DIRS, SKIP_EXTENSIONS, SKIP_FILENAMES, TEST_FILE_PATTERNS, MAX_FILE_SIZE, MAX_SCAN_FILES, loadGitignorePatterns } from '../utils/patterns.js';
 
 // =============================================================================
 // RULE-TABLE SUPPRESSION
@@ -138,7 +138,7 @@ export class BaseAgent {
    * @param {object} context — { rootPath, files, recon, options }
    * @returns {Promise<object[]>} — Array of finding objects
    */
-  async analyze(context) {
+  async analyze(_context) {
     throw new Error(`${this.name}.analyze() not implemented`);
   }
 
@@ -147,7 +147,7 @@ export class BaseAgent {
    * Override in subclasses to skip irrelevant scans.
    * Default: always run.
    */
-  shouldRun(recon) {
+  shouldRun(_recon) {
     return true;
   }
 
@@ -157,7 +157,8 @@ export class BaseAgent {
    * Discover all scannable files in a directory.
    * Respects SKIP_DIRS, SKIP_EXTENSIONS, and MAX_FILE_SIZE.
    */
-  async discoverFiles(rootPath, extraGlobs = ['**/*']) {
+  async discoverFiles(rootPath, extraGlobs = ['**/*'], options = {}) {
+    const includeTests = options.includeTests !== false;
     const globIgnore = Array.from(SKIP_DIRS).map(dir => `**/${dir}/**`);
 
     // Respect .gitignore patterns
@@ -191,6 +192,7 @@ export class BaseAgent {
       const basename = path.basename(file);
       if (SKIP_FILENAMES.has(basename)) return false;
       if (basename.endsWith('.min.js') || basename.endsWith('.min.css')) return false;
+      if (!includeTests && TEST_FILE_PATTERNS.some(p => p.test(file))) return false;
       try {
         // Scanner hardening: refuse symlinks (a hostile repo could link to
         // files outside the workspace) and cap file size.
@@ -284,39 +286,106 @@ export class BaseAgent {
     // stops a self-scan from reporting every rule describing itself.
     const ruleTable = ruleTableLineMask(lines);
 
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      if (this.isSuppressed(line)) continue;
-      if (ruleTable && ruleTable.has(i)) continue;
+    const isMultilinePattern = (p) =>
+      Boolean(p.multiline || p.regex?.dotAll || /\\n|\[\\s\\S\]|\\r/.test(p.regex?.source || ''));
 
-      for (const p of patterns) {
-        p.regex.lastIndex = 0;
+    const ext = path.extname(filePath).toLowerCase();
+    const supportsFile = (p) => {
+      if (!Array.isArray(p.languages) || p.languages.length === 0) return true;
+      return p.languages.some(l => {
+        const norm = l.startsWith('.') ? l.toLowerCase() : `.${l.toLowerCase()}`;
+        return norm === ext;
+      });
+    };
+
+    const singleLinePatterns = [];
+    const multiLinePatterns = [];
+    for (const p of patterns) {
+      if (!supportsFile(p)) continue;
+      if (isMultilinePattern(p)) multiLinePatterns.push(p);
+      else singleLinePatterns.push(p);
+    }
+
+    const isCommentLine = (l) => /^\s*(?:\/\/|#|\*|\/\*|\*\/|"""|''')/.test(l || '');
+
+    if (singleLinePatterns.length > 0) {
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (this.isSuppressed(line)) continue;
+        if (ruleTable && ruleTable.has(i)) continue;
+
+        for (const p of singleLinePatterns) {
+          if (p.skipComments && isCommentLine(line)) continue;
+          p.regex.lastIndex = 0;
+          let match;
+          while ((match = p.regex.exec(line)) !== null) {
+            const finding = createFinding({
+              file: filePath,
+              line: i + 1,
+              column: match.index + 1,
+              severity: p.severity || 'medium',
+              category: this.category,
+              rule: p.rule,
+              title: p.title,
+              description: p.description,
+              matched: match[0],
+              confidence: p.confidence || 'high',
+              cwe: p.cwe || null,
+              owasp: p.owasp || null,
+              fix: p.fix || null,
+            });
+            // Attach surrounding code context (3 lines before/after)
+            const start = Math.max(0, i - 3);
+            const end = Math.min(lines.length, i + 4);
+            finding.codeContext = lines.slice(start, end).map((l, idx) => ({
+              line: start + idx + 1,
+              text: l,
+              highlight: (start + idx) === i,
+            }));
+            findings.push(finding);
+            if (match[0].length === 0) p.regex.lastIndex++;
+            if (!p.regex.global) break;
+          }
+        }
+      }
+    }
+
+    if (multiLinePatterns.length > 0) {
+      for (const p of multiLinePatterns) {
+        const flags = p.regex.flags.includes('g') ? p.regex.flags : `${p.regex.flags}g`;
+        const scanRe = p.regex.global ? p.regex : new RegExp(p.regex.source, flags);
+        scanRe.lastIndex = 0;
         let match;
-        while ((match = p.regex.exec(line)) !== null) {
-          const finding = createFinding({
-            file: filePath,
-            line: i + 1,
-            column: match.index + 1,
-            severity: p.severity || 'medium',
-            category: this.category,
-            rule: p.rule,
-            title: p.title,
-            description: p.description,
-            matched: match[0],
-            confidence: p.confidence || 'high',
-            cwe: p.cwe || null,
-            owasp: p.owasp || null,
-            fix: p.fix || null,
-          });
-          // Attach surrounding code context (3 lines before/after)
-          const start = Math.max(0, i - 3);
-          const end = Math.min(lines.length, i + 4);
-          finding.codeContext = lines.slice(start, end).map((l, idx) => ({
-            line: start + idx + 1,
-            text: l,
-            highlight: (start + idx) === i,
-          }));
-          findings.push(finding);
+        while ((match = scanRe.exec(content)) !== null) {
+          const lineIdx = content.slice(0, match.index).split('\n').length - 1;
+          const line = lines[lineIdx] || '';
+          if (!this.isSuppressed(line) && !(ruleTable && ruleTable.has(lineIdx)) && !(p.skipComments && isCommentLine(line))) {
+            const lineStart = match.index === 0 ? 0 : content.lastIndexOf('\n', match.index - 1) + 1;
+            const finding = createFinding({
+              file: filePath,
+              line: lineIdx + 1,
+              column: match.index - lineStart + 1,
+              severity: p.severity || 'medium',
+              category: this.category,
+              rule: p.rule,
+              title: p.title,
+              description: p.description,
+              matched: match[0],
+              confidence: p.confidence || 'high',
+              cwe: p.cwe || null,
+              owasp: p.owasp || null,
+              fix: p.fix || null,
+            });
+            const start = Math.max(0, lineIdx - 3);
+            const end = Math.min(lines.length, lineIdx + 4);
+            finding.codeContext = lines.slice(start, end).map((l, idx) => ({
+              line: start + idx + 1,
+              text: l,
+              highlight: (start + idx) === lineIdx,
+            }));
+            findings.push(finding);
+          }
+          if (match[0].length === 0) scanRe.lastIndex++;
         }
       }
     }

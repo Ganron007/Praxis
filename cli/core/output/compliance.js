@@ -1,6 +1,6 @@
 import { getStandardsSummary } from '../../utils/standards/index.js';
 
-export default function renderComplianceReport(report, options = {}) {
+export default function renderComplianceReport(report, _options = {}) {
   const findings = report.findings || [];
   const summary = getStandardsSummary(findings);
 

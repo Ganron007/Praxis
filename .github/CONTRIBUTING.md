@@ -24,6 +24,7 @@ New test files under `cli/__tests__/` **must** be added to the `test` script in
   - `cli/core/output/index.js` — add an output formatter
   - `cli/utils/intel/index.js` — add a threat-intel source
   - `cli/utils/standards/index.js` — add a standards mapper
+  - `cli/utils/mcp-trust.js` — MCP trust registry lookups (update `cli/data/known-mcps.json` + its embedded SHA-256 together)
 - Use `cli/core/fs.js` (`validatePath` / `validateDir` / `ensureDir`) for path
   handling.
 - One change per PR; explain the reasoning in the description, not just the
@@ -38,9 +39,7 @@ New test files under `cli/__tests__/` **must** be added to the `test` script in
 2. Register it in `BUILT_IN_AGENTS` (`cli/agents/index.js`).
 3. Add a smoke test in `cli/__tests__/agents.test.js` (positive + negative
    case) and wire it into `package.json` if it is a new test file.
-4. Update the agent table in `README.md` and the agent count everywhere it
-   appears (`cli/core/branding.js`, `cli/utils/output.js`, `action.yml`,
-   `claude-code-plugin/`, `vscode-extension/package.json`, `docs/USAGE.md`).
+4. Update the agent count everywhere it appears (`package.json`, `cli/bin/praxis.js`, `cli/core/branding.js`, `cli/utils/output.js`, `cli/commands/mcp.js`, `cli/commands/audit.js`, `cli/core/web/jobs.js`, `cli/core/web/ui.js`, `cli/agents/html-reporter.js`, `assets/praxis-architecture.svg`, `action.yml`, `claude-code-plugin/`, `vscode-extension/package.json`, `docs/USAGE.md`, `docs/design/WEB-UI.md`, `README.md`, `CLAUDE.md`).
 
 ## Tests
 

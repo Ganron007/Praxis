@@ -30,7 +30,8 @@ export async function undoCommand(targetPath = '.', options = {}) {
   if (!fs.existsSync(logPath)) {
     output.error(`No fix log found at ${FIX_LOG_PATH}`);
     console.log(chalk.gray('  Run `praxis fix interactive` first to apply fixes.'));
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 
   let entries;
@@ -45,7 +46,8 @@ export async function undoCommand(targetPath = '.', options = {}) {
 
   if (entries.length === 0) {
     output.error('Fix log is empty.');
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 
   const toUndo = options.all ? [...entries].reverse() : [entries[entries.length - 1]];

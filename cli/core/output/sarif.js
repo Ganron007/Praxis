@@ -70,6 +70,9 @@ export function renderFindingsSARIF(findings, options = {}) {
       line: f.line,
       column: f.column,
       severity: f.severity,
+      verified: f.verified,
+      confidence: f.confidence,
+      aiClassification: f.aiClassification,
       description: f.description,
       cwe: f.cwe,
       owasp: f.owasp,
@@ -224,6 +227,10 @@ function toResult(f, relativize) {
   const props = { 'security-severity': sev.securitySeverity };
   if (f.cwe) props.cwe = f.cwe;
   if (f.owasp) props.owasp = f.owasp;
+  if (f.confidence) props.confidence = f.confidence;
+  if (f.verified !== undefined && f.verified !== null) props.verified = f.verified;
+  if (f.aiClassification) props.aiClassification = f.aiClassification;
+  if (f.source) props.source = f.source;
   if (f.standards && Object.keys(f.standards).length > 0) {
     props.standards = f.standards;
     const tags = [];

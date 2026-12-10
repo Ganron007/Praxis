@@ -20,6 +20,7 @@
 
 import { createInterface } from 'readline';
 import { execFileSync, spawnSync } from 'child_process';
+import os from 'os';
 import path from 'path';
 import chalk from 'chalk';
 import ora from 'ora';
@@ -28,7 +29,6 @@ import { toolVersion } from '../core/version.js';
 import { auditCommand } from './audit.js';
 import { agentFixCommand } from './agent-fix.js';
 import { undoCommand } from './undo.js';
-import * as output from '../utils/output.js';
 
 const SEV_RANK = { critical: 4, high: 3, medium: 2, low: 1, info: 0 };
 
@@ -37,12 +37,12 @@ const SEV_RANK = { critical: 4, high: 3, medium: 2, low: 1, info: 0 };
 const PKG_VERSION = toolVersion();
 
 const BANNER_LINES = [
-  '  ███████╗██╗  ██╗██╗██████╗     ███████╗ █████╗ ███████╗███████╗',
-  '  ██╔════╝██║  ██║██║██╔══██╗    ██╔════╝██╔══██╗██╔════╝██╔════╝',
-  '  ███████╗███████║██║██████╔╝    ███████╗███████║█████╗  █████╗  ',
-  '  ╚════██║██╔══██║██║██╔═══╝     ╚════██║██╔══██║██╔══╝  ██╔══╝  ',
-  '  ███████║██║  ██║██║██║         ███████║██║  ██║██║     ███████╗',
-  '  ╚══════╝╚═╝  ╚═╝╚═╝╚═╝         ╚══════╝╚═╝  ╚═╝╚═╝     ╚══════╝',
+  '  ██████╗ ██████╗  █████╗ ██╗  ██╗██╗███████╗',
+  '  ██╔══██╗██╔══██╗██╔══██╗╚██╗██╔╝██║██╔════╝',
+  '  ██████╔╝██████╔╝███████║ ╚███╔╝ ██║███████╗',
+  '  ██╔═══╝ ██╔══██╗██╔══██║ ██╔██╗ ██║╚════██║',
+  '  ██║     ██║  ██║██║  ██║██╔╝ ██╗██║███████║',
+  '  ╚═╝     ╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝╚═╝╚══════╝',
 ];
 
 // Characters drawn from the same box-drawing + block set the banner uses,
@@ -67,7 +67,7 @@ async function praxisBannerAnimated() {
   const cols   = process.stdout.columns;
   const narrow = typeof cols === 'number' && cols > 0 && cols < 70;
   if (narrow) {
-    console.log(chalk.cyan.bold('  S H I P   S A F E'));
+    console.log(chalk.cyan.bold('  P R A X I S'));
     return;
   }
 
@@ -321,13 +321,17 @@ async function handleSlashCommand(line, state, options) {
         console.log(chalk.gray('  Usage: /provider <deepseek-flash|openai|kimi|anthropic|deepseek>'));
         return true;
       }
-      const next = autoDetectProvider(state.root, { provider: name });
-      if (!next) {
-        console.log(chalk.yellow(`  Could not load provider "${name}" — is the API key set?`));
-      } else {
-        state.provider    = next;
-        state.providerKey = name;   // keep the string so /agent can forward it
-        console.log(chalk.green(`  Provider switched to ${next.name}.`));
+      try {
+        const next = autoDetectProvider(state.root, { provider: name });
+        if (!next) {
+          console.log(chalk.yellow(`  Could not load provider "${name}" — is the API key set?`));
+        } else {
+          state.provider    = next;
+          state.providerKey = name;   // keep the string so /agent can forward it
+          console.log(chalk.green(`  Provider switched to ${next.name}.`));
+        }
+      } catch (err) {
+        console.log(chalk.red(`  Invalid provider "${name}": ${err.message}`));
       }
       return true;
     }
@@ -400,13 +404,6 @@ function buildConversationPrompt(state) {
 
   const turns = recent.map(t => `${t.role === 'user' ? 'USER' : 'ASSISTANT'}: ${t.content}`).join('\n\n');
   return `${context}${turns}\n\nASSISTANT:`;
-}
-
-function formatAssistant(text) {
-  return text
-    .split('\n')
-    .map(line => chalk.white(`  ${line}`))
-    .join('\n');
 }
 
 // =============================================================================
@@ -491,8 +488,10 @@ function sevTag(sev) {
 }
 
 function prettyCwd(p) {
-  const home = process.env.HOME || '';
-  if (home && p.startsWith(home + '/')) return '~' + p.slice(home.length);
+  const home = os.homedir();
+  if (home && (p === home || p.startsWith(home + path.sep) || p.startsWith(home + '/'))) {
+    return '~' + p.slice(home.length);
+  }
   return p;
 }
 

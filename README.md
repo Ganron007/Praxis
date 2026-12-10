@@ -30,7 +30,7 @@ praxis --version
 
 Requires Node.js 18 or newer. The npm package is **`praxis-sec`**; it installs the **`praxis`** command. Static scanning needs no account or API key. LLM features require a configured cloud or local provider.
 
-GitHub releases and npm publication are separate. The [1.2.4 release notes](docs/RELEASE-1.2.4.md) describe this patch; the npm badge shows the version currently published to npm. To use a GitHub release before npm publication, install its attached package tarball, or check out the tag and run `npm ci` followed by `node cli/bin/praxis.js --version`.
+GitHub releases and npm publication are separate. The [1.3.0 release notes](docs/RELEASE-1.3.0.md) describe this release; the npm badge shows the version currently published to npm. To use a GitHub release before npm publication, install its attached package tarball, or check out the tag and run `npm ci` followed by `node cli/bin/praxis.js --version`.
 
 ## Quick start
 
@@ -39,7 +39,7 @@ praxis scan . --no-ai --no-deps # local static audit
 praxis scan .                  # full audit, including dependency CVEs
 praxis scan ci . --fail-on high # fail on high/critical findings or an incomplete scan
 praxis fix .                   # interactive LLM-guided fixes
-praxis scan redteam . --no-ai   # static adversarial scanners
+praxis scan ai . --no-ai     # AI/LLM/ML & agentic risk assessment pack
 praxis agents audit .          # agent configuration audit
 praxis web                     # local web UI
 praxis rules list              # rule inventory
@@ -53,9 +53,9 @@ Scan roots must be directories. Use `praxis --help` and each command's `--help` 
 | Capability | Coverage |
 | --- | --- |
 | AI and agent scanning | Prompt injection, MCP tool abuse, agent memory, model deserialization, RAG, telemetry, agent configuration, and infrastructure inventory |
-| Code analysis | Patterns, JS/TS and Python parsing, lexical scopes, intra-file taint tracking, and guardrail detection |
+| Code analysis | Patterns, token/regex JS/TS and Python parsing, lexical scope tracking, and guardrail detection |
 | Fix workflow | Proposed diffs, approval, atomic writes, available project checks, complete re-scans, failed-fix rollback, and an undo ledger |
-| Live testing | `praxis redteam <endpoint>` for LLM endpoint probes; `praxis agents mcp --test-live` for MCP runtime checks |
+| Live testing | `praxis agents mcp <target> --test-live` for MCP server manifest/fuzzing checks (runtime pentesting lives in RedStrike) |
 | Threat intelligence | Cached advisory and exploit data, a bundled AI threatpack, and optional keyed providers |
 | Standards mapping | OWASP LLM/ML/Agentic, MITRE ATLAS, NIST AI 600-1, AVID, EU AI Act, ISO 42001, and Google SAIF references |
 | Reports | JSON, SARIF, HTML, Markdown, CSV, and print-rendered PDF |
@@ -69,7 +69,7 @@ Scan roots must be directories. Use `praxis --help` and each command's `--help` 
 ## Commands
 
 ```text
-praxis scan       full · git · secrets · changed · env · redteam · standard · ci
+praxis scan       full · git · secrets · changed · env · ai · standard · ci
 praxis fix        interactive · quick · from-report · rotate · undo · env-template
 praxis agents     audit · skill · mcp · bom · serve
 praxis intel      update · deps · advisories
@@ -77,9 +77,12 @@ praxis report     team · legal · checklist · sbom · benchmark
 praxis project    init · doctor · hooks · guard · watch · baseline · memory · playbook · plugins · policy
 praxis rules      list · export · import
 praxis web        local scan UI
+praxis vibe       emoji-graded security score (A–F)
+praxis score      numeric 0–100 score
+praxis hooks      install | remove | status for Claude Code hooks
 ```
 
-`praxis scan redteam <directory>` scans source code. `praxis redteam <endpoint>` sends probes to a live endpoint; use it only on targets you are authorized to test.
+`praxis scan ai <directory>` runs the full 28-agent static AI/LLM/ML and supporting code risk assessment pack (legacy `praxis scan redteam` and deprecated `praxis redteam` remain compatibility aliases; use RedStrike for active runtime red-teaming).
 
 ## Scan status and interpretation
 
@@ -116,7 +119,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: Ganron007/Praxis@v1.2.4
+      - uses: Ganron007/Praxis@v1.3.0
         with:
           threshold: '80'
           net-new: 'true'
@@ -144,6 +147,7 @@ The export manifest identifies pattern rules and explains limitations for AST/ta
 ## Documentation
 
 - [Usage guide](docs/USAGE.md): commands, options, configuration, and reports
+- [1.3.0 release notes](docs/RELEASE-1.3.0.md): AI/LLM/ML core alignment, standards depth, and targeted SAST
 - [1.2.4 release notes](docs/RELEASE-1.2.4.md): fixes and validation
 - [Release procedure](docs/RELEASING.md): versioning, gates, tags, and npm handoff
 - [Threat intelligence](docs/THREAT_INTEL.md): sources, caching, and freshness

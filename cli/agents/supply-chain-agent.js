@@ -13,6 +13,38 @@ import path from 'path';
 import { BaseAgent, createFinding } from './base-agent.js';
 import { ThreatIntel } from '../utils/threat-intel.js';
 
+export function cmpSemver(a, b) {
+  const pa = String(a).replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+  const pb = String(b).replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const diff = (pa[i] || 0) - (pb[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+export function matchesGhsaRange(ver, rangeStr) {
+  if (!ver || !rangeStr) return true;
+  // Support both comma-separated (`>= 1.0.0, < 1.2.5`) and space-separated
+  // (`>= 1.0.0 < 1.2.5` or `>=1.0.0 <1.2.5`) GHSA clauses.
+  const raw = String(rangeStr).trim();
+  const clauses = [];
+  const clauseRe = /(<=|>=|<|>|=)\s*([\d.]+)/g;
+  let cm;
+  while ((cm = clauseRe.exec(raw)) !== null) {
+    clauses.push({ op: cm[1], target: cm[2] });
+  }
+  if (clauses.length === 0) return true;
+  return clauses.every(({ op, target }) => {
+    const cmp = cmpSemver(ver, target);
+    if (op === '<') return cmp < 0;
+    if (op === '<=') return cmp <= 0;
+    if (op === '>') return cmp > 0;
+    if (op === '>=') return cmp >= 0;
+    return cmp === 0;
+  });
+}
+
 // =============================================================================
 // KNOWN-COMPROMISED PACKAGE IOC LIST
 // Source: TeamPCP/CanisterWorm campaign (March 2026) + prior incidents
@@ -273,7 +305,7 @@ export class SupplyChainAudit extends BaseAgent {
     const hasPackageJson = fs.existsSync(pkgPath);
     let hasLockfile = false;
 
-    for (const { file, manager } of lockFiles) {
+    for (const { file } of lockFiles) {
       if (fs.existsSync(path.join(rootPath, file))) {
         hasLockfile = true;
       }
@@ -358,13 +390,34 @@ export class SupplyChainAudit extends BaseAgent {
           }
         }
 
-        // Detect obfuscated code patterns in dependencies
-        const codeFiles = (context.files || []).filter(f =>
+        // Detect obfuscated code patterns in direct dependencies under node_modules
+        let codeFiles = (context.files || []).filter(f =>
           f.includes('node_modules') &&
           !f.includes('node_modules/.cache') &&
           path.extname(f).toLowerCase() === '.js' &&
           !path.basename(f).endsWith('.min.js')
-        ).slice(0, 30); // Sample up to 30 files
+        ).slice(0, 30);
+        if (codeFiles.length === 0 && fs.existsSync(pkgPath) && fs.existsSync(path.join(rootPath, 'node_modules'))) {
+          try {
+            const rootPkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
+            const depNames = Object.keys({ ...(rootPkg.dependencies || {}), ...(rootPkg.devDependencies || {}) });
+            for (const depName of depNames) {
+              if (codeFiles.length >= 30) break;
+              const depDir = path.join(rootPath, 'node_modules', depName);
+              const depPkgFile = path.join(depDir, 'package.json');
+              if (!fs.existsSync(depPkgFile)) continue;
+              try {
+                const depPkg = JSON.parse(fs.readFileSync(depPkgFile, 'utf-8'));
+                const mainRel = typeof depPkg.main === 'string' ? depPkg.main : 'index.js';
+                const entryPath = path.resolve(depDir, mainRel);
+                const relEntry = path.relative(depDir, entryPath);
+                if (!relEntry.startsWith('..') && !path.isAbsolute(relEntry) && fs.existsSync(entryPath) && path.extname(entryPath) === '.js' && !entryPath.endsWith('.min.js')) {
+                  codeFiles.push(entryPath);
+                }
+              } catch { /* skip */ }
+            }
+          } catch { /* skip */ }
+        }
 
         for (const file of codeFiles) {
           const content = this.readFile(file);
@@ -513,8 +566,8 @@ export class SupplyChainAudit extends BaseAgent {
           }));
         }
 
-        // Git/URL dependencies
-        if (line.includes('git+') || line.startsWith('http')) {
+        // Git/URL dependencies (git+... or explicit http(s):// URL — do not match PyPI names like httpx)
+        if (/(?:^|@\s*)(?:git\+|https?:\/\/)/i.test(line)) {
           findings.push(createFinding({
             file: reqPath,
             line: i + 1,
@@ -544,16 +597,23 @@ export class SupplyChainAudit extends BaseAgent {
       iocSources.push(entry);
     };
 
-    const collectAdvisories = (name, version, ecosystem, file) => {
+    const collectAdvisories = (name, version, ecosystem, _file) => {
       const advisories = [];
       try {
+        const numericVer = version && /^v?\d/i.test(String(version).trim());
+        if (!numericVer) return advisories;
         const osv = ThreatIntel.lookupOsv(name, version, ecosystem);
         for (const a of osv) {
           if (a.isAffected === false) continue;
           advisories.push({ source: 'osv', ...a });
         }
         const ghsa = ThreatIntel.lookupGhsa(name, ecosystem);
-        for (const a of ghsa) advisories.push({ source: 'ghsa', ...a });
+        for (const a of ghsa) {
+          const range = a.vulnerableVersionRange || a.vulnerable_version_range || a.vulnerableRange || a.range;
+          if (version && range && !matchesGhsaRange(version, range)) continue;
+          if (a.firstPatchedVersion && version && cmpSemver(version, a.firstPatchedVersion) >= 0) continue;
+          advisories.push({ source: 'ghsa', ...a });
+        }
       } catch { /* threat-intel optional; ignore */ }
       return advisories;
     };
@@ -652,6 +712,11 @@ export class SupplyChainAudit extends BaseAgent {
 
         for (const depName of Object.keys(allDeps).slice(0, 80)) {
           const depDir = path.join(rootPath, 'node_modules', depName);
+          try {
+            if (fs.lstatSync(depDir).isSymbolicLink()) continue;
+          } catch {
+            continue;
+          }
           const depPkgPath = path.join(depDir, 'package.json');
           if (!fs.existsSync(depPkgPath)) continue;
 

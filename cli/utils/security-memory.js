@@ -43,9 +43,9 @@ const MEMORY_FILE = 'memory.json';
 const SNIPPET_HASH_LEN = 120;
 
 export class SecurityMemory {
-  constructor(rootPath) {
+  constructor(rootPath, options = {}) {
     this.rootPath   = rootPath;
-    this.memoryDir  = path.join(rootPath, MEMORY_DIR);
+    this.memoryDir  = options.stateDir || path.join(rootPath, MEMORY_DIR);
     this.memoryPath = path.join(this.memoryDir, MEMORY_FILE);
     this._data      = null; // lazy-loaded
   }
@@ -93,7 +93,7 @@ export class SecurityMemory {
    */
   static keyOf(finding) {
     const rule     = finding.rule    || '';
-    const file     = finding.file    ? path.basename(finding.file) : '';
+    const file     = finding.file    ? String(finding.file).replace(/\\/g, '/').replace(/^\/+/, '') : '';
     const snippet  = (finding.matched || finding.title || '').slice(0, SNIPPET_HASH_LEN);
     return createHash('sha256').update(`${rule}::${file}::${snippet}`).digest('hex').slice(0, 16);
   }
@@ -182,13 +182,13 @@ export class SecurityMemory {
       return { kept: findings, suppressed: [], suppressedCount: 0 };
     }
 
-    const keySet = new Set(data.entries.map(e => e.key));
+    const byKey = new Map(data.entries.map(e => [e.key, e]));
     const kept       = [];
     const suppressed = [];
 
     for (const f of findings) {
       const key    = SecurityMemory.keyOf(f);
-      const entry  = data.entries.find(e => e.key === key);
+      const entry  = byKey.get(key);
       if (entry) {
         suppressed.push({ ...f, memorySuppressed: true, suppressionReason: entry.reason });
       } else {

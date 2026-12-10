@@ -1,9 +1,14 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { ASTParser, NodeType, TokenType } from '../core/ast/parser.js';
 import { ScopeTree, ScopeType } from '../core/ast/scope-tree.js';
 import { TaintTracker } from '../core/ast/taint-tracker.js';
 import { GuardrailDetector } from '../core/ast/guardrail-detector.js';
+import { DataflowAnalyzer } from '../core/ast/dataflow.js';
+import { matchesGhsaRange } from '../agents/supply-chain-agent.js';
 
 describe('Praxis AST & CST Parser', () => {
   it('tokenizes JavaScript code correctly', () => {
@@ -172,5 +177,409 @@ const prompt = \`User: \${userPrompt}\`;
     const protection = GuardrailDetector.checkProtection(finding, code);
     assert.equal(protection.isProtected, true);
     assert.ok(protection.guardrail.includes('NeMo'));
+  });
+});
+
+describe('Praxis Cross-Module Dataflow & Scope Fixes (v1.3.0)', () => {
+  it('detects Python indentation block isolation in ASTParser and ScopeTree', () => {
+    const code = [
+      'def safe_fn():',
+      '    secret = "safe"',
+      '    return secret',
+      '',
+      'def other_fn(user_input):',
+      '    return user_input',
+    ].join('\n');
+    const { ast } = ASTParser.parse(code, 'scopes.py');
+    const fns = ast.body.filter(n => n.type === NodeType.FUNCTION_DECLARATION);
+    assert.equal(fns.length, 2);
+    assert.ok(fns[0].range.endLine <= 4, `safe_fn ended at line ${fns[0].range.endLine}`);
+    assert.ok(fns[1].range.startLine >= 5, `other_fn started at line ${fns[1].range.startLine}`);
+
+    const scopes = ScopeTree.build(ast, code);
+    const fnScopes = scopes.globalScope.children.filter(s => s.type === ScopeType.FUNCTION);
+    assert.equal(fnScopes.length, 2);
+    assert.ok(fnScopes[0].variables.has('secret'));
+    assert.ok(!fnScopes[1].variables.has('secret'));
+  });
+
+  it('tracks JS arrow function parameters inside their own ScopeTree function scope', () => {
+    const code = [
+      'const handler = async (req, res) => {',
+      '  const q = req.query.id;',
+      '  return q;',
+      '};',
+      'const plain = 1;',
+    ].join('\n');
+    const { ast } = ASTParser.parse(code, 'route.js');
+    const scopes = ScopeTree.build(ast, code);
+    const arrowScope = scopes.globalScope.children.find(
+      s => s.type === ScopeType.FUNCTION && s.variables.has('req'),
+    );
+    assert.ok(arrowScope, 'Arrow function scope should record parameter req');
+    assert.ok(arrowScope.variables.has('q'));
+    assert.ok(!scopes.globalScope.variables.has('req'));
+  });
+
+  it('tracks multiline Python += ( ... ) XSS and skips unreachable constant branches', () => {
+    const vulnPy = [
+      'from flask import Flask, request',
+      'def route():',
+      '    bar = request.args.get("x")',
+      '    RESPONSE = "<html>"',
+      '    RESPONSE += (',
+      '        f"<body>{bar}</body>"',
+      '    )',
+      '    return RESPONSE',
+    ].join('\n');
+    const vulnRes = DataflowAnalyzer.analyzeCode(vulnPy, 'app.py');
+    assert.ok(vulnRes.findings.some(f => f.rule === 'DATAFLOW_XSS'));
+
+    const safePy = [
+      'from flask import Flask, request',
+      'def route():',
+      '    bar = request.args.get("x")',
+      '    num = 100',
+      '    RESPONSE = "safe"',
+      '    if (7 * 42) - num > 200:',
+      '        RESPONSE = bar',
+      '    return RESPONSE',
+    ].join('\n');
+    const safeRes = DataflowAnalyzer.analyzeCode(safePy, 'safe.py');
+    assert.equal(safeRes.findings.filter(f => f.rule === 'DATAFLOW_XSS').length, 0);
+  });
+
+  it('traces cross-module helper functions and AI LLM/RAG flows to sinks', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-df-'));
+    try {
+      const helperPath = path.join(tmpDir, 'helpers.py');
+      const appPath = path.join(tmpDir, 'app.py');
+      fs.writeFileSync(helperPath, [
+        'def wrap_query(val):',
+        '    return f"SELECT * FROM users WHERE name = \'{val}\'"',
+        'def clean_id(val):',
+        '    return int(val)',
+      ].join('\n'));
+      const appCode = [
+        'from flask import request',
+        'from helpers import wrap_query, clean_id',
+        'def handler(cursor, llm, store):',
+        '    u = request.args.get("name")',
+        '    q = wrap_query(u)',
+        '    cursor.execute(q)',
+        '    safe_id = clean_id(u)',
+        '    cursor.execute(f"SELECT * FROM t WHERE id = {safe_id}")',
+        '    llm_output = llm.chat.completions.create(messages=[{"role":"user","content":u}]).choices[0].message.content',
+        '    subprocess.run(llm_output, shell=True)',
+        '    docs = store.similarity_search(u)',
+        '    llm.invoke(docs)',
+      ].join('\n');
+      fs.writeFileSync(appPath, appCode);
+      const moduleIndex = DataflowAnalyzer.buildModuleIndex([helperPath, appPath]);
+      const res = DataflowAnalyzer.analyzeCode(appCode, appPath, moduleIndex);
+      assert.ok(res.findings.some(f => f.cwe === 'CWE-89'));
+      assert.ok(res.findings.some(f => f.rule === 'DATAFLOW_LLM_OUTPUT_TO_SINK'));
+      assert.ok(res.findings.some(f => f.rule === 'DATAFLOW_UNTRUSTED_TO_PROMPT'));
+      assert.equal(res.findings.filter(f => f.line === 8).length, 0);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('SAST-01: array/object/grouped literal initializers are static, member access is not', () => {
+    const code = [
+      'const LIST = [1, 2, 3];',
+      'const OBJ = { mode: "strict", level: 3 };',
+      'const GROUPED = ("constant");',
+      'const DYNAMIC = [req.query.id];',
+      'const SHORTHAND = { req };',
+    ].join('\n');
+    const { ast } = ASTParser.parse(code, 'config.js');
+    const tree = ScopeTree.build(ast, code);
+    assert.equal(tree.isVariableStatic('LIST', 1), true);
+    assert.equal(tree.isVariableStatic('OBJ', 2), true);
+    assert.equal(tree.isVariableStatic('GROUPED', 3), true);
+    assert.equal(tree.isVariableStatic('DYNAMIC', 4), false);
+    assert.equal(tree.isVariableStatic('SHORTHAND', 5), false);
+  });
+
+  it('SAST-01: Python class methods resolve to their FUNCTION scope with params (no class masking)', () => {
+    const code = [
+      'class Handler:',
+      '    def show(self, request):',
+      '        name = request.args.get("name")',
+      '        return name',
+    ].join('\n');
+    const { ast } = ASTParser.parse(code, 'handler.py');
+    const tree = ScopeTree.build(ast, code);
+    const fn = tree.getEnclosingFunction(3);
+    assert.ok(fn, 'line inside a class method must resolve to the method FUNCTION scope');
+    assert.equal(fn.name, 'show');
+    assert.deepEqual(fn.params, ['self', 'request']);
+  });
+
+  it('SAST-03: dataflow covers axios SSRF, connection.execute SQL, innerHTML, unsafe YAML, weak hash, handler PRNG return', () => {
+    const jsCode = [
+      'async function proxy(req, connection) {',
+      '  const url = req.query.url;',
+      '  await axios.get(url);',
+      '  connection.execute("SELECT * FROM t WHERE id = " + req.query.id);',
+      '  el.innerHTML = req.query.name;',
+      '}',
+    ].join('\n');
+    const jsRes = DataflowAnalyzer.analyzeCode(jsCode, 'proxy.js');
+    assert.ok(jsRes.findings.some(f => f.rule === 'DATAFLOW_SSRF' && f.cwe === 'CWE-918'), 'axios SSRF');
+    assert.ok(jsRes.findings.some(f => f.rule === 'DATAFLOW_SQL_INJECTION'), 'connection.execute SQL');
+    assert.ok(jsRes.findings.some(f => f.rule === 'DATAFLOW_XSS'), 'innerHTML assignment');
+
+    const pyCode = [
+      'import yaml, hashlib',
+      'from flask import request',
+      '@app.route("/x")',
+      'def handler():',
+      '    data = yaml.unsafe_load(request.data)',
+      '    password_token = hashlib.md5(request.form["pw"].encode()).hexdigest()',
+      '    return str(random.random())',
+    ].join('\n');
+    const pyRes = DataflowAnalyzer.analyzeCode(pyCode, 'handler.py');
+    assert.ok(pyRes.findings.some(f => f.rule === 'DATAFLOW_UNSAFE_DESERIALIZATION'), 'yaml.unsafe_load');
+    assert.ok(pyRes.findings.some(f => f.rule === 'DATAFLOW_WEAK_HASH' && f.cwe === 'CWE-328'), 'md5 on password');
+    assert.ok(pyRes.findings.some(f => f.rule === 'DATAFLOW_WEAK_PRNG'), 'random returned from web handler');
+  });
+
+  it('CORE-17: destructured locals inherit taint (const {url} = req.query; fetch(url))', () => {
+    const jsCode = [
+      'async function proxy(req) {',
+      '  const { url } = req.query;',
+      '  await fetch(url);',
+      '}',
+    ].join('\n');
+    const res = DataflowAnalyzer.analyzeCode(jsCode, 'proxy.js');
+    assert.ok(res.findings.some(f => f.rule === 'DATAFLOW_SSRF'), 'destructured url must carry req.query taint into fetch sink');
+  });
+
+  it('SAST-02: module index tolerates Python *args/**kwargs parameter names', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-df-varargs-'));
+    try {
+      const f = path.join(tmpDir, 'helpers.py');
+      fs.writeFileSync(f, [
+        'def collect(*args, **kwargs):',
+        '    return args[0]',
+        'def plain(x):',
+        '    return x',
+      ].join('\n'));
+      assert.doesNotThrow(() => DataflowAnalyzer.buildModuleIndex([f]));
+      const idx = DataflowAnalyzer.buildModuleIndex([f]);
+      assert.ok(idx.has('collect'));
+      assert.equal(idx.get('collect').propagates, true);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('evaluates space-separated and comma-separated GHSA semver ranges accurately', () => {
+    assert.equal(matchesGhsaRange('1.2.0', '>= 1.0.0 < 1.2.5'), true);
+    assert.equal(matchesGhsaRange('1.2.5', '>= 1.0.0 < 1.2.5'), false);
+    assert.equal(matchesGhsaRange('0.9.9', '>= 1.0.0 < 1.2.5'), false);
+    assert.equal(matchesGhsaRange('2.1.0', '>=2.0.0, <2.2.0'), true);
+  });
+});
+
+describe('Praxis Cross-Module Dataflow — import resolution (CORE-11)', () => {
+  it('resolves aliased imports to their defining module (python)', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-df-import-'));
+    try {
+      const helperPath = path.join(tmpDir, 'helpers.py');
+      const appPath = path.join(tmpDir, 'app.py');
+      fs.writeFileSync(helperPath, [
+        'def wrap_query(val):',
+        '    return f"SELECT * FROM users WHERE name = \'{val}\'"',
+        'def clean_id(val):',
+        '    return int(val)',
+      ].join('\n'));
+      const appCode = [
+        'from flask import request',
+        'from helpers import wrap_query as wq, clean_id as ci',
+        'def handler(cursor):',
+        '    u = request.args.get("name")',
+        '    q = wq(u)',
+        '    cursor.execute(q)',
+        '    safe_id = ci(u)',
+        '    cursor.execute(f"SELECT * FROM t WHERE id = {safe_id}")',
+      ].join('\n');
+      fs.writeFileSync(appPath, appCode);
+      const moduleIndex = DataflowAnalyzer.buildModuleIndex([helperPath, appPath]);
+      const res = DataflowAnalyzer.analyzeCode(appCode, appPath, moduleIndex);
+      assert.ok(res.findings.some(f => f.cwe === 'CWE-89'), 'aliased wrap_query taint must reach SQL sink');
+      assert.equal(res.findings.filter(f => f.line === 8).length, 0, 'aliased clean_id sanitizer must clear taint');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('resolves namespace imports (helpers.wrap_query) in JS', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-df-import-js-'));
+    try {
+      const helperPath = path.join(tmpDir, 'helpers.js');
+      const appPath = path.join(tmpDir, 'app.js');
+      fs.writeFileSync(helperPath, [
+        'export function buildQuery(val) {',
+        '  return "SELECT * FROM users WHERE name = \'" + val + "\'";',
+        '}',
+        'export function cleanId(val) {',
+        '  return parseInt(val, 10);',
+        '}',
+      ].join('\n'));
+      const appCode = [
+        "import * as helpers from './helpers.js';",
+        'function handler(req, db) {',
+        '  const u = req.query.name;',
+        '  const q = helpers.buildQuery(u);',
+        '  db.query(q);',
+        '  const safeId = helpers.cleanId(u);',
+        '  db.query("SELECT * FROM t WHERE id = " + safeId);',
+        '}',
+      ].join('\n');
+      fs.writeFileSync(appPath, appCode);
+      const moduleIndex = DataflowAnalyzer.buildModuleIndex([helperPath, appPath]);
+      const res = DataflowAnalyzer.analyzeCode(appCode, appPath, moduleIndex);
+      assert.ok(res.findings.some(f => f.cwe === 'CWE-89'), 'namespace-resolved buildQuery taint must reach SQL sink');
+      assert.equal(res.findings.filter(f => f.line === 7).length, 0, 'namespace-resolved cleanId must clear taint');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not guess when two modules define the same bare function differently', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-df-collide-'));
+    try {
+      const aPath = path.join(tmpDir, 'a_helpers.py');
+      const bPath = path.join(tmpDir, 'b_helpers.py');
+      fs.writeFileSync(aPath, 'def transform(val):\n    return int(val)\n');
+      fs.writeFileSync(bPath, 'def transform(val):\n    return f"SELECT {val}"\n');
+      const appPath = path.join(tmpDir, 'app.py');
+      const appCode = [
+        'def handler(cursor, val):',
+        '    q = transform(val)',
+        '    cursor.execute(q)',
+      ].join('\n');
+      fs.writeFileSync(appPath, appCode);
+      const moduleIndex = DataflowAnalyzer.buildModuleIndex([aPath, bPath, appPath]);
+      assert.equal(moduleIndex.get('transform')?.ambiguous, true);
+      const res = DataflowAnalyzer.analyzeCode(appCode, appPath, moduleIndex);
+      assert.equal(res.findings.some(f => f.cwe === 'CWE-89'), false, 'ambiguous bare call must not inherit either summary');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Praxis Parser Scope Completion (CORE-12)', () => {
+  it('scopes JS shorthand class methods with params and locals', () => {
+    const code = [
+      'class Handler {',
+      '  show(req, res) {',
+      '    const name = req.query.name;',
+      '    return name;',
+      '  }',
+      '}',
+    ].join('\n');
+    const { ast } = ASTParser.parse(code, 'handler.js');
+    const tree = ScopeTree.build(ast, code);
+    const fn = tree.getEnclosingFunction(3);
+    assert.ok(fn, 'line inside shorthand method must resolve to its FUNCTION scope');
+    assert.equal(fn.name, 'show');
+    assert.deepEqual(fn.params, ['req', 'res']);
+    assert.equal(tree.isVariableStatic('name', 3), false);
+    assert.equal(tree.globalScope.lookupVariable('name'), null, 'method locals must not bleed into global scope');
+  });
+
+  it('scopes Python with-targets to the with block', () => {
+    const code = [
+      'def readit(p):',
+      '    with open(p) as fh:',
+      '        data = fh.read()',
+      '    return fh',
+    ].join('\n');
+    const { ast } = ASTParser.parse(code, 'reader.py');
+    const tree = ScopeTree.build(ast, code);
+    const inside = tree.getScopeAt(3);
+    assert.ok(inside.lookupVariable('fh'), 'with-target must be visible inside the with body');
+    assert.equal(tree.getScopeAt(4).lookupVariable('fh'), null, 'with-target must not leak past the with block');
+  });
+
+  it('scopes try-body declarations inside TRY_CATCH instead of the parent scope', () => {
+    const code = [
+      'function run() {',
+      '  try {',
+      '    const token = makeToken();',
+      '    use(token);',
+      '  } catch (e) {',
+      '    log(e);',
+      '  }',
+      '}',
+    ].join('\n');
+    const { ast } = ASTParser.parse(code, 'run.js');
+    const tree = ScopeTree.build(ast, code);
+    assert.equal(tree.isInTryCatch(3), true);
+    const fn = tree.getEnclosingFunction(4);
+    assert.ok(fn);
+    assert.equal(tree.getScopeAt(4).lookupVariable('token')?.kind, 'const');
+    assert.equal(tree.globalScope.lookupVariable('token'), null);
+    assert.equal(fn.lookupVariable('token'), null, 'try-local must not-register on the enclosing function scope');
+  });
+
+  it('scopes callback arrows passed as call arguments, with closure lookup', () => {
+    const code = [
+      'function register(app) {',
+      '  const prefix = "/api";',
+      '  app.get("/x", (req, res) => {',
+      '    const name = req.query.name;',
+      '    return prefix + name;',
+      '  });',
+      '}',
+    ].join('\n');
+    const { ast } = ASTParser.parse(code, 'routes.js');
+    const tree = ScopeTree.build(ast, code);
+    const cb = tree.getEnclosingFunction(4);
+    assert.ok(cb, 'callback param scope must win at the callback body line');
+    assert.equal(cb.name, '(callback)');
+    assert.deepEqual(cb.params, ['req', 'res']);
+    assert.equal(cb.lookupVariable('name')?.kind, 'const');
+    assert.equal(cb.lookupVariable('prefix')?.kind, 'const', 'closure must resolve enclosing function locals');
+    assert.equal(tree.globalScope.lookupVariable('name'), null);
+  });
+
+  it('scopes object-literal shorthand methods', () => {
+    const code = [
+      'const handler = {',
+      '  show(req, res) {',
+      '    const id = req.params.id;',
+      '    return id;',
+      '  }',
+      '};',
+    ].join('\n');
+    const { ast } = ASTParser.parse(code, 'handler.js');
+    const tree = ScopeTree.build(ast, code);
+    const fn = tree.getEnclosingFunction(3);
+    assert.ok(fn);
+    assert.equal(fn.name, 'show');
+    assert.deepEqual(fn.params, ['req', 'res']);
+    assert.equal(tree.globalScope.lookupVariable('id'), null);
+  });
+
+  it('scopes assignment-target arrows (exports.handler = (req, res) => {...})', () => {
+    const code = [
+      'exports.handler = (req, res) => {',
+      '  const token = req.headers.authorization;',
+      '  return token;',
+      '};',
+    ].join('\n');
+    const { ast } = ASTParser.parse(code, 'handler.js');
+    const tree = ScopeTree.build(ast, code);
+    const fn = tree.getEnclosingFunction(2);
+    assert.ok(fn);
+    assert.equal(fn.name, '(callback)');
+    assert.deepEqual(fn.params, ['req', 'res']);
   });
 });

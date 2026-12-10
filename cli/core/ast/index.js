@@ -9,14 +9,24 @@
  * - GuardrailDetector (AI runtime defense & guardrail detection)
  */
 
-export { ASTParser, Tokenizer, TokenType, NodeType } from './parser.js';
-export { ScopeTree, Scope, ScopeType } from './scope-tree.js';
-export { TaintTracker, UNTRUSTED_SOURCES, SANITIZERS } from './taint-tracker.js';
-export { GuardrailDetector, GUARDRAIL_FRAMEWORKS } from './guardrail-detector.js';
+import { ASTParser, Tokenizer, TokenType, NodeType } from './parser.js';
+import { ScopeTree, Scope, ScopeType } from './scope-tree.js';
+import { TaintTracker, UNTRUSTED_SOURCES, SANITIZERS } from './taint-tracker.js';
+import { GuardrailDetector, GUARDRAIL_FRAMEWORKS } from './guardrail-detector.js';
+import { DataflowAnalyzer } from './dataflow.js';
+
+export {
+  ASTParser, Tokenizer, TokenType, NodeType,
+  ScopeTree, Scope, ScopeType,
+  TaintTracker, UNTRUSTED_SOURCES, SANITIZERS,
+  GuardrailDetector, GUARDRAIL_FRAMEWORKS,
+  DataflowAnalyzer,
+};
 
 export default {
-  ASTParser: import('./parser.js').then(m => m.ASTParser),
-  ScopeTree: import('./scope-tree.js').then(m => m.ScopeTree),
-  TaintTracker: import('./taint-tracker.js').then(m => m.TaintTracker),
-  GuardrailDetector: import('./guardrail-detector.js').then(m => m.GuardrailDetector),
+  ASTParser,
+  ScopeTree,
+  TaintTracker,
+  GuardrailDetector,
+  DataflowAnalyzer,
 };

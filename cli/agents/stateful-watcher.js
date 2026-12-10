@@ -20,6 +20,7 @@
 import fs from 'fs';
 import path from 'path';
 import { autoDetectProvider } from '../providers/llm-provider.js';
+import { resolveProjectFile } from '../core/fs.js';
 import { createFinding } from './base-agent.js';
 
 // Max chars of diff content per event
@@ -82,11 +83,13 @@ Respond to each update with a JSON array of findings. Use this format:
 If no new issues are introduced by the change, respond with an empty array: []
 Never include issues you already reported in previous messages.`;
 
-    this._messages.push({ role: 'user', content: baselineMsg });
-
+    const pendingMsg = { role: 'user', content: baselineMsg };
     try {
-      const ack = await this._callProvider('You are a security expert. Acknowledge you understand the codebase context.', this._messages);
-      this._messages.push({ role: 'assistant', content: ack });
+      const ack = await this._callProvider(
+        'You are a security expert. Acknowledge you understand the codebase context.',
+        [...this._messages, pendingMsg]
+      );
+      this._messages.push(pendingMsg, { role: 'assistant', content: ack });
       this._baselineSet = true;
       if (this.verbose) console.log(`  [Stateful] Baseline set. Provider: ${this.provider.name}`);
     } catch (err) {
@@ -108,16 +111,15 @@ Never include issues you already reported in previous messages.`;
     if (!diffs) return [];
 
     const updateMsg = `Files changed (scan #${this._scanCount}):\n\n${diffs}\n\nWhat NEW security issues does this change introduce? Reply with the JSON findings array only.`;
-
-    this._messages.push({ role: 'user', content: updateMsg });
+    const pendingMsg = { role: 'user', content: updateMsg };
 
     try {
       const response = await this._callProvider(
         'You are a persistent security monitor. Report only NEW issues from the latest change.',
-        this._messages
+        [...this._messages, pendingMsg]
       );
 
-      this._messages.push({ role: 'assistant', content: response });
+      this._messages.push(pendingMsg, { role: 'assistant', content: response });
 
       const findings = this._parseFindings(response, changedFiles[0]);
       if (this.verbose && findings.length > 0) {
@@ -159,8 +161,16 @@ Never include issues you already reported in previous messages.`;
   }
 
   async _callProvider(systemPrompt, messages) {
-    // Use multi-turn messages if provider supports it (OpenAI format)
-    if (this.provider.baseUrl && typeof this.provider.complete === 'function') {
+    // OpenAI-compatible endpoints accept full chat history; Anthropic/Google/Ollama use serialized context
+    const providerName = String(this.provider?.name || '').toLowerCase();
+    const isOpenAIWire =
+      this.provider?.baseUrl &&
+      !providerName.includes('anthropic') &&
+      !providerName.includes('google') &&
+      !providerName.includes('ollama') &&
+      !providerName.includes('gemma');
+
+    if (isOpenAIWire) {
       const response = await fetch(this.provider.baseUrl, {
         method: 'POST',
         headers: {
@@ -175,6 +185,7 @@ Never include issues you already reported in previous messages.`;
             ...messages,
           ],
         }),
+        signal: AbortSignal.timeout(60_000),
       });
 
       if (!response.ok) {
@@ -185,9 +196,11 @@ Never include issues you already reported in previous messages.`;
       return data.choices?.[0]?.message?.content || '';
     }
 
-    // Fallback: single-turn (for providers without persistent context)
-    const lastMsg = messages[messages.length - 1];
-    return this.provider.complete(systemPrompt, lastMsg?.content || '', { maxTokens: 2048 });
+    // Fold prior turns into a single prompt for non-OpenAI providers
+    const transcript = messages
+      .map(m => `${m.role === 'assistant' ? 'Assistant' : 'User'}:\n${m.content}`)
+      .join('\n\n');
+    return this.provider.complete(systemPrompt, transcript, { maxTokens: 2048 });
   }
 
   _parseFindings(text, refFile) {
@@ -203,9 +216,14 @@ Never include issues you already reported in previous messages.`;
       return raw
         .filter(r => r.title && r.severity)
         .map(r => {
-          const filePath = r.file
-            ? path.resolve(this.rootPath, r.file)
-            : refFile || null;
+          let filePath = refFile || null;
+          if (r.file) {
+            try {
+              filePath = resolveProjectFile(this.rootPath, r.file);
+            } catch {
+              filePath = refFile || null;
+            }
+          }
 
           return createFinding({
             file: filePath,
@@ -215,9 +233,9 @@ Never include issues you already reported in previous messages.`;
             rule: r.rule || 'stateful:monitor',
             title: r.title,
             description: r.description || r.title,
-            matched: '',
-            remediation: r.remediation || '',
-            category: 'Stateful Monitor',
+            matched: r.matched || '',
+            fix: r.remediation || r.fix || '',
+            category: 'llm',
           });
         });
     } catch {

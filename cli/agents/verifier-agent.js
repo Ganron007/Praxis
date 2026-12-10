@@ -16,7 +16,6 @@
  */
 
 import fs from 'fs';
-import path from 'path';
 import { ASTParser, ScopeTree, TaintTracker, GuardrailDetector } from '../core/ast/index.js';
 
 // =============================================================================
@@ -96,24 +95,6 @@ const ERROR_HANDLING_PATTERNS = [
   /\.on\s*\(\s*['"]error['"]/,
 ];
 
-/** Static/hardcoded value indicators — finding uses a constant, not user input */
-const STATIC_VALUE_PATTERNS = [
-  /['"][^'"]{0,200}['"]/,
-  /const\s+\w+\s*=\s*['"][^'"]*['"]/,
-  /^\s*\/\//,
-  /^\s*\*/,
-  /^\s*#/,
-  /TODO|FIXME|HACK|NOTE/,
-];
-
-/** Dead code indicators */
-const DEAD_CODE_PATTERNS = [
-  /return\s+/,
-  /throw\s+/,
-  /process\.exit/,
-  /^\s*\/\//,
-];
-
 // =============================================================================
 // VERIFIER AGENT
 // =============================================================================
@@ -129,16 +110,20 @@ export class VerifierAgent {
    * Returns findings with added `verified` and `verifierNote` fields.
    *
    * @param {object[]} findings — Findings from all agents (post-dedup)
-   * @param {object}   options  — { verbose }
+   * @param {object}   _options  — { verbose }
    * @returns {object[]} — Findings with verification metadata
    */
   verify(findings, options = {}) {
     const fileCache = new Map();
     const astCache = new Map();
+    const checkMedium = options.verifyMedium === true;
 
     for (const finding of findings) {
-      // Only verify critical and high severity findings
-      if (finding.severity !== 'critical' && finding.severity !== 'high') {
+      // Verify critical/high findings, and optionally medium findings when enabled by orchestrator
+      const eligible = finding.severity === 'critical'
+        || finding.severity === 'high'
+        || (checkMedium && finding.severity === 'medium');
+      if (!eligible) {
         finding.verified = null; // not checked
         continue;
       }
@@ -147,8 +132,8 @@ export class VerifierAgent {
       finding.verified = result.verified;
       finding.verifierNote = result.note;
 
-      // Downgrade unverified findings one confidence level
-      if (!result.verified) {
+      // Downgrade unverified findings one confidence level (null means skipped/N/A)
+      if (result.verified === false) {
         if (finding.confidence === 'high') finding.confidence = 'medium';
         else if (finding.confidence === 'medium') finding.confidence = 'low';
       }
@@ -164,6 +149,9 @@ export class VerifierAgent {
     const { file, line, matched } = finding;
     if (!file || !line) {
       return { verified: null, note: 'Missing file or line info' };
+    }
+    if (/\.(?:md|mdx|txt|rst|adoc)$/i.test(file)) {
+      return { verified: false, note: 'Finding is in documentation/markdown file rather than executable code' };
     }
 
     // Read the file (cached)
@@ -226,7 +214,6 @@ export class VerifierAgent {
     const endLine = scope ? Math.min(lines.length, scope.range.endLine) : Math.min(lines.length, line + 15);
     const windowText = lines.slice(startLine, endLine).join('\n');
     const beforeText = lines.slice(startLine, Math.max(startLine, line - 1)).join('\n');
-    const findingLine = lines[line - 1] || '';
 
     // ── Check 3: Is dead code? ──────────────────────────────────────────────
     const isDeadCode = this._isDeadCode(lines, line);
@@ -238,7 +225,15 @@ export class VerifierAgent {
     }
 
     // ── Check 4: Error handling wrapper ─────────────────────────────────────
-    const inErrorHandler = ERROR_HANDLING_PATTERNS.some(p => p.test(beforeText));
+    const lastTry = beforeText.lastIndexOf('try');
+    const lastCatch = Math.max(
+      beforeText.lastIndexOf('catch'),
+      beforeText.lastIndexOf('except'),
+      beforeText.lastIndexOf('finally')
+    );
+    const inErrorHandler = (lastTry !== -1 && lastTry > lastCatch)
+      || (ERROR_HANDLING_PATTERNS.some(p => p.test(lines.slice(Math.max(startLine, line - 4), line).join('\n')))
+        && !/\b(?:catch|except|finally)\b/.test(lines.slice(Math.max(startLine, line - 2), line - 1).join('\n')));
     if (inErrorHandler) {
       return {
         verified: false,
@@ -259,25 +254,6 @@ export class VerifierAgent {
       verified: null,
       note: 'Could not determine verification status from code context',
     };
-  }
-
-  /**
-   * Check if the matched code is using a static/hardcoded value.
-   */
-  _isStaticValue(line, matched) {
-    // If the finding line is a comment, it's static
-    if (/^\s*(?:\/\/|#|\*|\/\*)/.test(line)) return true;
-
-    // If the matched text is just a string literal with no interpolation
-    if (/^['"][^'"]*['"]$/.test(matched)) return true;
-
-    // If the line is a const assignment to a string literal
-    if (/const\s+\w+\s*=\s*['"][^'"]*['"]/.test(line)) return true;
-
-    // If it looks like a TODO/placeholder comment
-    if (/TODO|FIXME|EXAMPLE|PLACEHOLDER|SAMPLE/i.test(line)) return true;
-
-    return false;
   }
 
   /**

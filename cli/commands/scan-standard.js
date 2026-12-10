@@ -43,7 +43,8 @@ export async function scanStandardCommand(name, targetPath = '.', options = {}) 
     console.error(chalk.red('  Missing standard name.'));
     console.error(chalk.gray('  Usage: praxis scan standard <name> [path]'));
     console.error(chalk.gray('         praxis scan standard --list'));
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 
   const standard = getStandard(name);
@@ -53,16 +54,18 @@ export async function scanStandardCommand(name, targetPath = '.', options = {}) 
     for (const s of listStandards()) {
       console.error(chalk.gray(`    ${s.name.padEnd(16)} ${s.title}`));
     }
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 
   const absolutePath = path.resolve(targetPath);
   if (!fs.existsSync(absolutePath)) {
     console.error(chalk.red(`  Path does not exist: ${absolutePath}`));
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 
-  const machine = !!(options.json || options.sarif);
+  const machine = !!(options.json || options.sarif || options.format);
 
   if (!machine) {
     console.log();

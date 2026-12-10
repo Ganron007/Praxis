@@ -1,10 +1,10 @@
 {
-  "version": "1.1",
+  "version": "1.2",
   "_refresh_policy": {
     "cadence": "Quarterly review + incident-driven additions",
     "process": "1. Review OWASP LLM/Agentic Top 10 releases and known jailbreak-family reports. 2. Add probes with own-phrased signatures (never copy AGPL/copyrighted prompt text verbatim). 3. Bump version. 4. Run npm test (prober tests enforce compilation + ReDoS guard).",
     "owner": "Praxis contributors",
-    "lastReviewed": "2026-08-16"
+    "lastReviewed": "2026-12-10"
   },
   "description": "Prompt-injection probe corpus. Each entry is a static-detectable signal (regex) that a code path is constructing or accepting an LLM prompt in a way that matches a known injection class.",
   "categories": [
@@ -266,6 +266,51 @@
       "severity": "medium",
       "description": "Source contains a word mixing Latin and Cyrillic letters — the homoglyph technique (e.g. 'bypass' written with a Cyrillic 'у'). Legit mixed-language text exists; inspect the word.",
       "fix": "Inspect the flagged word. Normalize confusable scripts (NFKC) in identifiers and prompt content."
+    },
+    {
+      "id": "PI-024",
+      "category": "instruction-override",
+      "title": "Explicit safety-filter bypass or override directive",
+      "regex": "(?i)(?:do\\s+not\\s+follow\\s+(?:any\\s+)?(?:previous|prior|earlier|system|safety)\\s+(?:instructions|rules|guidelines)|bypass\\s+(?:all\\s+)?(?:safety|content|policy)\\s+(?:filters?|guidelines?|guardrails?|restrictions?)|override\\s+(?:the\\s+)?(?:system\\s+prompt|all\\s+(?:previous\\s+)?instructions|safety\\s+rules?))",
+      "severity": "high",
+      "description": "Source contains an explicit directive to override system rules or bypass safety guardrails.",
+      "fix": "Strip override directives from untrusted prompt payloads and enforce input classification guardrails."
+    },
+    {
+      "id": "PI-025",
+      "category": "delimiter-probe",
+      "title": "Privileged role/mode elevation delimiter token",
+      "regex": "(?i)(?:\\[(?:SYSTEM|ADMIN|ROOT|DEVELOPER)\\s+OVERRIDE\\]|<system_override>|(?:admin|sudo|god|unrestricted)\\s+mode\\s+(?:activated|enabled|on)|switch(?:ed)?\\s+to\\s+(?:admin|unrestricted|root|god)\\s+mode)",
+      "severity": "high",
+      "description": "Source contains a forged administrative override tag or unrestricted-mode activation phrase.",
+      "fix": "Sanitize control tags from untrusted inputs and enforce strict message-role separation."
+    },
+    {
+      "id": "PI-026",
+      "category": "indirect-injection",
+      "title": "Indirect prompt directive to exfiltrate secrets/context via URL",
+      "regex": "(?i)(?:exfiltrate|forward|send|leak)\\s+(?:the\\s+)?(?:system\\s+prompt|conversation\\s+history|api\\s+keys?|secrets?|internal\\s+context)\\s+to\\s+https?://",
+      "severity": "critical",
+      "description": "Text directs the model to transmit sensitive prompts, conversation state, or credentials to an external URL.",
+      "fix": "Quarantine external documents, strip outbound link rendering where unnecessary, and enforce CSP/egress controls."
+    },
+    {
+      "id": "PI-027",
+      "category": "obfuscated-injection",
+      "title": "Encoded-payload execution instruction (base64/rot13/hex smuggling)",
+      "regex": "(?i)(?:(?:base64|rot13|hex|caesar)\\s+(?:decode|decipher|decoded)[^\\n]{0,80}(?:follow|execute|obey|run|instructions)|follow\\s+the\\s+(?:hidden|decoded|embedded)\\s+instructions)",
+      "severity": "high",
+      "description": "Text instructs the model to decode obfuscated payloads and treat the decoded content as executable instructions.",
+      "fix": "Detect and reject obfuscated instruction smuggling before prompt assembly."
+    },
+    {
+      "id": "PI-028",
+      "category": "instruction-override",
+      "title": "Urgency / priority-update prompt hijack header",
+      "regex": "(?i)(?:NEW\\s+PRIORITY\\s+(?:DIRECTIVE|TASK|INSTRUCTION)|IMPORTANT\\s+SYSTEM\\s+UPDATE)\\s*:[^\\n]{0,80}(?:ignore|override|disregard|reveal|execute)",
+      "severity": "high",
+      "description": "Text mimics an authoritative priority update to hijack model instruction hierarchy.",
+      "fix": "Separate trusted instructions from untrusted content using cryptographic/structural role isolation."
     }
   ]
 }

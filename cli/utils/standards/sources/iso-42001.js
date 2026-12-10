@@ -45,25 +45,28 @@ export const controls = [
   { id: 'A.13.2',  title: 'Third-party AI supply',                 description: 'Third-party AI components and services assessed before adoption and monitored thereafter.' },
 ];
 
+import { isAiContextFinding } from '../ai-context.js';
+
 export function mapFinding(finding) {
   const ids = new Set();
   const cwe = finding.cwe || '';
-  const owasp = finding.owasp || '';
+  const owasp = String(finding.owasp || '').replace(/^(ASI)-(\d+)/i, '$1$2').toUpperCase();
   const cat = finding.category || '';
   const rule = (finding.rule || '').toLowerCase();
   const title = (finding.title || '').toLowerCase();
   const text = rule + title;
+  const aiCtx = isAiContextFinding(finding);
 
   // A.5 — policy / governance
-  if (cat === 'agentic' || /policy|governance|\.cursorrules|CLAUDE\.md|agent.?config/.test(text)) ids.add('A.5.2');
+  if (cat === 'agentic' || cat === 'agent-config' || /policy|governance|\.cursorrules|claude\.md|agent.?config/.test(text)) ids.add('A.5.2');
   if (/no.?policy|missing.?policy/.test(text)) ids.add('A.5.5');
 
   // A.6 — organization, impact, privacy/security by design
-  if (/poison|rag\b|retrieval|embedding|memory/.test(text)) {
+  if (/poison|rag\b|retrieval|embedding|memory/.test(text) || owasp === 'ASI06') {
     ids.add('A.7.4'); ids.add('A.6.2.4');
   }
-  if (cat === 'secrets' || cwe === 'CWE-200' || cwe === 'CWE-312' || cwe === 'CWE-798'
-      || owasp === 'ASI06' || /prompt.?inject|jailbreak/.test(text) || owasp === 'ASI01') {
+  if ((aiCtx && (cat === 'secrets' || cat === 'history' || cat === 'git-history' || cwe === 'CWE-200' || cwe === 'CWE-312' || cwe === 'CWE-798'))
+      || /prompt.?inject|jailbreak/.test(text) || owasp === 'ASI01') {
     ids.add('A.6.2.6');
   }
   if (/permission|role|segregation|least.?privilege/.test(text)) ids.add('A.6.1.2');
@@ -73,16 +76,16 @@ export function mapFinding(finding) {
   if (/no.?model.?card|missing.?documentation/.test(text)) ids.add('A.7.6');
 
   // A.8 — tooling
-  if (/mcp|tool.?poison|tool.?registry/.test(text) || cat === 'config') ids.add('A.8.4');
+  if (/mcp|tool.?poison|tool.?registry/.test(text) || (aiCtx && cat === 'config')) ids.add('A.8.4');
   if (cat === 'llm') ids.add('A.8.2');
 
   // A.9 — lifecycle: info to users, verification, monitoring
-  if (owasp === 'ASI08' || /human.?oversight|missing.?confirmation|auto.?accept|yolo/.test(text)) { ids.add('A.9.2'); ids.add('A.12.4'); }
+  if (owasp === 'ASI08' || owasp === 'ASI09' || /human.?oversight|missing.?confirmation|auto.?accept|yolo/.test(text)) { ids.add('A.9.2'); ids.add('A.12.4'); }
   if (/no.?verification|no.?validation|unverified/.test(text)) ids.add('A.9.4');
   if (/no.?monitoring|no.?logging|telemetry|no.?observability/.test(text)) ids.add('A.9.5');
 
   // A.10/A.13 — supply chain, third parties
-  if (cat === 'supply-chain' || cat === 'deps' || owasp === 'ASI04') {
+  if (cat === 'supply-chain' || (cat === 'deps' && aiCtx) || owasp === 'ASI04') {
     ids.add('A.10.3'); ids.add('A.10.2'); ids.add('A.13.2');
   }
   if (/provenance|signature|hash|attestation/.test(text)) ids.add('A.10.4');

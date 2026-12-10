@@ -28,12 +28,19 @@ const mkTmp = () => {
   return d;
 };
 
+let prevResultsDir;
+let tmpResultsRoot;
 before(() => {
+  prevResultsDir = process.env.PRAXIS_RESULTS_DIR;
+  tmpResultsRoot = mkTmp();
   process.env.PRAXIS_WEB_HOME = mkTmp();
+  process.env.PRAXIS_RESULTS_DIR = tmpResultsRoot;
 });
 
 after(() => {
   delete process.env.PRAXIS_WEB_HOME;
+  if (prevResultsDir === undefined) delete process.env.PRAXIS_RESULTS_DIR;
+  else process.env.PRAXIS_RESULTS_DIR = prevResultsDir;
   for (const d of temps) fs.rmSync(d, { recursive: true, force: true });
 });
 
@@ -165,6 +172,28 @@ describe('web — project registry (T2/T3)', () => {
     fs.writeFileSync(path.join(process.env.PRAXIS_WEB_HOME, 'projects.json'), '{ not json', 'utf8');
     assert.deepEqual(listProjects(), []);
   });
+
+  it('accepts safe remote Git URLs (redacting credentials) and rejects unsafe schemes/metacharacters', () => {
+    const httpsRes = addProject('https://user:supersecret@github.com/example/demo-repo.git');
+    assert.equal(httpsRes.ok, true);
+    assert.equal(httpsRes.project.kind, 'git');
+    assert.equal(httpsRes.project.root.includes('supersecret'), false, 'inline token must be redacted before storage');
+    assert.equal(getProject(httpsRes.project.id).project.present, true);
+
+    const sshRes = addProject('git@github.com:example/demo-repo.git');
+    assert.equal(sshRes.ok, true);
+    assert.equal(sshRes.project.kind, 'git');
+    assert.equal(getProject(sshRes.project.id).project.present, true);
+
+    for (const unsafe of [
+      'file:///etc/passwd',
+      'https://github.com/org/repo.git;id',
+      'https://github.com/org/repo.git|cat',
+      'https://github.com/org/repo.git --upload-pack=evil',
+    ]) {
+      assert.equal(resolveProject(unsafe).ok, false, `${unsafe} must be rejected`);
+    }
+  });
 });
 
 // =============================================================================
@@ -268,6 +297,11 @@ describe('web — HTTP guards and read-only guarantee', () => {
   it('serves the frontend with a restrictive CSP', async () => {
     const res = await call('GET', '/');
     assert.equal(res.status, 200);
+    const html = await res.text();
+    const vm = await import('vm');
+    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+    assert.ok(scriptMatch, 'frontend must include inline script');
+    assert.doesNotThrow(() => new vm.Script(scriptMatch[1], { filename: 'praxis-web-ui.js' }), 'frontend inline script must parse cleanly');
     const csp = res.headers.get('content-security-policy') || '';
     assert.match(csp, /default-src 'none'/);
     assert.match(csp, /frame-ancestors 'none'/);
@@ -329,5 +363,77 @@ describe('web — HTTP guards and read-only guarantee', () => {
       body: { path: 'x'.repeat(200 * 1024) },
     });
     assert.ok(res.status >= 400, `expected rejection, got ${res.status}`);
+  });
+
+  it('serves config and allows configuring external outputDir via POST /api/projects and PATCH /api/projects/:id', async () => {
+    const cfgRes = await call('GET', '/api/config');
+    assert.equal(cfgRes.status, 200);
+    const cfg = await cfgRes.json();
+    assert.equal(cfg.zeroWriteTarget, true);
+    assert.ok(cfg.defaultResultsRoot);
+
+    const targetDir = mkTmp();
+    const outDir1 = path.join(mkTmp(), 'reports-one');
+    const outDir2 = path.join(mkTmp(), 'reports-two');
+    const createdRes = await call('POST', '/api/projects', {
+      headers: { 'X-Praxis-Client': 'praxis-web' },
+      body: { path: targetDir, outputDir: outDir1 },
+    });
+    assert.ok(createdRes.status === 200 || createdRes.status === 201);
+    const created = await createdRes.json();
+    assert.equal(created.project.outputDir, path.resolve(outDir1));
+
+    const patchRes = await call('PATCH', `/api/projects/${created.project.id}`, {
+      headers: { 'X-Praxis-Client': 'praxis-web' },
+      body: { outputDir: outDir2 },
+    });
+    assert.equal(patchRes.status, 200);
+    const patched = await patchRes.json();
+    assert.equal(patched.project.outputDir, path.resolve(outDir2));
+  });
+
+  it('renders current version, NIST AI RMF matrix card, Git URL support, clean click targets, and valid JS', async () => {
+    const { renderFrontend } = await import('../core/web/ui.js');
+    const vm = await import('node:vm');
+    const html = renderFrontend();
+    assert.equal(html.includes('>v1.0.0<'), false, 'must not hardcode v1.0.0');
+    assert.ok(html.includes('id="nist-ai-controls-list"'));
+    assert.ok(html.includes('AML.T0034'));
+    assert.ok(html.includes('AML.T0054'));
+    assert.ok(html.includes('Git URL'));
+    assert.ok(html.includes("' issue'"));
+    assert.ok(html.includes('<span class="finding-loc-pill">${loc}</span>'));
+    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+    assert.ok(scriptMatch, 'UI must contain inline script');
+    assert.doesNotThrow(() => new vm.Script(scriptMatch[1]));
+  });
+
+  it('allows DELETE on a missing local project directory and blocks cross-project ?job= report reads', async () => {
+    const dirA = mkTmp();
+    const dirB = mkTmp();
+    const regA = await (await call('POST', '/api/projects', {
+      headers: { 'X-Praxis-Client': 'praxis-web' },
+      body: { path: dirA },
+    })).json();
+    const regB = await (await call('POST', '/api/projects', {
+      headers: { 'X-Praxis-Client': 'praxis-web' },
+      body: { path: dirB },
+    })).json();
+    fs.rmSync(dirA, { recursive: true, force: true });
+
+    const scanGone = await call('POST', `/api/projects/${regA.project.id}/scan`, {
+      headers: { 'X-Praxis-Client': 'praxis-web' },
+      body: {},
+    });
+    assert.equal(scanGone.status, 410);
+
+    const delGone = await call('DELETE', `/api/projects/${regA.project.id}`, {
+      headers: { 'X-Praxis-Client': 'praxis-web' },
+    });
+    assert.equal(delGone.status, 200);
+
+    // Cross-project ?job= lookup must 404
+    const crossReport = await call('GET', `/api/projects/${regB.project.id}/report?job=nonexistent`);
+    assert.equal(crossReport.status, 404);
   });
 });

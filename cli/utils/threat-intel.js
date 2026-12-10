@@ -89,8 +89,9 @@ export class ThreatIntel {
     return (data.compromisedMcpServers || []).find(s => {
       if (s.name !== name) return false;
       if (s.versions.includes('*')) return true;
+      if (!/^v?\d/i.test(String(version || '').trim())) return false;
       return s.versions.some(v => {
-        if (v.startsWith('<')) return version < v.slice(1);
+        if (v.startsWith('<')) return compareSemver(version, v.slice(1)) < 0;
         return v === version;
       });
     }) || null;
@@ -170,6 +171,25 @@ export class ThreatIntel {
     return data.secretRules || [];
   }
 
+  /**
+   * Feed freshness for scan-time warnings. A scan never fetches intel, so a
+   * missing/stale merged feed silently disables OSV/GHSA/KEV/EPSS enrichment;
+   * callers surface this via scanWarnings instead of reporting false-clean.
+   * @param {number} maxAgeMs — default 7 days (matches --strict-intel default)
+   */
+  static getStaleness(maxAgeMs = 7 * 24 * 60 * 60 * 1000) {
+    try {
+      const meta = intel.loadMeta ? intel.loadMeta() : null;
+      if (!meta || !meta.updatedAt) {
+        return { stale: true, neverUpdated: true, ageMs: null, updatedAt: null };
+      }
+      const ageMs = Date.now() - new Date(meta.updatedAt).getTime();
+      return { stale: ageMs > maxAgeMs, neverUpdated: false, ageMs, updatedAt: meta.updatedAt };
+    } catch {
+      return { stale: true, neverUpdated: true, ageMs: null, updatedAt: null };
+    }
+  }
+
   // ---- Update / freshness -------------------------------------------------
 
   /**
@@ -238,24 +258,34 @@ function emptyFeed() {
  */
 function versionInRanges(version, ranges) {
   if (!Array.isArray(ranges) || ranges.length === 0) return true;
+  if (!version || !/^v?\d/i.test(String(version).trim())) return false;
   for (const r of ranges) {
-    let introduced = '0';
-    let fixed = null;
+    let introduced = null;
     for (const evt of r.events || []) {
-      if (evt.introduced) introduced = evt.introduced;
-      if (evt.fixed) fixed = evt.fixed;
+      if (evt.introduced !== undefined) {
+        introduced = evt.introduced;
+      } else if (evt.fixed !== undefined) {
+        const startOk = introduced === null || introduced === '0' || compareSemver(version, introduced) >= 0;
+        if (startOk && compareSemver(version, evt.fixed) < 0) return true;
+        introduced = null;
+      } else if (evt.last_affected !== undefined) {
+        const startOk = introduced === null || introduced === '0' || compareSemver(version, introduced) >= 0;
+        if (startOk && compareSemver(version, evt.last_affected) <= 0) return true;
+        introduced = null;
+      }
     }
-    if (compareSemver(version, introduced) >= 0) {
-      if (!fixed) return true;
-      if (compareSemver(version, fixed) < 0) return true;
+    if (introduced !== null) {
+      if (introduced === '0' || compareSemver(version, introduced) >= 0) return true;
     }
   }
   return false;
 }
 
 function compareSemver(a, b) {
-  const pa = String(a).split('.').map(p => parseInt(p, 10) || 0);
-  const pb = String(b).split('.').map(p => parseInt(p, 10) || 0);
+  const sa = String(a || '').replace(/^v/i, '').trim();
+  const sb = String(b || '').replace(/^v/i, '').trim();
+  const pa = sa.split('.').map(p => parseInt(p, 10) || 0);
+  const pb = sb.split('.').map(p => parseInt(p, 10) || 0);
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
     const da = pa[i] || 0;
     const db = pb[i] || 0;

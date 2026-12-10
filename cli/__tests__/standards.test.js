@@ -78,20 +78,40 @@ test('mapFindingToStandards: prompt-injection finding hits LLM01 + ATLAS T0051',
   assert.ok(tagged['nist-ai-600-1'].includes('MP-5.1-GAI'));
 });
 
-test('mapFindingToStandards: secret in source maps to disclosure controls', () => {
-  const finding = {
+test('mapFindingToStandards: secret in source maps to disclosure controls only with AI context (ALIGN-02)', () => {
+  // Generic cloud key in a plain web app: a secrets finding, not AI disclosure.
+  const generic = {
     category: 'secrets',
     rule: 'aws-access-key',
     title: 'AWS access key in source',
+    file: 'src/orders.js',
     severity: 'critical',
     cwe: 'CWE-798',
     owasp: null,
   };
-  const tagged = mapFindingToStandards(finding);
+  const genericTagged = mapFindingToStandards(generic);
+  assert.ok(!(genericTagged['owasp-llm'] || []).includes('LLM02'), 'generic secret must not inflate LLM02');
+  assert.ok(!(genericTagged['mitre-atlas'] || []).includes('AML.T0057'));
+  assert.ok(!(genericTagged['avid'] || []).includes('S0301'));
+  assert.ok(!(genericTagged['iso-42001'] || []).includes('A.6.2.6'));
+  assert.ok(!(genericTagged['nist-ai-600-1'] || []).includes('MG-2.2-GAI'));
+
+  // The same class of secret inside an LLM service IS an AI disclosure risk.
+  const aiSecret = {
+    category: 'secrets',
+    rule: 'openai-api-key',
+    title: 'OpenAI API key exposed in LLM chat service',
+    file: 'src/llm/chat.js',
+    severity: 'critical',
+    cwe: 'CWE-798',
+    owasp: null,
+  };
+  const tagged = mapFindingToStandards(aiSecret);
   assert.ok(tagged['owasp-llm'].includes('LLM02'));
   assert.ok(tagged['mitre-atlas'].includes('AML.T0057'));
   assert.ok(tagged['avid'].includes('S0301'));
   assert.ok(tagged['iso-42001'].includes('A.6.2.6'));
+  assert.ok(tagged['nist-ai-600-1'].includes('MG-2.2-GAI'));
 });
 
 test('mapFindingToStandards: supply-chain finding maps to LLM03 + ATLAS T0010', () => {
@@ -126,7 +146,7 @@ test('mapFindingToStandards: unrelated finding produces empty tags', () => {
 test('getStandardsSummary aggregates findings by control', () => {
   const findings = [
     { category: 'llm', rule: 'prompt-injection', title: 'pi', severity: 'high', owasp: 'ASI01', cwe: null },
-    { category: 'secrets', rule: 'token-leak', title: 'token leak', severity: 'critical', cwe: 'CWE-798', owasp: null },
+    { category: 'secrets', rule: 'openai-api-key-leak', title: 'OpenAI API key leaked in LLM service', file: 'src/llm/chat.js', severity: 'critical', cwe: 'CWE-798', owasp: null },
     { category: 'supply-chain', rule: 'malicious-pkg', title: 'mal pkg', severity: 'high', owasp: 'ASI04', cwe: null },
   ];
   const summary = getStandardsSummary(findings);
@@ -144,7 +164,7 @@ test('getStandardsSummary aggregates findings by control', () => {
 test('filterFindingsByStandard filters to matching standard, optional control', () => {
   const findings = [
     { category: 'llm', rule: 'prompt-injection', title: 'pi', severity: 'high', owasp: 'ASI01', cwe: null },
-    { category: 'secrets', rule: 'token-leak', title: 'token leak', severity: 'critical', cwe: 'CWE-798', owasp: null },
+    { category: 'secrets', rule: 'openai-api-key-leak', title: 'OpenAI API key leaked in LLM service', file: 'src/llm/chat.js', severity: 'critical', cwe: 'CWE-798', owasp: null },
     { category: 'auth', rule: 'no-auth', title: 'missing auth', severity: 'high', cwe: 'CWE-306', owasp: null },
   ];
   const llmFindings = filterFindingsByStandard(findings, 'owasp-llm');
@@ -158,7 +178,7 @@ test('filterFindingsByStandard filters to matching standard, optional control', 
 test('ScoringEngine.compute attaches finding.standards and report.standardsSummary', () => {
   const findings = [
     { category: 'llm', rule: 'prompt-injection', title: 'pi', severity: 'high', confidence: 'high', owasp: 'ASI01', cwe: null },
-    { category: 'secrets', rule: 'token', title: 'token', severity: 'critical', confidence: 'high', cwe: 'CWE-798', owasp: null },
+    { category: 'secrets', rule: 'openai-api-key', title: 'OpenAI API key in LLM service', file: 'src/llm/chat.js', severity: 'critical', confidence: 'high', cwe: 'CWE-798', owasp: null },
   ];
   const result = new ScoringEngine().compute(findings, []);
   assert.ok(result.standardsSummary);
@@ -203,4 +223,31 @@ test('atlas knowledge: every technique id in the mitre-atlas standard is known',
   for (const ctrl of mod.controls) {
     assert.equal(mod.isKnownTechnique(ctrl.id), true, `${ctrl.id} should exist in the snapshot`);
   }
+});
+
+test('ALIGN-02: plain non-AI web findings do not falsely trigger LLM10, LLM05, or EU AI Act Art.15', () => {
+  const expressHeader = {
+    category: 'api',
+    rule: 'API_NO_SECURITY_HEADERS',
+    title: 'API: Missing Security Headers',
+    file: 'routes/orders.js',
+    severity: 'low',
+    cwe: 'CWE-693',
+    owasp: null,
+  };
+  const headerTags = mapFindingToStandards(expressHeader);
+  assert.equal((headerTags['owasp-llm'] || []).includes('LLM10'), false);
+
+  const genericXss = {
+    category: 'injection',
+    rule: 'DOM_XSS_INNERHTML',
+    title: 'Cross-site scripting via innerHTML',
+    file: 'public/profile.js',
+    severity: 'high',
+    cwe: 'CWE-79',
+    owasp: 'A03:2025',
+  };
+  const xssTags = mapFindingToStandards(genericXss);
+  assert.equal((xssTags['owasp-llm'] || []).includes('LLM05'), false);
+  assert.equal((xssTags['eu-ai-act'] || []).includes('Art.15'), false);
 });

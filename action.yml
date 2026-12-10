@@ -27,7 +27,7 @@ inputs:
     required: false
     default: 'true'
   deep:
-    description: 'Enable AI deep analysis (requires ANTHROPIC_API_KEY, OPENAI_API_KEY, or GOOGLE_AI_API_KEY)'
+    description: 'Enable AI deep analysis (requires ANTHROPIC_API_KEY, OPENAI_API_KEY, or GOOGLE_API_KEY)'
     required: false
     default: 'false'
   deps:

@@ -17,11 +17,13 @@
  *   - Fully anti-CSRF protected via X-Praxis-Client header
  */
 
-import { baseStyles } from '../output/html-theme.js';
+import { baseStyles, esc } from '../output/html-theme.js';
+import { toolVersion } from '../version.js';
+import { ALL_STANDARDS } from '../../utils/standards/index.js';
 
 export const AGENT_ROSTER = [
-  { name: 'PromptInjectionProber', category: 'llm', label: 'Prompt Injection & Jailbreaks', desc: 'Autonomous adversarial probe engine detecting direct & indirect prompt injection, split-payloads, and jailbreaks (OWASP LLM01, ATLAS AML.T0051).' },
-  { name: 'LLMRedTeam', category: 'llm', label: 'LLM Red Teaming', desc: 'Multi-turn red-team simulator evaluating assistant boundaries, persona drift, and system prompt extractability.' },
+  { name: 'PromptInjectionProber', category: 'llm', label: 'Prompt Injection & Jailbreaks', desc: 'Static code-surface scanner detecting direct & indirect prompt injection patterns, split-payloads, and jailbreak signatures in source (OWASP LLM01, ATLAS AML.T0051).' },
+  { name: 'LLMIntegrationScanner', category: 'llm', label: 'LLM Integration & Code Surface', desc: 'Audits LLM SDK calls, prompt concatenation, system prompt secrets, output handling, and token/timeout bounds (OWASP LLM01/05/07/10).' },
   { name: 'AgenticSecurityAgent', category: 'llm', label: 'Agentic Behavior & Autonomy', desc: 'Audits autonomous tool selection, unbounded recursive execution loops, and missing Human-In-The-Loop (HITL) gates (OWASP LLM06).' },
   { name: 'RAGSecurityAgent', category: 'llm', label: 'RAG & Vector Store Security', desc: 'Detects vector embedding poisoning, untrusted retrieval document injection, and document metadata tampering (OWASP LLM08).' },
   { name: 'ModelFileScanner', category: 'llm', label: 'Model File & Weights Scanner', desc: 'Parses SafeTensors, PyTorch checkpoints, and Pickle files for embedded bytecode execution and malicious model payloads.' },
@@ -39,11 +41,11 @@ export const AGENT_ROSTER = [
   { name: 'SSRFProber', category: 'vulnerability', label: 'Server-Side Request Forgery', desc: 'Identifies unvalidated outbound HTTP clients, internal cloud metadata access, and LAN probing sinks.' },
   { name: 'SupplyChainAudit', category: 'supply-chain', label: 'Dependency Supply Chain & KEV', desc: 'Cross-references package manifests against CISA KEV, EPSS exploit predictions, OSV, and GitHub Security Advisories.' },
   { name: 'AgenticSupplyChainAgent', category: 'supply-chain', label: 'Agent Package & Skill Supply Chain', desc: 'Audits community skills, OpenClaw plugins, and agent packages for typosquatting, hidden telemetry, and backdoors.' },
-  { name: 'LegalRiskAgent', category: 'governance', label: 'Legal & License Compliance', desc: 'Flags copyleft (GPL/AGPL) contagion, unapproved commercial use licenses, and legally hazardous dependencies.' },
+  { name: 'MobileScanner', category: 'mobile', label: 'Mobile App Security', desc: 'Audits React Native / Flutter / Expo apps for insecure storage, deep-link abuse, and cleartext traffic.' },
   { name: 'ConfigAuditor', category: 'config', label: 'Configuration & Infrastructure', desc: 'Scans Dockerfiles, docker-compose, Kubernetes specs, and env templates for exposed ports, root users, and misconfigs.' },
   { name: 'GitHistoryScanner', category: 'secrets', label: 'Git History Secret Detection', desc: 'High-entropy and regex scan through git commits, reflogs, and diffs to discover inadvertently committed API keys and tokens.' },
   { name: 'CICDScanner', category: 'config', label: 'CI/CD Pipeline Security', desc: 'Scans GitHub Actions workflows for untrusted script execution, pull_request_target flaws, and secrets injection.' },
-  { name: 'APIFuzzer', category: 'api', label: 'REST & GraphQL API Security', desc: 'Analyzes API route definitions for missing rate limiting, BOLA/IDOR object references, and sensitive data overexposure.' },
+  { name: 'APIFuzzer', category: 'api', label: 'REST & GraphQL API Security (static)', desc: 'Statically analyzes API route definitions for missing rate limiting, BOLA/IDOR object references, and sensitive data overexposure (no dynamic fuzzing).' },
   { name: 'SupabaseRLSAgent', category: 'auth', label: 'Database & RLS Policies', desc: 'Audits Supabase and PostgreSQL schemas for tables with disabled Row Level Security (RLS) or permissive public policies.' },
   { name: 'PIIComplianceAgent', category: 'governance', label: 'PII & Privacy Compliance', desc: 'Detects credit card numbers, SSNs, phone numbers, and personal identifiers logged or transmitted without encryption.' },
   { name: 'VibeCodingAgent', category: 'vulnerability', label: 'AI Hallucination & Vibe Code', desc: 'Detects hallucinated libraries, fake npm/pip packages, insecure copy-paste boilerplate, and AI coding anti-patterns.' },
@@ -55,6 +57,25 @@ export const AGENT_ROSTER = [
  */
 export function renderFrontend() {
   const rosterJson = JSON.stringify(AGENT_ROSTER).replace(/</g, '\\u003c');
+  // Full standards catalog (all 8 standards) from the same registry the CLI
+  // mappers use — the Standards tab must not drift from scan-time mapping.
+  const standardsCatalog = ALL_STANDARDS.map(s => ({
+    name: s.name,
+    version: s.version,
+    title: s.title,
+    description: s.description || '',
+    url: s.url || '',
+    controls: (s.controls || []).map(c => ({ id: c.id, title: c.title, description: c.description || '' })),
+  }));
+  const standardsJson = JSON.stringify(standardsCatalog).replace(/</g, '\\u003c');
+  const standardsShells = standardsCatalog.map(s => `
+        <div class="standard-card" id="standard-section-${esc(s.name)}">
+          <div class="standard-card-head">
+            <span class="standard-title">${esc(s.title)}</span>
+            <span class="sev-badge sev-info" id="standards-${esc(s.name)}-badge">${s.controls.length} controls</span>
+          </div>
+          <div class="controls-list" id="${s.name === 'nist-ai-600-1' ? 'nist-ai-controls-list' : 'standards-' + esc(s.name) + '-controls-list'}"></div>
+        </div>`).join('');
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -134,7 +155,8 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1.5rem;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
 }
 
 .brand-wrapper {
@@ -146,7 +168,7 @@ body {
 }
 
 .brand-logo-svg {
-  height: 38px;
+  height: 50px;
   width: auto;
   display: block;
   filter: drop-shadow(0 0 12px rgba(168, 85, 247, 0.45));
@@ -175,11 +197,13 @@ body {
 .nav-tabs-group {
   display: flex;
   align-items: center;
-  gap: 0.35rem;
+  gap: 0.3rem;
   background: rgba(14, 18, 42, 0.6);
   padding: 4px;
   border-radius: var(--radius-md);
   border: 1px solid rgba(139, 92, 246, 0.15);
+  max-width: 100%;
+  overflow-x: auto;
 }
 
 .nav-tab-btn {
@@ -191,11 +215,21 @@ body {
   color: var(--text-muted);
   font-size: 0.82rem;
   font-weight: 600;
-  padding: 0.45rem 0.95rem;
+  padding: 0.45rem 0.85rem;
   border-radius: 7px;
   cursor: pointer;
   transition: all 0.15s ease;
   white-space: nowrap;
+}
+
+@media (max-width: 1280px) {
+  .app-header {
+    padding: 0.65rem 1rem;
+  }
+  .nav-tab-btn {
+    padding: 0.4rem 0.68rem;
+    font-size: 0.78rem;
+  }
 }
 
 .nav-tab-btn:hover {
@@ -284,6 +318,14 @@ body {
   margin-bottom: 1.5rem;
   box-shadow: var(--shadow-card);
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.table-responsive {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
 }
 
 .praxis-card:hover {
@@ -869,14 +911,43 @@ tr:hover td {
 }
 
 /* ── Standards Matrix Grid ───────────────────────────────────────────────── */
-.standards-grid {
+.responsive-form-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 1.2rem;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.responsive-split-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1.5rem;
 }
 
 @media (max-width: 900px) {
-  .standards-grid { grid-template-columns: 1fr; }
+  .responsive-form-grid,
+  .responsive-split-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 600px) {
+  .main-wrapper {
+    padding: 0 0.75rem 3rem;
+  }
+  .praxis-card {
+    padding: 1rem;
+  }
+  .search-input-box {
+    min-width: 0;
+    width: 100%;
+  }
+}
+
+.standards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
+  gap: 1.2rem;
 }
 
 .standard-card {
@@ -1071,7 +1142,7 @@ tr:hover td {
         <text x="162" y="120" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
               font-size="19" font-weight="600" fill="#94a3b8" letter-spacing="0.4">Autonomous AI-Security Audit Framework</text>
       </svg>
-      <span class="brand-badge-pill">v1.0.0</span>
+      <span class="brand-badge-pill">v${String(toolVersion()).replace(/[&<>"']/g, '')}</span>
     </div>
 
     <!-- Navigation Tabs -->
@@ -1177,24 +1248,31 @@ tr:hover td {
     <div class="praxis-card">
       <div class="card-header-row">
         <div>
-          <div class="card-title"><span>Register Target Project</span></div>
-          <div class="card-subtitle">Provide an absolute path to register a repository or directory for security auditing.</div>
+          <div class="card-title"><span>Select Target &amp; Report Output Directory</span></div>
+          <div class="card-subtitle">Target repositories remain strictly read-only (zero files written to target). Scans local codebases &amp; static IaC/agent configs honoring nested .gitignore.</div>
         </div>
         <button class="ghost" onclick="refreshAll()"><span>↻ Refresh Data</span></button>
       </div>
-      <div style="display:flex;gap:0.75rem;align-items:center;flex-wrap:wrap;margin-bottom:0.75rem">
-        <input type="text" id="project-path-input" placeholder="e.g. C:\\STUDY\\Github\\MyProject or /workspace/src" style="flex:1;min-width:320px">
+      <div class="responsive-form-grid" style="margin-bottom:0.75rem">
+        <input type="text" id="project-path-input" placeholder="Target local dir or Git URL (e.g. C:\\Projects\\MyApp or https://github.com/org/repo.git)" style="min-width:0">
+        <input type="text" id="project-output-input" placeholder="Report output dir (optional — defaults to gitignored scan-results/)" style="min-width:0">
         <button onclick="registerProjectAction()"><span>Register Codebase</span></button>
       </div>
-      <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap">
-        <span class="muted" style="font-size:0.76rem">Quick paths:</span>
-        <button class="ghost" style="padding:0.25rem 0.65rem;font-size:0.74rem" onclick="setPathInput('.')"><span>Current Directory (.)</span></button>
-        <button class="ghost" style="padding:0.25rem 0.65rem;font-size:0.74rem" onclick="setPathInput('showcase-target')"><span>showcase-target</span></button>
+      <div style="display:flex;gap:0.75rem;align-items:center;flex-wrap:wrap;justify-content:space-between">
+        <div style="display:flex;gap:0.75rem;align-items:center;flex-wrap:wrap">
+          <span class="muted" style="font-size:0.76rem">Quick targets:</span>
+          <button class="ghost" style="padding:0.25rem 0.65rem;font-size:0.74rem" onclick="setPathInput('.')"><span>Current Directory (.)</span></button>
+          <label style="display:inline-flex;align-items:center;gap:0.35rem;font-size:0.76rem;color:var(--text-body);cursor:pointer;margin-left:0.5rem">
+            <input type="checkbox" id="scan-exclude-tests">
+            <span>Exclude test files from scan</span>
+          </label>
+        </div>
+        <span class="muted" id="default-results-root-note" style="font-size:0.74rem">Default results folder: <code>scan-results/</code></span>
       </div>
     </div>
 
     <!-- Recent Scans & Quick Launch Grid -->
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:1.5rem">
+    <div class="responsive-split-grid">
       <!-- Registered Codebases Quick List -->
       <div class="praxis-card" style="margin-bottom:0">
         <div class="card-header-row">
@@ -1235,8 +1313,9 @@ tr:hover td {
         </div>
       </div>
 
-      <div style="display:flex;gap:0.75rem;align-items:center;flex-wrap:wrap;margin-bottom:1.2rem">
-        <input type="text" id="project-path-input-tab" placeholder="Absolute directory path to register" style="flex:1;min-width:320px">
+      <div class="responsive-form-grid" style="margin-bottom:1.2rem">
+        <input type="text" id="project-path-input-tab" placeholder="Target local directory path or remote Git URL (https://...)" style="min-width:0">
+        <input type="text" id="project-output-input-tab" placeholder="Report output dir (optional — defaults to gitignored scan-results/)" style="min-width:0">
         <button onclick="registerProjectTabAction()"><span>Register Codebase</span></button>
       </div>
 
@@ -1245,13 +1324,14 @@ tr:hover td {
           <thead>
             <tr>
               <th>Project Name</th>
-              <th>Resolved Root Path</th>
+              <th>Target Root Path</th>
+              <th>Report Output Directory</th>
               <th>State</th>
               <th style="text-align:right">Actions</th>
             </tr>
           </thead>
           <tbody id="projects-table-body">
-            <tr><td colspan="4" class="empty-state">Loading registered projects...</td></tr>
+            <tr><td colspan="5" class="empty-state">Loading registered projects...</td></tr>
           </tbody>
         </table>
       </div>
@@ -1324,6 +1404,7 @@ tr:hover td {
         <button class="filter-btn-chip" id="chip-high" onclick="setSeverityFilter('high')">High (<span id="count-high">0</span>)</button>
         <button class="filter-btn-chip" id="chip-medium" onclick="setSeverityFilter('medium')">Medium (<span id="count-medium">0</span>)</button>
         <button class="filter-btn-chip" id="chip-low" onclick="setSeverityFilter('low')">Low (<span id="count-low">0</span>)</button>
+        <button class="filter-btn-chip" id="chip-info" onclick="setSeverityFilter('info')">Info (<span id="count-info">0</span>)</button>
       </div>
       <select id="category-filter-select" onchange="onCategoryFilterChange(this.value)">
         <option value="all">All Categories</option>
@@ -1335,7 +1416,11 @@ tr:hover td {
         <option value="auth">Auth &amp; Access Control</option>
         <option value="config">Configuration</option>
       </select>
+      <select id="source-filter-select" onchange="onSourceFilterChange(this.value)">
+        <option value="all">All Sources</option>
+      </select>
     </div>
+    <div id="source-chips" style="display:none;gap:0.4rem;flex-wrap:wrap;margin:0.2rem 0 0.8rem"></div>
 
     <!-- Findings List Container -->
     <div id="findings-container">
@@ -1352,32 +1437,29 @@ tr:hover td {
       <div class="card-header-row">
         <div>
           <div class="card-title"><span>AI &amp; Security Standards Matrix</span></div>
-          <div class="card-subtitle">Real-time mapping of audit findings against OWASP LLM Top 10, MITRE ATLAS, and NIST AI RMF.</div>
+          <div class="card-subtitle">Findings mapped per scan and per source against all eight AI-security standards. “No findings mapped” means no finding in this scan maps to the control — it is not a pass assertion.</div>
+          <div class="card-subtitle" id="standards-scan-context" style="margin-top:0.3rem"></div>
         </div>
+        <select id="standards-scan-select" onchange="onStandardsSelectorChange(this.value)" title="Select scan (synced with Findings tab)"></select>
       </div>
 
-      <div class="standards-grid" id="standards-grid-container">
-        <!-- OWASP LLM Top 10 -->
-        <div class="standard-card">
-          <div class="standard-card-head">
-            <span class="standard-title">OWASP Top 10 for LLM (2025)</span>
-            <span class="sev-badge sev-info">10 Controls</span>
-          </div>
-          <div class="controls-list" id="owasp-llm-controls-list">
-            <!-- Rendered by JS -->
-          </div>
-        </div>
+      <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin:0.8rem 0">
+        <input type="text" class="search-input-box" id="standards-search" placeholder="Search controls by ID or title..." oninput="onStandardsFilterChange()">
+        <select id="standards-status-select" onchange="onStandardsFilterChange()">
+          <option value="all">All statuses</option>
+          <option value="flagged">Flagged only</option>
+          <option value="clean">No findings mapped</option>
+        </select>
+        <select id="standards-source-select" onchange="onStandardsFilterChange()">
+          <option value="all">All Sources</option>
+        </select>
+        <span class="muted" id="standards-filter-note" style="font-size:0.78rem"></span>
+      </div>
 
-        <!-- MITRE ATLAS -->
-        <div class="standard-card">
-          <div class="standard-card-head">
-            <span class="standard-title">MITRE ATLAS (AI Threats)</span>
-            <span class="sev-badge sev-info">Adversarial ML</span>
-          </div>
-          <div class="controls-list" id="mitre-atlas-controls-list">
-            <!-- Rendered by JS -->
-          </div>
-        </div>
+      <div id="standards-summary-strip" style="display:flex;gap:0.4rem;flex-wrap:wrap;margin-bottom:1rem"></div>
+
+      <div class="standards-grid" id="standards-sections">
+${standardsShells}
       </div>
     </div>
   </div>
@@ -1414,34 +1496,81 @@ tr:hover td {
 // Praxis Client API & State Engine
 const H = { 'X-Praxis-Client': 'praxis-web' };
 const AGENTS = ${rosterJson};
+const STANDARDS = ${standardsJson};
 
 const state = {
   projects: [],
   jobs: [],
+  config: null,
   activeJobId: null,
   selectedReport: null,
   activeTab: 'overview',
   activeSse: null,
+  pollInterval: null,
+  authToken: (() => { try { return sessionStorage.getItem('praxisWebToken') || ''; } catch { return ''; } })(),
+  authPromise: null,
+  authPaused: false,
   filters: {
     search: '',
     severity: 'all',
-    category: 'all'
+    category: 'all',
+    source: 'all'
+  },
+  standardsFilters: {
+    search: '',
+    status: 'all',
+    source: 'all'
   },
   timerInterval: null,
   scanStartTime: null,
 };
 
+function requestAuthToken() {
+  if (!state.authPromise) {
+    state.authPromise = Promise.resolve().then(() => {
+      const entered = window.prompt('This remote Praxis server requires an access token (--token). Paste token:');
+      if (entered && entered.trim()) {
+        state.authToken = entered.trim();
+        state.authPaused = false;
+        try { sessionStorage.setItem('praxisWebToken', state.authToken); } catch {}
+        return state.authToken;
+      }
+      state.authPaused = true;
+      return null;
+    }).finally(() => {
+      state.authPromise = null;
+    });
+  }
+  return state.authPromise;
+}
+
 // Safe API helper
-async function api(method, path, body) {
+async function api(method, path, body, _retried = false) {
+  const baseHeaders = {
+    ...H,
+    ...(state.authToken ? { 'x-praxis-token': state.authToken } : {}),
+  };
   const opts = {
     method,
-    headers: body ? { ...H, 'Content-Type': 'application/json' } : H,
+    headers: body ? { ...baseHeaders, 'Content-Type': 'application/json' } : baseHeaders,
     body: body ? JSON.stringify(body) : undefined,
   };
   const r = await fetch(path, opts);
+  if (r.status === 401 && !_retried) {
+    state.authToken = '';
+    try { sessionStorage.removeItem('praxisWebToken'); } catch {}
+    if (!state.authPaused || method !== 'GET') {
+      const token = await requestAuthToken();
+      if (token) {
+        return api(method, path, body, true);
+      }
+    }
+  }
   const data = await r.json().catch(() => ({}));
   if (!r.ok) {
-    throw new Error(data.error || ('HTTP ' + r.status));
+    const err = new Error(data.error || ('HTTP ' + r.status));
+    err.status = r.status;
+    throw err;
   }
   return data;
 }
@@ -1474,12 +1603,19 @@ function toast(msg, type = 'info') {
 function switchTab(tabId) {
   state.activeTab = tabId;
   document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
-  document.querySelectorAll('.nav-tab-btn').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('.nav-tab-btn').forEach(b => {
+    b.classList.remove('active');
+    b.setAttribute('aria-selected', 'false');
+    if (document.activeElement === b) b.blur();
+  });
 
   const targetPane = document.getElementById('pane-' + tabId);
   const targetBtn = document.getElementById('btn-tab-' + tabId);
   if (targetPane) targetPane.classList.add('active');
-  if (targetBtn) targetBtn.classList.add('active');
+  if (targetBtn) {
+    targetBtn.classList.add('active');
+    targetBtn.setAttribute('aria-selected', 'true');
+  }
 
   if (tabId === 'standards') renderStandardsMatrix();
   if (tabId === 'agents') renderAgentRoster();
@@ -1494,12 +1630,15 @@ function setPathInput(val) {
 // Register Project from Dashboard
 async function registerProjectAction() {
   const inp = document.getElementById('project-path-input');
+  const outInp = document.getElementById('project-output-input');
   const path = inp ? inp.value.trim() : '';
+  const outputDir = outInp ? outInp.value.trim() : '';
   if (!path) return;
   try {
-    const res = await api('POST', '/api/projects', { path });
-    toast(res.created ? 'Project registered successfully' : 'Project already registered', 'success');
+    const res = await api('POST', '/api/projects', { path, ...(outputDir ? { outputDir } : {}) });
+    toast(res.created ? 'Project registered successfully' : 'Project settings updated', 'success');
     if (inp) inp.value = '';
+    if (outInp) outInp.value = '';
     await refreshAll();
   } catch (err) {
     toast(err.message, 'error');
@@ -1509,12 +1648,28 @@ async function registerProjectAction() {
 // Register Project from Projects Tab
 async function registerProjectTabAction() {
   const inp = document.getElementById('project-path-input-tab');
+  const outInp = document.getElementById('project-output-input-tab');
   const path = inp ? inp.value.trim() : '';
+  const outputDir = outInp ? outInp.value.trim() : '';
   if (!path) return;
   try {
-    const res = await api('POST', '/api/projects', { path });
-    toast(res.created ? 'Project registered successfully' : 'Project already registered', 'success');
+    const res = await api('POST', '/api/projects', { path, ...(outputDir ? { outputDir } : {}) });
+    toast(res.created ? 'Project registered successfully' : 'Project settings updated', 'success');
     if (inp) inp.value = '';
+    if (outInp) outInp.value = '';
+    await refreshAll();
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+// Configure Project Report Output Dir before launching scan
+async function editProjectOutputDir(id, currentDir) {
+  const next = prompt('Enter report output directory (leave blank to use gitignored scan-results/ default):', currentDir || '');
+  if (next === null) return;
+  try {
+    await api('PATCH', '/api/projects/' + id, { outputDir: next.trim() || null });
+    toast(next.trim() ? 'Report output directory updated' : 'Reverted to default scan-results/ folder', 'success');
     await refreshAll();
   } catch (err) {
     toast(err.message, 'error');
@@ -1525,7 +1680,10 @@ async function registerProjectTabAction() {
 async function removeProject(id, name) {
   if (!confirm('Remove project "' + (name || id) + '" from registry?')) return;
   try {
-    await api('DELETE', '/api/projects/' + id);
+    await api('DELETE', '/api/projects/' + encodeURIComponent(id));
+    if (state.selectedReport && state.selectedReport.projectId === id) {
+      state.selectedReport = null;
+    }
     toast('Project removed from registry', 'success');
     await refreshAll();
   } catch (err) {
@@ -1536,8 +1694,10 @@ async function removeProject(id, name) {
 // Trigger Scan
 async function triggerScan(projectId) {
   try {
-    const { job } = await api('POST', '/api/projects/' + projectId + '/scan');
-    toast('Scan enqueued for ' + (job.projectName || 'project'), 'success');
+    const excludeEl = document.getElementById('scan-exclude-tests');
+    const excludeTests = Boolean(excludeEl && excludeEl.checked);
+    const { job } = await api('POST', '/api/projects/' + projectId + '/scan', { excludeTests });
+    toast('Scan enqueued for ' + (job.projectName || 'project') + (excludeTests ? ' (excluding tests)' : ''), 'success');
     watchJob(job.id);
     await refreshAll();
   } catch (err) {
@@ -1577,7 +1737,43 @@ function watchJob(jobId) {
     el.textContent = m + ':' + s;
   }, 1000);
 
-  const es = new EventSource('/api/jobs/' + jobId + '/events');
+  if (state.authToken) {
+    // EventSource cannot attach custom headers; poll /api/jobs/:id cleanly when token auth is active
+    let inFlight = false;
+    let consecutiveFailures = 0;
+    state.pollInterval = setInterval(async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const data = await api('GET', '/api/jobs/' + encodeURIComponent(jobId));
+        consecutiveFailures = 0;
+        const j = data.job || data;
+        updateLiveBanner(j);
+        if (['done', 'failed', 'cancelled'].includes(j.status)) {
+          stopWatching();
+          const partial = j.status === 'done' && j.scanComplete === false;
+          toast('Scan ' + j.status + (partial ? ' (partial — ' + (j.scanErrorCount || 0) + ' agent error(s))' : '') + ': ' + (j.projectName || j.id), j.status === 'done' && !partial ? 'success' : 'error');
+          refreshAll().then(() => {
+            if (j.status === 'done' && j.hasResult) {
+              loadReport(j.projectId, j.id);
+            }
+          });
+        }
+      } catch (err) {
+        consecutiveFailures++;
+        if (err?.status === 401 || err?.status === 404 || consecutiveFailures >= 3) {
+          stopWatching();
+          toast('Stopped watching scan job: ' + (err?.message || 'lost connection'), 'error');
+          refreshAll();
+        }
+      } finally {
+        inFlight = false;
+      }
+    }, 1000);
+    return;
+  }
+
+  const es = new EventSource('/api/jobs/' + encodeURIComponent(jobId) + '/events');
   state.activeSse = es;
 
   es.onmessage = ev => {
@@ -1586,7 +1782,8 @@ function watchJob(jobId) {
       updateLiveBanner(j);
       if (['done', 'failed', 'cancelled'].includes(j.status)) {
         stopWatching();
-        toast('Scan ' + j.status + ': ' + (j.projectName || j.id), j.status === 'done' ? 'success' : 'error');
+        const partial = j.status === 'done' && j.scanComplete === false;
+        toast('Scan ' + j.status + (partial ? ' (partial — ' + (j.scanErrorCount || 0) + ' agent error(s))' : '') + ': ' + (j.projectName || j.id), j.status === 'done' && !partial ? 'success' : 'error');
         refreshAll().then(() => {
           if (j.status === 'done' && j.hasResult) {
             loadReport(j.projectId, j.id);
@@ -1608,6 +1805,10 @@ function stopWatching() {
   if (state.activeSse) {
     state.activeSse.close();
     state.activeSse = null;
+  }
+  if (state.pollInterval) {
+    clearInterval(state.pollInterval);
+    state.pollInterval = null;
   }
   if (state.timerInterval) {
     clearInterval(state.timerInterval);
@@ -1633,14 +1834,14 @@ function updateLiveBanner(job) {
   const pct = total ? Math.min(100, Math.round((done / total) * 100)) : 0;
 
   if (pBar) pBar.style.width = pct + '%';
-  if (cText) cText.textContent = done + ' / ' + total;
+  if (cText) cText.textContent = done + ' / ' + total + ' active';
   if (aText) {
     aText.textContent = job.progress?.current ? 'Running agent: ' + job.progress.current : 'Analyzing codebase telemetry...';
   }
 }
 
 // Load and Render Report
-async function loadReport(projectId, jobId) {
+async function loadReport(projectId, jobId, { switchToFindings = true } = {}) {
   try {
     const q = jobId ? '?job=' + jobId : '';
     const data = await api('GET', '/api/projects/' + projectId + '/report' + q);
@@ -1650,7 +1851,7 @@ async function loadReport(projectId, jobId) {
       projectId,
     };
     renderReportView();
-    switchTab('findings');
+    if (switchToFindings) switchTab('findings');
   } catch (err) {
     toast('Failed to load report: ' + err.message, 'error');
   }
@@ -1723,24 +1924,55 @@ function renderReportView() {
 
   const sSub = document.getElementById('scorecard-sub');
   if (sSub) {
-    sSub.textContent = findings.length + ' vulnerability finding(s) detected across ' + (result.agentCount || 28) + ' parallel agents';
+    const savedNote = result.savedReportDir ? ' | Saved to: ' + result.savedReportDir : '';
+    sSub.textContent = findings.length + ' vulnerability finding(s) detected across ' + (result.agentCount || 28) + ' parallel agents' + savedNote +
+      (result.scanComplete === false ? ' | Partial scan: ' + ((result.scanErrors || []).length) + ' agent error(s) — score reflects available results' : '');
   }
 
-  // Update Report Selector Options
+  // Update Report Selector Options (Findings + Standards selectors stay in sync)
   const sel = document.getElementById('report-job-selector');
-  if (sel) {
+  const stdSelScan = document.getElementById('standards-scan-select');
+  if (sel || stdSelScan) {
     const finishedJobs = state.jobs.filter(j => j.hasResult);
-    setHtml(sel, finishedJobs.map(j => \`
+    const optionsHtml = finishedJobs.map(j => \`
       <option value="\${esc(j.projectId)}::\${esc(j.id)}" \${j.id === job.id ? 'selected' : ''}>
         \${esc(j.projectName)} (\${esc(j.id)})
-      </option>\`).join(''));
+      </option>\`).join('');
+    if (sel) setHtml(sel, optionsHtml);
+    if (stdSelScan) {
+      setHtml(stdSelScan, optionsHtml);
+      if (job.id && job.projectId) stdSelScan.value = job.projectId + '::' + job.id;
+    }
   }
 
   // Proportion Bar
   renderProportionBar(findings);
 
+  // Source filter options — findings separated per source (agent / secret
+  // scanner / governance / LLM review) within this scan.
+  const srcSel = document.getElementById('source-filter-select');
+  if (srcSel) {
+    const sourceCounts = {};
+    findings.forEach(f => { const s = f.source || 'Unknown Source'; sourceCounts[s] = (sourceCounts[s] || 0) + 1; });
+    const sources = Object.entries(sourceCounts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    if (state.filters.source !== 'all' && !sourceCounts[state.filters.source]) state.filters.source = 'all';
+    setHtml(srcSel, '<option value="all">All Sources (' + findings.length + ')</option>' + sources.map(([s, n]) => '<option value="' + esc(s) + '"' + (state.filters.source === s ? ' selected' : '') + '>' + esc(s) + ' (' + n + ')</option>').join(''));
+    srcSel.value = state.filters.source;
+
+    // Source chips (quick per-source filters, kept in sync with the select)
+    const chipsEl = document.getElementById('source-chips');
+    if (chipsEl) {
+      chipsEl.style.display = findings.length ? 'flex' : 'none';
+      setHtml(chipsEl,
+        '<button type="button" class="filter-btn-chip' + (state.filters.source === 'all' ? ' active' : '') + '" data-action="set-source-filter" data-source="all">All Sources (' + findings.length + ')</button>' +
+        sources.map(([s, n]) => '<button type="button" class="filter-btn-chip' + (state.filters.source === s ? ' active' : '') + '" data-action="set-source-filter" data-source="' + esc(s) + '">' + esc(s) + ' (' + n + ')</button>').join(''));
+    }
+  }
+
   // Render Filtered Findings List
   renderFindingsList();
+  renderStandardsMatrix();
+  renderAgentRoster();
 }
 
 function renderProportionBar(findings) {
@@ -1780,6 +2012,7 @@ function renderProportionBar(findings) {
   document.getElementById('count-high').textContent = counts.high;
   document.getElementById('count-medium').textContent = counts.medium;
   document.getElementById('count-low').textContent = counts.low;
+  document.getElementById('count-info').textContent = counts.info;
   document.getElementById('nav-count-findings').textContent = findings.length;
 }
 
@@ -1802,6 +2035,40 @@ function onCategoryFilterChange(val) {
   renderFindingsList();
 }
 
+function onSourceFilterChange(val) {
+  setSourceFilter(val);
+}
+
+function setSourceFilter(val) {
+  state.filters.source = val || 'all';
+  const srcSel = document.getElementById('source-filter-select');
+  if (srcSel) srcSel.value = state.filters.source;
+  syncSourceChips();
+  renderFindingsList();
+}
+
+function syncSourceChips() {
+  document.querySelectorAll('#source-chips [data-source]').forEach(chip => {
+    chip.classList.toggle('active', chip.dataset.source === state.filters.source);
+  });
+}
+
+function onStandardsSelectorChange(val) {
+  if (!val) return;
+  const parts = val.split('::');
+  if (parts[0] && parts[1]) loadReport(parts[0], parts[1], { switchToFindings: false });
+}
+
+function onStandardsFilterChange() {
+  const s = document.getElementById('standards-search');
+  const st = document.getElementById('standards-status-select');
+  const so = document.getElementById('standards-source-select');
+  state.standardsFilters.search = s ? s.value.trim().toLowerCase() : '';
+  state.standardsFilters.status = st ? st.value : 'all';
+  state.standardsFilters.source = so ? so.value : 'all';
+  renderStandardsMatrix();
+}
+
 function renderFindingsList() {
   const container = document.getElementById('findings-container');
   if (!container) return;
@@ -1813,13 +2080,34 @@ function renderFindingsList() {
   const search = state.filters.search;
   const sevFilter = state.filters.severity;
   const catFilter = state.filters.category;
+  const srcFilter = state.filters.source;
+
+  const CAT_GROUPS = {
+    llm: new Set(['llm', 'agentic', 'agent-config', 'agentic-security', 'rag', 'memory-poisoning', 'model-file']),
+    mcp: new Set(['mcp', 'hermes']),
+    vulnerability: new Set(['vulnerability', 'injection', 'ssrf', 'xss', 'xxe', 'deserialization', 'path-traversal', 'vibe', 'exception', 'api']),
+    secrets: new Set(['secrets', 'secret', 'history', 'git-history']),
+    'supply-chain': new Set(['supply-chain', 'deps']),
+    auth: new Set(['auth']),
+    config: new Set(['config', 'cicd', 'docker', 'privacy']),
+  };
 
   const filtered = findings.filter(f => {
     const s = String(f.severity || '').toLowerCase();
     if (sevFilter !== 'all' && s !== sevFilter) return false;
-    if (catFilter !== 'all' && String(f.category || '').toLowerCase() !== catFilter) return false;
+    if (catFilter !== 'all') {
+      const cat = String(f.category || '').toLowerCase();
+      const rule = String(f.rule || '');
+      if (catFilter === 'mcp') {
+        if (!CAT_GROUPS.mcp.has(cat) && !/^(?:MCP|HERMES|SKILL|EAA_MCP)/i.test(rule)) return false;
+      } else {
+        const bucket = CAT_GROUPS[catFilter];
+        if (bucket ? !bucket.has(cat) : cat !== catFilter) return false;
+      }
+    }
+    if (srcFilter && srcFilter !== 'all' && (f.source || 'Unknown Source') !== srcFilter) return false;
     if (search) {
-      const match = (f.title || '') + ' ' + (f.rule || '') + ' ' + (f.file || '') + ' ' + (f.description || '');
+      const match = (f.title || '') + ' ' + (f.rule || '') + ' ' + (f.file || '') + ' ' + (f.description || '') + ' ' + (f.source || '');
       if (!match.toLowerCase().includes(search)) return false;
     }
     return true;
@@ -1834,23 +2122,31 @@ function renderFindingsList() {
     return;
   }
 
-  setHtml(container, filtered.map((f, idx) => {
-    const sevClass = 'sev-' + esc(String(f.severity || 'low').toLowerCase());
+  const SAFE_SEVS = new Set(['critical', 'high', 'medium', 'low', 'info']);
+  const rows = filtered.map((f, idx) => {
+    const rawSev = String(f.severity || 'low').toLowerCase();
+    const sevClass = 'sev-' + (SAFE_SEVS.has(rawSev) ? rawSev : 'info');
     const loc = esc(f.file || '') + (f.line ? ':' + esc(f.line) : '');
     const drawerId = 'finding-drawer-' + idx;
+    const verifyBadge = f.verified === true
+      ? '<span class="sev-badge tag-clear" title="Confirmed by AST/taint verifier">AST VERIFIED</span>'
+      : f.verified === false
+        ? '<span class="sev-badge sev-low" title="Downgraded by AST/taint verifier">DOWNGRADED</span>'
+        : '';
 
     return \`
       <div class="finding-card-item">
-        <div class="finding-row-summary" onclick="toggleDrawer('\${drawerId}')">
+        <div class="finding-row-summary" data-action="toggle-drawer" data-drawer-id="\${drawerId}">
           <div class="finding-row-left">
             <span class="sev-badge \${sevClass}">\${esc(f.severity)}</span>
+            \${verifyBadge}
             \${f.rule ? '<span class="finding-rule-pill">' + esc(f.rule) + '</span>' : ''}
+            \${f.source ? '<span class="finding-rule-pill" title="Finding source">' + esc(f.source) + '</span>' : ''}
             <span class="finding-title-text">\${esc(f.title || 'Untitled Security Issue')}</span>
           </div>
-          <div style="display:flex;align-items:center;gap:0.75rem">
-            <span class="finding-loc-pill" onclick="event.stopPropagation();copyText('\${esc(f.file || '')}', 'File path')">
-              \${loc} 📋
-            </span>
+          <div style="display:flex;align-items:center;gap:0.45rem">
+            <span class="finding-loc-pill">\${loc}</span>
+            <button type="button" class="ghost" style="padding:0.15rem 0.42rem;font-size:0.72rem" data-action="copy-path" data-file="\${esc(f.file || '')}" title="Copy file path" aria-label="Copy file path">&#x1F4CB;</button>
             <span style="color:var(--text-dim);font-size:0.75rem">&#x25BC;</span>
           </div>
         </div>
@@ -1873,19 +2169,41 @@ function renderFindingsList() {
             </div>
           </div>
 
+          \${f.verifierNote ? \`
+            <div class="drawer-section-title">Verification Note</div>
+            <p style="font-size:0.82rem;color:var(--text-dim);margin-bottom:0.8rem">\${esc(f.verifierNote)}</p>
+          \` : ''}
+
           \${f.owasp || f.cwe || f.standards ? \`
             <div class="drawer-section-title">Compliance &amp; Standards Mapping</div>
             <div style="display:flex;gap:0.4rem;flex-wrap:wrap">
               \${f.owasp ? '<span class="finding-rule-pill">OWASP: ' + esc(f.owasp) + '</span>' : ''}
               \${f.cwe ? '<span class="finding-rule-pill">CWE: ' + esc(f.cwe) + '</span>' : ''}
-              \${f.standards?.owaspLlm ? '<span class="finding-rule-pill">' + esc(f.standards.owaspLlm.join(', ')) + '</span>' : ''}
-              \${f.standards?.mitreAtlas ? '<span class="finding-rule-pill">ATLAS: ' + esc(f.standards.mitreAtlas.join(', ')) + '</span>' : ''}
+              \${f.standards?.['owasp-llm'] ? '<span class="finding-rule-pill">' + esc(f.standards['owasp-llm'].join(', ')) + '</span>' : ''}
+              \${f.standards?.['mitre-atlas'] ? '<span class="finding-rule-pill">ATLAS: ' + esc(f.standards['mitre-atlas'].join(', ')) + '</span>' : ''}
             </div>
           \` : ''}
         </div>
       </div>
     \`;
-  }).join('');
+  });
+
+  // Separated per source: with no single source selected, group rows under
+  // per-source headers (largest source first); a chosen source renders flat.
+  if (!srcFilter || srcFilter === 'all') {
+    const groups = new Map();
+    filtered.forEach((f, idx) => {
+      const s = f.source || 'Unknown Source';
+      if (!groups.has(s)) groups.set(s, []);
+      groups.get(s).push(rows[idx]);
+    });
+    const ordered = [...groups.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
+    setHtml(container, ordered.map(([src, srcRows]) =>
+      '<div class="drawer-section-title" style="margin:1.1rem 0 0.5rem">Source: ' + esc(src) + ' (' + srcRows.length + ')</div>' + srcRows.join('')
+    ).join(''));
+  } else {
+    setHtml(container, rows.join(''));
+  }
 }
 
 function toggleDrawer(id) {
@@ -1918,65 +2236,109 @@ function downloadReportJson() {
   toast('Report downloaded', 'success');
 }
 
-// Standards Matrix
+// Standards Matrix — per scan, per source. Counts are computed from the
+// selected report's findings (optionally restricted to one source), so the
+// matrix can never silently mix scans or sources.
 function renderStandardsMatrix() {
-  const owaspList = document.getElementById('owasp-llm-controls-list');
-  const atlasList = document.getElementById('mitre-atlas-controls-list');
-  if (!owaspList || !atlasList) return;
+  const sectionsEl = document.getElementById('standards-sections');
+  if (!sectionsEl) return;
+  const r = state.selectedReport;
+  if (!r || !r.result) {
+    setHtml(sectionsEl, '<div class="empty-state-box"><div class="empty-state-title">No Scan Selected</div><div class="empty-state-sub">Run a scan first — standards mapping is computed per scan, per source.</div></div>');
+    return;
+  }
 
-  const findings = state.selectedReport?.result?.findings || [];
+  const allFindings = r.result.findings || [];
+  const job = r.job || {};
 
-  const owaspControls = [
-    { id: 'LLM01', title: 'Prompt Injection & Jailbreaking' },
-    { id: 'LLM02', title: 'Sensitive Information Disclosure' },
-    { id: 'LLM03', title: 'Supply Chain Vulnerabilities' },
-    { id: 'LLM04', title: 'Data & Model Poisoning' },
-    { id: 'LLM05', title: 'Improper Output Handling' },
-    { id: 'LLM06', title: 'Excessive Agency & Unbounded Autonomy' },
-    { id: 'LLM07', title: 'System Prompt Leakage' },
-    { id: 'LLM08', title: 'Vector & Embedding Weaknesses' },
-    { id: 'LLM09', title: 'Misinformation & Hallucination' },
-    { id: 'LLM10', title: 'Unbounded Consumption & Resource Exhaustion' },
-  ];
+  // Source select options for the Standards tab (same provenance as Findings)
+  const sourceCounts = {};
+  allFindings.forEach(f => { const s = f.source || 'Unknown Source'; sourceCounts[s] = (sourceCounts[s] || 0) + 1; });
+  const srcSel = document.getElementById('standards-source-select');
+  if (srcSel) {
+    const sources = Object.entries(sourceCounts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    if (state.standardsFilters.source !== 'all' && !sourceCounts[state.standardsFilters.source]) state.standardsFilters.source = 'all';
+    setHtml(srcSel, '<option value="all">All Sources (' + allFindings.length + ')</option>' + sources.map(([s, n]) => '<option value="' + esc(s) + '"' + (state.standardsFilters.source === s ? ' selected' : '') + '>' + esc(s) + ' (' + n + ')</option>').join(''));
+    srcSel.value = state.standardsFilters.source;
+  }
 
-  const atlasControls = [
-    { id: 'AML.T0051', title: 'LLM Prompt Injection' },
-    { id: 'AML.T0010', title: 'ML Supply Chain Compromise' },
-    { id: 'AML.T0043', title: 'Craft Adversarial Data' },
-    { id: 'AML.T0040', title: 'ML Model Inversion' },
-    { id: 'AML.T0024', title: 'Exfiltration via ML Inference API' },
-    { id: 'AML.T0015', title: 'Evade ML Model' },
-  ];
+  const srcFilter = state.standardsFilters.source;
+  const findings = srcFilter === 'all' ? allFindings : allFindings.filter(f => (f.source || 'Unknown Source') === srcFilter);
+  const statusFilter = state.standardsFilters.status;
+  const search = state.standardsFilters.search || '';
 
-  setHtml(owaspList, owaspControls.map(c => {
-    const count = findings.filter(f => {
-      const text = (f.rule || '') + ' ' + (f.title || '') + ' ' + (f.owasp || '') + ' ' + JSON.stringify(f.standards || {});
-      return text.includes(c.id);
-    }).length;
-    return \`
-      <div class="control-item">
-        <div>
-          <strong style="color:var(--purple-400)">\${esc(c.id)}:</strong>
-          <span style="color:var(--text-body);margin-left:0.4rem">\${esc(c.title)}</span>
-        </div>
-        \${count > 0 ? '<span class="sev-badge sev-critical">' + count + ' flagged</span>' : '<span class="sev-badge tag-clear">PASS</span>'}
-      </div>\`;
-  }).join(''));
+  const ctx = document.getElementById('standards-scan-context');
+  if (ctx) {
+    ctx.textContent = 'Scan: ' + (job.projectName || 'Audit Report') + ' (' + (job.id || '—') + ') · ' + allFindings.length + ' findings' +
+      (srcFilter !== 'all' ? ' · source filter: ' + srcFilter + ' (' + findings.length + ' findings)' : '') +
+      (r.result.scanComplete === false ? ' · partial scan (see Scans tab for errors)' : '');
+  }
+  const note = document.getElementById('standards-filter-note');
+  if (note) note.textContent = srcFilter !== 'all' ? 'Counts below reflect source “' + srcFilter + '” only.' : '';
 
-  setHtml(atlasList, atlasControls.map(c => {
-    const count = findings.filter(f => {
-      const text = (f.rule || '') + ' ' + (f.title || '') + ' ' + JSON.stringify(f.standards || {});
-      return text.includes(c.id);
-    }).length;
-    return \`
-      <div class="control-item">
-        <div>
-          <strong style="color:var(--cyan-400)">\${esc(c.id)}:</strong>
-          <span style="color:var(--text-body);margin-left:0.4rem">\${esc(c.title)}</span>
-        </div>
-        \${count > 0 ? '<span class="sev-badge sev-critical">' + count + ' flagged</span>' : '<span class="sev-badge tag-clear">COVERED</span>'}
-      </div>\`;
-  }).join(''));
+  const stdSummary = r.result.standardsSummary || {};
+  const stripParts = [];
+
+  for (const std of STANDARDS) {
+    const listEl = document.getElementById(std.name === 'nist-ai-600-1' ? 'nist-ai-controls-list' : 'standards-' + std.name + '-controls-list');
+    const badgeEl = document.getElementById('standards-' + std.name + '-badge');
+    let flagged = 0;
+    const mappedAll = new Set();
+    const rows = [];
+
+    for (const c of std.controls) {
+      let mapped = findings.filter(f => Array.isArray(f.standards?.[std.name]) && f.standards[std.name].includes(c.id));
+      if (mapped.length === 0 && std.name === 'owasp-llm') {
+        mapped = findings.filter(f => String(f.owasp || '').toUpperCase().includes(c.id));
+      }
+      if (mapped.length === 0 && srcFilter === 'all') {
+        const entry = (stdSummary[std.name]?.controls || []).find(x => x.id === c.id);
+        if (entry && typeof entry.findingCount === 'number' && entry.findingCount > 0 && !allFindings.some(f => f.standards)) {
+          mapped = allFindings.filter(f => String(f.owasp || '').toUpperCase().includes(c.id));
+        }
+      }
+      mapped.forEach(f => mappedAll.add(f));
+      const isFlagged = mapped.length > 0;
+      if (isFlagged) flagged++;
+      if (statusFilter === 'flagged' && !isFlagged) continue;
+      if (statusFilter === 'clean' && isFlagged) continue;
+      if (search && !(c.id + ' ' + c.title).toLowerCase().includes(search)) continue;
+
+      const detailId = 'std-detail-' + std.name.replace(/[^a-z0-9]+/gi, '-') + '-' + c.id.replace(/[^a-z0-9]+/gi, '-');
+      let detail = '';
+      if (isFlagged) {
+        const bySource = {};
+        mapped.forEach(f => { const s = f.source || 'Unknown Source'; (bySource[s] = bySource[s] || []).push(f); });
+        const ruleCounts = {};
+        mapped.forEach(f => { const rl = f.rule || '—'; ruleCounts[rl] = (ruleCounts[rl] || 0) + 1; });
+        const topRule = Object.entries(ruleCounts).sort((a, b) => b[1] - a[1])[0][0];
+        const topSource = Object.entries(bySource).sort((a, b) => b[1].length - a[1].length)[0][0];
+        detail = '<div class="finding-drawer-body" id="' + detailId + '">' +
+          Object.entries(bySource).sort((a, b) => b[1].length - a[1].length).map(([s, fs]) =>
+            '<div style="font-size:0.8rem;margin:0.25rem 0"><span class="finding-rule-pill">' + esc(s) + '</span> ' + fs.length + ' finding(s): ' + esc([...new Set(fs.map(f => f.rule || '—'))].slice(0, 4).join(', ')) + '</div>').join('') +
+          '<button type="button" class="ghost" style="padding:0.2rem 0.6rem;font-size:0.74rem;margin-top:0.4rem" data-action="goto-findings" data-source="' + esc(topSource) + '" data-search="' + esc(topRule) + '">View in Findings</button></div>';
+      }
+
+      rows.push(\`
+        <div class="control-item">
+          <div>
+            <strong style="color:var(--purple-400)">\${esc(c.id)}:</strong>
+            <span style="color:var(--text-body);margin-left:0.4rem">\${esc(c.title)}</span>
+            \${isFlagged ? '<button type="button" class="ghost" style="padding:0.1rem 0.45rem;font-size:0.72rem;margin-left:0.5rem" data-action="toggle-std-detail" data-target="' + detailId + '">Breakdown ▾</button>' : ''}
+          </div>
+          \${isFlagged ? '<span class="sev-badge sev-critical">' + mapped.length + ' flagged</span>' : '<span class="sev-badge sev-info">NO FINDINGS MAPPED</span>'}
+        </div>\` + detail);
+    }
+
+    if (badgeEl) badgeEl.textContent = flagged + ' of ' + std.controls.length + ' flagged · ' + mappedAll.size + ' findings';
+    if (listEl) {
+      setHtml(listEl, rows.length ? rows.join('') : '<div class="control-item"><span class="muted" style="font-size:0.78rem">No controls match the current filters.</span></div>');
+    }
+    stripParts.push('<button type="button" class="filter-btn-chip" data-action="scroll-standard" data-target="standard-section-' + esc(std.name) + '" title="' + esc(std.description || '') + '">' + esc(std.title) + ': ' + flagged + '/' + std.controls.length + ' flagged · ' + mappedAll.size + '</button>');
+  }
+
+  const strip = document.getElementById('standards-summary-strip');
+  if (strip) setHtml(strip, stripParts.join(''));
 }
 
 // Agent Roster (ABOM)
@@ -1988,15 +2350,17 @@ function renderAgentRoster() {
   const findings = state.selectedReport?.result?.findings || [];
 
   setHtml(container, AGENTS.map(a => {
-    const count = findings.filter(f => String(f.rule || '').toLowerCase().includes(a.name.toLowerCase().replace('agent', ''))).length;
-    const executed = currentAgents.some(ca => ca.agent === a.name || ca.agent === a.name.replace('Agent', ''));
+    const matchedAgent = currentAgents.find(ca => ca.agent === a.name || ca.agent === a.name.replace('Agent', ''));
+    const fallbackCount = findings.filter(f => String(f.rule || '').toLowerCase().includes(a.name.toLowerCase().replace('agent', ''))).length;
+    const count = matchedAgent?.findingCount ?? fallbackCount;
+    const executed = Boolean(matchedAgent);
 
     return \`
       <div class="agent-card">
         <div>
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.4rem">
             <span class="finding-rule-pill">\${esc(a.category.toUpperCase())}</span>
-            \${count > 0 ? '<span class="sev-badge sev-high">' + count + ' issues</span>' : executed ? '<span class="sev-badge tag-clear">CLEAN</span>' : '<span class="muted" style="font-size:0.72rem">READY</span>'}
+            \${matchedAgent && matchedAgent.success === false ? '<span class="sev-badge sev-critical">FAILED</span>' : count > 0 ? '<span class="sev-badge sev-high">' + count + (count === 1 ? ' issue' : ' issues') + '</span>' : executed ? '<span class="sev-badge tag-clear">CLEAN</span>' : '<span class="muted" style="font-size:0.72rem">READY</span>'}
           </div>
           <div class="agent-card-title">\${esc(a.name)}</div>
           <div class="agent-card-desc">\${esc(a.desc)}</div>
@@ -2011,13 +2375,21 @@ function renderAgentRoster() {
 // Refresh Everything
 async function refreshAll() {
   try {
-    const [{ projects }, { jobs }] = await Promise.all([
+    const [{ projects }, { jobs }, cfg] = await Promise.all([
       api('GET', '/api/projects'),
       api('GET', '/api/jobs'),
+      state.config ? Promise.resolve(state.config) : api('GET', '/api/config').catch(() => null),
     ]);
 
     state.projects = projects || [];
     state.jobs = jobs || [];
+    if (cfg) {
+      state.config = cfg;
+      const note = document.getElementById('default-results-root-note');
+      if (note && cfg.defaultResultsRoot) {
+        setHtml(note, 'Default results folder: <code>' + esc(cfg.defaultResultsRoot) + '</code>');
+      }
+    }
 
     // Update Counters
     document.getElementById('nav-count-projects').textContent = state.projects.length;
@@ -2037,10 +2409,11 @@ async function refreshAll() {
     renderDashboardOverview();
 
     // If report is selected or if there is a completed scan, load the latest
+    // without yanking the user away from the Overview tab.
     if (!state.selectedReport) {
       const latest = [...state.jobs].reverse().find(j => j.hasResult);
       if (latest) {
-        loadReport(latest.projectId, latest.id);
+        loadReport(latest.projectId, latest.id, { switchToFindings: false });
       }
     }
   } catch (err) {
@@ -2053,19 +2426,27 @@ function renderProjectsTable() {
   if (!tbody) return;
 
   if (state.projects.length === 0) {
-    setHtml(tbody, '<tr><td colspan="4" class="empty-state">No projects registered yet</td></tr>');
+    setHtml(tbody, '<tr><td colspan="5" class="empty-state">No projects registered yet</td></tr>');
     return;
   }
 
   setHtml(tbody, state.projects.map(p => \`
     <tr>
-      <td><strong>\${esc(p.name)}</strong></td>
+      <td>
+        <strong>\${esc(p.name)}</strong>
+        <span class="finding-rule-pill" style="margin-left:0.45rem">\${p.kind === 'git' ? 'GIT' : 'LOCAL'}</span>
+      </td>
       <td><code>\${esc(p.root)}</code></td>
+      <td>
+        <code style="font-size:0.75rem">\${esc(p.outputDir || p.defaultReportsDir || 'scan-results/')}</code>
+        \${p.outputDir ? '<span class="muted" style="font-size:0.7rem"> (custom)</span>' : '<span class="muted" style="font-size:0.7rem"> (default)</span>'}
+      </td>
       <td>\${p.present ? '<span class="sev-badge tag-clear">● Available</span>' : '<span class="sev-badge tag-flagged">✕ Missing</span>'}</td>
       <td style="text-align:right">
-        <button style="padding:0.35rem 0.75rem;font-size:0.76rem" onclick="triggerScan('\${esc(p.id)}')">⚡ Run Scan</button>
-        <button class="ghost" style="padding:0.35rem 0.75rem;font-size:0.76rem" onclick="loadProjectLatestReport('\${esc(p.id)}')">Report</button>
-        <button class="danger" style="padding:0.35rem 0.75rem;font-size:0.76rem" onclick="removeProject('\${esc(p.id)}', '\${esc(p.name)}')">Remove</button>
+        <button class="ghost" style="padding:0.35rem 0.65rem;font-size:0.76rem" data-action="edit-output-dir" data-project-id="\${esc(p.id)}" data-output-dir="\${esc(p.outputDir || '')}">Output Dir</button>
+        <button style="padding:0.35rem 0.75rem;font-size:0.76rem" data-action="scan-project" data-project-id="\${esc(p.id)}">⚡ Run Scan</button>
+        <button class="ghost" style="padding:0.35rem 0.75rem;font-size:0.76rem" data-action="load-latest-report" data-project-id="\${esc(p.id)}">Report</button>
+        <button class="danger" style="padding:0.35rem 0.75rem;font-size:0.76rem" data-action="remove-project" data-project-id="\${esc(p.id)}" data-project-name="\${esc(p.name)}">Remove</button>
       </td>
     </tr>\`).join(''));
 }
@@ -2081,13 +2462,13 @@ function renderScansTable() {
 
   setHtml(tbody, state.jobs.slice().reverse().map(j => {
     const statusBadges = {
-      done: '<span class="sev-badge tag-clear">DONE</span>',
+      done: j.scanComplete === false ? '<span class="sev-badge sev-high">DONE (PARTIAL)</span>' : '<span class="sev-badge tag-clear">DONE</span>',
       running: '<span class="sev-badge sev-info">RUNNING</span>',
       queued: '<span class="sev-badge sev-low">QUEUED</span>',
       failed: '<span class="sev-badge sev-critical">FAILED</span>',
       cancelled: '<span class="sev-badge sev-high">CANCELLED</span>',
     };
-    const sBadge = statusBadges[j.status] || '<span class="sev-badge">' + esc(j.status) + '</span>';
+    const sBadge = (statusBadges[j.status] || '<span class="sev-badge">' + esc(j.status) + '</span>') + (j.intelStale ? ' <span class="muted" title="Threat-intel feed stale or never updated — advisory enrichment degraded">⚠ intel stale</span>' : '');
     const progressText = j.progress?.total ? j.progress.done + '/' + j.progress.total + (j.progress.current ? ' (' + esc(j.progress.current) + ')' : '') : '—';
 
     return \`
@@ -2098,8 +2479,8 @@ function renderScansTable() {
         <td>\${progressText}</td>
         <td>\${j.hasResult ? 'Available' : '—'}</td>
         <td style="text-align:right">
-          \${j.hasResult ? '<button style="padding:0.35rem 0.75rem;font-size:0.76rem" onclick="loadReport(\\'' + esc(j.projectId) + '\\', \\'' + esc(j.id) + '\\')">View Report</button>' : ''}
-          \${j.status === 'queued' ? '<button class="danger" style="padding:0.35rem 0.75rem;font-size:0.76rem" onclick="cancelJobAction(\\'' + esc(j.id) + '\\')">Cancel</button>' : ''}
+          \${j.hasResult ? '<button style="padding:0.35rem 0.75rem;font-size:0.76rem" data-action="load-report" data-project-id="' + esc(j.projectId) + '" data-job-id="' + esc(j.id) + '">View Report</button>' : ''}
+          \${j.status === 'queued' ? '<button class="danger" style="padding:0.35rem 0.75rem;font-size:0.76rem" data-action="cancel-job" data-job-id="' + esc(j.id) + '">Cancel</button>' : ''}
         </td>
       </tr>\`;
   }).join(''));
@@ -2114,9 +2495,12 @@ function renderDashboardOverview() {
     } else {
       setHtml(pList, state.projects.slice(0, 5).map(p => \`
         <tr>
-          <td><strong>\${esc(p.name)}</strong></td>
+          <td>
+            <strong>\${esc(p.name)}</strong>
+            <span class="finding-rule-pill" style="margin-left:0.4rem">\${p.kind === 'git' ? 'GIT' : 'LOCAL'}</span>
+          </td>
           <td>\${p.present ? '<span class="sev-badge tag-clear">Available</span>' : '<span class="sev-badge tag-flagged">Missing</span>'}</td>
-          <td><button style="padding:0.25rem 0.6rem;font-size:0.74rem" onclick="triggerScan('\${esc(p.id)}')">Scan</button></td>
+          <td><button style="padding:0.25rem 0.6rem;font-size:0.74rem" data-action="scan-project" data-project-id="\${esc(p.id)}">Scan</button></td>
         </tr>\`).join(''));
     }
   }
@@ -2133,13 +2517,12 @@ function renderDashboardOverview() {
           <td>\${esc(j.projectName)}</td>
           <td>\${esc(j.status)}</td>
           <td>\${j.hasResult ? 'Ready' : '—'}</td>
-          <td>\${j.hasResult ? '<a href="#" onclick="event.preventDefault();loadReport(\\'' + esc(j.projectId) + '\\', \\'' + esc(j.id) + '\\')">View</a>' : '—'}</td>
+          <td>\${j.hasResult ? '<a href="#" data-action="load-report" data-project-id="' + esc(j.projectId) + '" data-job-id="' + esc(j.id) + '">View</a>' : '—'}</td>
         </tr>\`).join(''));
     }
   }
 
   // Update Score & KPI Boxes
-  const completedWithFindings = state.jobs.find(j => j.hasResult);
   if (state.selectedReport?.result) {
     const findings = state.selectedReport.result.findings || [];
     const counts = { critical: 0, high: 0, medium: 0, low: 0 };
@@ -2178,9 +2561,60 @@ async function cancelJobAction(jobId) {
   }
 }
 
+// Delegated click handler — keeps untrusted strings in data-* attributes rather than JS-in-HTML onclicks
+document.addEventListener('click', ev => {
+  const el = ev.target.closest('[data-action]');
+  if (!el) return;
+  const action = el.dataset.action;
+  if (action === 'copy-path') {
+    ev.stopPropagation();
+    copyText(el.dataset.file || '', 'File path');
+  } else if (action === 'toggle-drawer') {
+    toggleDrawer(el.dataset.drawerId);
+  } else if (action === 'edit-output-dir') {
+    editProjectOutputDir(el.dataset.projectId, el.dataset.outputDir);
+  } else if (action === 'scan-project') {
+    triggerScan(el.dataset.projectId);
+  } else if (action === 'load-latest-report') {
+    loadProjectLatestReport(el.dataset.projectId);
+  } else if (action === 'remove-project') {
+    removeProject(el.dataset.projectId, el.dataset.projectName);
+  } else if (action === 'load-report') {
+    ev.preventDefault();
+    loadReport(el.dataset.projectId, el.dataset.jobId);
+  } else if (action === 'cancel-job') {
+    cancelJobAction(el.dataset.jobId);
+  } else if (action === 'toggle-std-detail') {
+    toggleDrawer(el.dataset.target);
+  } else if (action === 'scroll-standard') {
+    const target = document.getElementById(el.dataset.target);
+    if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } else if (action === 'set-source-filter') {
+    setSourceFilter(el.dataset.source || 'all');
+  } else if (action === 'goto-findings') {
+    state.filters.severity = 'all';
+    state.filters.category = 'all';
+    const catSel = document.getElementById('category-filter-select');
+    if (catSel) catSel.value = 'all';
+    const q = el.dataset.search || '';
+    state.filters.search = q.toLowerCase();
+    const searchInput = document.getElementById('findings-search');
+    if (searchInput) searchInput.value = q;
+    document.querySelectorAll('.filter-btn-chip').forEach(c2 => { if (c2.id && c2.id.startsWith('chip-')) c2.classList.remove('active'); });
+    const chipAll = document.getElementById('chip-all');
+    if (chipAll) chipAll.classList.add('active');
+    state.filters.source = el.dataset.source || 'all';
+    const srcSel2 = document.getElementById('source-filter-select');
+    if (srcSel2) srcSel2.value = state.filters.source;
+    switchTab('findings');
+    syncSourceChips();
+    renderFindingsList();
+  }
+});
+
 // Polling interval for background job refresh
 setInterval(() => {
-  if (!state.activeJobId) {
+  if (!state.activeJobId && !state.authPaused) {
     refreshAll();
   }
 }, 4000);

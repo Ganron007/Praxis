@@ -22,24 +22,18 @@ import path from 'path';
 import { displayPath } from '../core/paths.js';
 import { renderFindingsSARIF } from '../core/output/sarif.js';
 import { validateDir } from '../core/fs.js';
+import { resolveScanDirs, resolveReportFilePath } from '../core/results-dir.js';
 import { execFileSync } from 'child_process';
 import { buildOrchestrator } from '../agents/index.js';
 import { ScoringEngine } from '../agents/scoring-engine.js';
 import { PolicyEngine } from '../agents/policy-engine.js';
 import { runDepsAudit } from './deps.js';
 import { filterBaseline } from './baseline.js';
-import {
-  SECRET_PATTERNS,
-  SKIP_DIRS,
-  SKIP_EXTENSIONS,
-  SKIP_FILENAMES,
-  MAX_FILE_SIZE,
-  loadGitignorePatterns
-} from '../utils/patterns.js';
-import { isHighEntropyMatch, getConfidence, isDocumentedSecretExample } from '../utils/entropy.js';
+import { discoverProjectFiles, scanFileSecrets, compileExtraSecretPatterns } from '../core/scanner.js';
 import { ThreatIntel } from '../utils/threat-intel.js';
+import { SECRET_PATTERNS } from '../utils/patterns.js';
+import { CacheManager } from '../utils/cache-manager.js';
 import * as intelOrchestrator from '../utils/intel/index.js';
-import fg from '../core/glob.js';
 
 // =============================================================================
 // MAIN COMMAND
@@ -55,20 +49,33 @@ export async function ciCommand(targetPath = '.', options = {}) {
   if (!Number.isFinite(threshold) || threshold < 0 || threshold > 100 ||
       [failOn, alwaysFailOn].some(value => value && !['critical', 'high', 'medium', 'low'].includes(value))) {
     console.error('[praxis] Invalid CI gate: threshold must be 0-100 and severity must be critical, high, medium, or low.');
-    process.exit(2);
+    process.exitCode = 2;
+    return;
   }
 
   if (!absolutePath) {
     console.error('[praxis] CI scans require an existing directory.');
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
+
+  let scanDirs;
+  try {
+    scanDirs = resolveScanDirs(absolutePath, options.outDir || options.resultsDir || null);
+  } catch (err) {
+    console.error(`[praxis] Invalid report output directory: ${err.message}`);
+    process.exitCode = 2;
+    return;
+  }
+  const { stateDir, reportsDir } = scanDirs;
 
   if (options.strictIntel) {
     const intelCheck = checkIntelFreshness(options.maxIntelAge || '7d');
     if (!intelCheck.ok) {
       console.error(`[praxis] STRICT-INTEL FAIL: ${intelCheck.reason}`);
       console.error(`[praxis] Run 'praxis update-intel' or remove --strict-intel.`);
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
   }
 
@@ -77,40 +84,24 @@ export async function ciCommand(targetPath = '.', options = {}) {
   // ── Secret Scan ──────────────────────────────────────────────────────────
   const allFiles = await findFiles(absolutePath);
   const secretFindings = [];
+  let extraSecretPatterns = [];
+  try { extraSecretPatterns = compileExtraSecretPatterns(ThreatIntel.getExtraSecretRules()); } catch { extraSecretPatterns = []; }
 
   for (const file of allFiles) {
-    try {
-      const content = fs.readFileSync(file, 'utf-8');
-      const lines = content.split('\n');
-      for (let lineNum = 0; lineNum < lines.length; lineNum++) {
-        const line = lines[lineNum];
-        if (/praxis-ignore/i.test(line)) continue;
-        for (const pattern of SECRET_PATTERNS) {
-          pattern.pattern.lastIndex = 0;
-          let match;
-          while ((match = pattern.pattern.exec(line)) !== null) {
-            if (isDocumentedSecretExample(pattern.name, match[0])) continue;
-
-            if (pattern.requiresEntropyCheck && !isHighEntropyMatch(match[0])) continue;
-            secretFindings.push({
-              file, line: lineNum + 1, column: match.index + 1,
-              matched: match[0], severity: pattern.severity,
-              category: pattern.category || 'secrets',
-              rule: pattern.name, title: pattern.name.replace(/_/g, ' '),
-              description: pattern.description,
-              confidence: getConfidence(pattern, match[0]),
-              fix: 'Move to environment variable or secrets manager',
-            });
-          }
-        }
-      }
-    } catch { /* skip */ }
+    for (const f of scanFileSecrets(file, { file, defaultCategory: 'secrets', dedupBy: 'none', patterns: extraSecretPatterns.length ? [...SECRET_PATTERNS, ...extraSecretPatterns] : undefined })) {
+      if (f && !f.source) f.source = 'Secret Scanner';
+      if (f) f.file = displayPath(f.file || file, absolutePath);
+      secretFindings.push(f);
+    }
   }
 
   // ── Agent Scan ───────────────────────────────────────────────────────────
   const orchestrator = buildOrchestrator();
-  const results = await orchestrator.runAll(absolutePath, { quiet: true, deep: options.deep }); // praxis-ignore — orchestrator result, not LLM output triggering actions
+  const ciCache = options.cache !== false ? new CacheManager(absolutePath, { stateDir }) : null;
+  const results = await orchestrator.runAll(absolutePath, { quiet: true, deep: options.deep, llmCache: ciCache }); // praxis-ignore — orchestrator result, not LLM output triggering actions
   const agentFindings = results.findings;
+  const skippedAgents = results.skippedAgents || [];
+  const scanErrors = (results.agentResults || []).filter(a => !a.success).map(a => ({ stage: 'agent', agent: a.agent, message: a.error || 'Agent failed' }));
   let scanComplete = results.agentResults.every(agent => agent.success);
   if (!scanComplete) console.error('[praxis] Scan incomplete: one or more agents failed.');
 
@@ -157,7 +148,7 @@ export async function ciCommand(targetPath = '.', options = {}) {
   const scoringEngine = new ScoringEngine();
   const scoreResult = scoringEngine.compute(allFindings, depVulns);
   scoreResult.score = Math.round(scoreResult.score * 10) / 10;
-  scoringEngine.saveToHistory(absolutePath, scoreResult);
+  scoringEngine.saveToHistory(absolutePath, scoreResult, null, { stateDir });
 
   const duration = ((Date.now() - startTime) / 1000).toFixed(1);
   const gateFindings = [...allFindings, ...depVulns];
@@ -165,7 +156,11 @@ export async function ciCommand(targetPath = '.', options = {}) {
 
   // ── SARIF Output ─────────────────────────────────────────────────────────
   if (sarifPath) {
-    fs.writeFileSync(sarifPath, renderSARIF(allFindings, absolutePath));
+    const resolvedSarif = (options.outDir || options.resultsDir)
+      ? resolveReportFilePath(reportsDir, sarifPath)
+      : sarifPath;
+    fs.mkdirSync(path.dirname(path.resolve(resolvedSarif)), { recursive: true });
+    fs.writeFileSync(resolvedSarif, renderSARIF(allFindings, absolutePath));
   }
 
   // ── JSON Output ──────────────────────────────────────────────────────────
@@ -187,10 +182,14 @@ export async function ciCommand(targetPath = '.', options = {}) {
         findings: allFindings.map(f => ({
           file: displayPath(f.file, absolutePath),
           line: f.line, rule: f.rule, severity: f.severity,
+          ...(f.source ? { source: f.source } : {}),
         })),
       } : {}),
       threshold,
       scanComplete,
+      scanErrors,
+      scanWarnings: (() => { const s = ThreatIntel.getStaleness(); return s.stale ? [{ code: 'intel-stale', message: s.neverUpdated ? 'Threat-intel feed has never been updated (seed-only enrichment)' : `Threat-intel feed is ${Math.max(0, Math.round(s.ageMs / 86_400_000))}d old` }] : []; })(),
+      skippedAgents,
       dependencyAudit,
       floorPass: determinePass(scoreResult, [], 0, null, alwaysFailOn, floorFindings),
       pass: scanComplete && determinePass(scoreResult, gateFindings, threshold, failOn, alwaysFailOn, floorFindings),
@@ -241,12 +240,14 @@ export async function ciCommand(targetPath = '.', options = {}) {
         console.log(`[praxis] FAIL: Score ${scoreResult.score} < threshold ${threshold}`);
       }
     }
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   } else {
     if (!options.json) {
       console.log(`[praxis] PASS`);
     }
-    process.exit(0);
+    process.exitCode = 0;
+    return;
   }
 }
 
@@ -389,10 +390,13 @@ function checkIntelFreshness(maxAge) {
     return { ok: false, reason: `Threat-intel feed is ${age}h old (max ${maxAge}).` };
   }
 
-  // Reject if any *core* source failed on the last update.
+  // Reject if any *core* source failed on the last update. Optional/paid
+  // sources (snyk, socket, gitguardian, phylum, sonatype) never fail the gate.
+  const CORE_INTEL_SOURCES = new Set(['osv', 'ghsa', 'kev', 'epss', 'nvd', 'gitleaks', 'threatpack']);
   const failedCore = [];
   for (const [name, info] of Object.entries(meta.sources || {})) {
     if (info.skipped) continue;
+    if (!CORE_INTEL_SOURCES.has(name)) continue;
     if (!info.ok) failedCore.push(name);
   }
   if (failedCore.length) {
@@ -412,20 +416,5 @@ function parseDuration(s) {
 }
 
 async function findFiles(rootPath) {
-  const globIgnore = Array.from(SKIP_DIRS).map(dir => `**/${dir}/**`);
-  const gitignoreGlobs = loadGitignorePatterns(rootPath);
-  globIgnore.push(...gitignoreGlobs);
-
-  const files = await fg('**/*', {
-    cwd: rootPath, absolute: true, onlyFiles: true, ignore: globIgnore, dot: true,
-  });
-
-  return files.filter(file => {
-    const ext = path.extname(file).toLowerCase();
-    if (SKIP_EXTENSIONS.has(ext)) return false;
-    if (SKIP_FILENAMES.has(path.basename(file))) return false;
-    if (path.basename(file).endsWith('.min.js') || path.basename(file).endsWith('.min.css')) return false;
-    try { if (fs.statSync(file).size > MAX_FILE_SIZE) return false; } catch { return false; }
-    return true;
-  });
+  return discoverProjectFiles(rootPath, { includeTests: true });
 }

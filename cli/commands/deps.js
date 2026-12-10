@@ -27,70 +27,128 @@ import { execSync } from 'child_process';
 import chalk from 'chalk';
 import ora from 'ora';
 import * as output from '../utils/output.js';
+import { validateDir } from '../core/fs.js';
 
 // =============================================================================
 // MAIN COMMAND
 // =============================================================================
 
 export async function depsCommand(targetPath = '.', options = {}) {
-  const absolutePath = path.resolve(targetPath);
-
-  if (!fs.existsSync(absolutePath)) {
-    output.error(`Path does not exist: ${absolutePath}`);
-    process.exit(1);
+  const jsonMode = Boolean(options.json);
+  const absolutePath = validateDir(targetPath, { exitOnMissing: false });
+  if (!absolutePath) {
+    const resolved = path.resolve(targetPath || '.');
+    const errMsg = !fs.existsSync(resolved)
+      ? `Path does not exist: ${resolved}`
+      : `Target must be a directory: ${resolved}`;
+    if (jsonMode) {
+      console.log(JSON.stringify({ target: resolved, error: errMsg, vulns: [] }, null, 2));
+    } else {
+      output.error(errMsg);
+    }
+    process.exitCode = 1;
+    return;
   }
 
-  console.log();
-  output.header('Dependency Audit');
-  console.log();
+  if (!jsonMode) {
+    console.log();
+    output.header('Dependency Audit');
+    console.log();
+  }
 
   // ── 1. Detect package manager ─────────────────────────────────────────────
   const pm = detectPackageManager(absolutePath);
 
   if (!pm) {
-    console.log(chalk.gray('  No supported package manifest found.'));
-    console.log(chalk.gray('  Supported: package.json (npm/yarn/pnpm), requirements.txt (pip), Gemfile (bundler)'));
-    console.log();
+    if (jsonMode) {
+      console.log(JSON.stringify({
+        target: absolutePath,
+        packageManager: null,
+        manifest: null,
+        toolMissing: false,
+        vulns: [],
+      }, null, 2));
+    } else {
+      console.log(chalk.gray('  No supported package manifest found.'));
+      console.log(chalk.gray('  Supported: package.json (npm/yarn/pnpm), requirements.txt (pip), Gemfile (bundler)'));
+      console.log();
+    }
     return;
   }
 
-  console.log(chalk.gray(`  Package manager: ${chalk.white(pm.name)}   Manifest: ${chalk.white(pm.manifest)}`));
-  console.log();
+  if (!jsonMode) {
+    console.log(chalk.gray(`  Package manager: ${chalk.white(pm.name)}   Manifest: ${chalk.white(pm.manifest)}`));
+    console.log();
+  }
 
   // ── 2. Run audit ──────────────────────────────────────────────────────────
-  const spinner = ora({ text: `Running ${pm.name} audit...`, color: 'cyan' }).start();
+  const spinner = jsonMode ? null : ora({ text: `Running ${pm.name} audit...`, color: 'cyan' }).start();
   let vulns = [];
 
   try {
     vulns = runAudit(pm, absolutePath);
-    spinner.stop();
+    if (spinner) spinner.stop();
   } catch (err) {
-    spinner.stop();
+    if (spinner) spinner.stop();
     if (err.code === 'ENOENT' || /not found|not recognized|command not found/i.test(err.message)) {
-      output.warning(`${pm.name} is not installed or not in PATH.`);
-      if (pm.installHint) {
-        console.log(chalk.gray(`  Install it with: `) + chalk.cyan(pm.installHint));
+      if (jsonMode) {
+        console.log(JSON.stringify({
+          target: absolutePath,
+          packageManager: pm.name,
+          manifest: pm.manifest,
+          toolMissing: true,
+          installHint: pm.installHint || null,
+          vulns: [],
+        }, null, 2));
+      } else {
+        output.warning(`${pm.name} is not installed or not in PATH.`);
+        if (pm.installHint) {
+          console.log(chalk.gray(`  Install it with: `) + chalk.cyan(pm.installHint));
+        }
+        console.log();
       }
-      console.log();
       return;
     }
-    output.error(`Audit failed: ${err.message}`);
-    console.log(chalk.gray(`  Try running manually: `) + chalk.cyan(pm.auditCommand));
-    console.log();
-    process.exit(1);
+    if (jsonMode) {
+      console.log(JSON.stringify({
+        target: absolutePath,
+        packageManager: pm.name,
+        manifest: pm.manifest,
+        toolMissing: false,
+        error: err.message,
+        vulns: [],
+      }, null, 2));
+    } else {
+      output.error(`Audit failed: ${err.message}`);
+      console.log(chalk.gray(`  Try running manually: `) + chalk.cyan(pm.auditCommand));
+      console.log();
+    }
+    process.exitCode = 1;
+    return;
   }
 
   // ── 3. No vulnerabilities ─────────────────────────────────────────────────
   if (vulns.length === 0) {
-    output.success(`No known vulnerabilities in your ${pm.name} dependencies!`);
-    console.log();
-    process.exit(0);
+    if (jsonMode) {
+      console.log(JSON.stringify({
+        target: absolutePath,
+        packageManager: pm.name,
+        manifest: pm.manifest,
+        toolMissing: false,
+        vulns: [],
+      }, null, 2));
+    } else {
+      output.success(`No known vulnerabilities in your ${pm.name} dependencies!`);
+      console.log();
+    }
+    process.exitCode = 0;
+    return;
   }
 
   // ── 4. Enrich with EPSS scores ──────────────────────────────────────────
   const cves = vulns.map(v => v.cve).filter(Boolean);
   if (cves.length > 0) {
-    const epssSpinner = ora({ text: 'Fetching EPSS exploit probability scores...', color: 'cyan' }).start();
+    const epssSpinner = jsonMode ? null : ora({ text: 'Fetching EPSS exploit probability scores...', color: 'cyan' }).start();
     try {
       const epssData = await fetchEPSS(cves);
       for (const v of vulns) {
@@ -99,28 +157,38 @@ export async function depsCommand(targetPath = '.', options = {}) {
           v.percentile = epssData[v.cve].percentile;
         }
       }
-      epssSpinner.succeed(chalk.gray(`EPSS scores fetched for ${Object.keys(epssData).length} CVE(s)`));
+      if (epssSpinner) epssSpinner.succeed(chalk.gray(`EPSS scores fetched for ${Object.keys(epssData).length} CVE(s)`));
     } catch {
-      epssSpinner.stop();
+      if (epssSpinner) epssSpinner.stop();
       // EPSS is optional — continue without it
     }
   }
 
   // ── 5. Display findings ───────────────────────────────────────────────────
-  printDepFindings(vulns, pm);
+  if (jsonMode) {
+    console.log(JSON.stringify({
+      target: absolutePath,
+      packageManager: pm.name,
+      manifest: pm.manifest,
+      toolMissing: false,
+      vulns,
+    }, null, 2));
+  } else {
+    printDepFindings(vulns, pm);
 
-  // ── 6. Optionally fix ─────────────────────────────────────────────────────
-  if (options.fix) {
-    console.log();
-    console.log(chalk.cyan(`  Running: ${pm.fixCommand}`));
-    try {
-      execSync(pm.fixCommand, { cwd: absolutePath, stdio: 'inherit' }); // praxis-ignore — command is a hardcoded package manager command, not user input
-    } catch {
-      output.warning('Fix command exited with errors — some vulnerabilities may require manual updates.');
+    // ── 6. Optionally fix ─────────────────────────────────────────────────────
+    if (options.fix) {
+      console.log();
+      console.log(chalk.cyan(`  Running: ${pm.fixCommand}`));
+      try {
+        execSync(pm.fixCommand, { cwd: absolutePath, stdio: 'inherit' }); // praxis-ignore — command is a hardcoded package manager command, not user input
+      } catch {
+        output.warning('Fix command exited with errors — some vulnerabilities may require manual updates.');
+      }
     }
   }
 
-  process.exit(1);
+  process.exitCode = 1;
 }
 
 // =============================================================================

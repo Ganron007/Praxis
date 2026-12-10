@@ -39,24 +39,28 @@ const SAFE_KEY_PATTERNS = /^(?:NEXT_PUBLIC_|REACT_APP_|VITE_|NUXT_PUBLIC_|NODE_E
 // ENV AUDIT COMMAND
 // =============================================================================
 
-export async function envAuditCommand(targetPath = '.', options) {
+export async function envAuditCommand(targetPath = '.', options = {}) {
   const absolutePath = path.resolve(targetPath);
-  const spinner = ora('Auditing credential environment...').start();
+  const machineOutput = !!options.json;
+  const spinner = machineOutput ? null : ora('Auditing credential environment...').start();
 
   const findings = [];
 
   try {
     // ── Step 1: Find all .env files ──────────────────────────────────────────
     const envFiles = await findEnvFiles(absolutePath);
-    spinner.text = `Found ${envFiles.length} .env file(s)`;
+    if (spinner) spinner.text = `Found ${envFiles.length} .env file(s)`;
 
     if (envFiles.length === 0) {
-      spinner.succeed('No .env files found — nothing to audit.');
+      if (spinner) spinner.succeed('No .env files found — nothing to audit.');
+      if (machineOutput) {
+        console.log(JSON.stringify({ findings: [], envFiles: 0, clean: true }, null, 2));
+      }
       return;
     }
 
     // ── Step 2: Check .gitignore coverage ────────────────────────────────────
-    spinner.text = 'Checking .gitignore coverage...';
+    if (spinner) spinner.text = 'Checking .gitignore coverage...';
     for (const envFile of envFiles) {
       const relPath = path.relative(absolutePath, envFile).replace(/\\/g, '/');
       const basename = path.basename(envFile);
@@ -77,7 +81,7 @@ export async function envAuditCommand(targetPath = '.', options) {
     }
 
     // ── Step 3: Parse .env values and cross-reference against source ─────────
-    spinner.text = 'Cross-referencing credentials against source files...';
+    if (spinner) spinner.text = 'Cross-referencing credentials against source files...';
     // Only cross-reference real .env files, not .env.example/.env.sample
     const realEnvFiles = envFiles.filter(f => !/\.env\.(?:example|sample|template)$/i.test(path.basename(f)));
     const envValues = parseEnvFiles(realEnvFiles);
@@ -112,7 +116,7 @@ export async function envAuditCommand(targetPath = '.', options) {
     }
 
     // ── Step 4: Check git history for committed .env files ───────────────────
-    spinner.text = 'Checking git history for committed credentials...';
+    if (spinner) spinner.text = 'Checking git history for committed credentials...';
     const historyLeaks = checkGitHistory(absolutePath);
     for (const leak of historyLeaks) {
       findings.push({
@@ -125,7 +129,7 @@ export async function envAuditCommand(targetPath = '.', options) {
     }
 
     // ── Step 5: Check .projects manifest for credential leaks ────────────────
-    spinner.text = 'Checking .projects manifest...';
+    if (spinner) spinner.text = 'Checking .projects manifest...';
     const projectsDir = path.join(absolutePath, '.projects');
     if (fs.existsSync(projectsDir)) {
       const projectsFiles = await fg(['**/*'], {
@@ -159,7 +163,7 @@ export async function envAuditCommand(targetPath = '.', options) {
     }
 
     // ── Step 6: Check agent config access to .env files ──────────────────────
-    spinner.text = 'Checking agent config access to credential files...';
+    if (spinner) spinner.text = 'Checking agent config access to credential files...';
     const agentConfigs = await fg([
       '.claude/settings.json',
       '.cursorrules',
@@ -198,11 +202,11 @@ export async function envAuditCommand(targetPath = '.', options) {
     }
 
     // ── Output ───────────────────────────────────────────────────────────────
-    spinner.stop();
+    if (spinner) spinner.stop();
 
-    if (options.json) {
+    if (machineOutput) {
       console.log(JSON.stringify({ findings, envFiles: envFiles.length, clean: findings.length === 0 }, null, 2));
-      process.exit(findings.length > 0 ? 1 : 0);
+      process.exitCode = findings.length > 0 ? 1 : 0;
       return;
     }
 
@@ -214,7 +218,7 @@ export async function envAuditCommand(targetPath = '.', options) {
     if (findings.length === 0) {
       console.log(chalk.green('  ✔ Environment is clean. No credential leaks detected.\n'));
       console.log(chalk.gray('  Tip: run this after every `stripe projects env --pull` or credential sync.\n'));
-      process.exit(0);
+      process.exitCode = 0;
       return;
     }
 
@@ -248,11 +252,15 @@ export async function envAuditCommand(targetPath = '.', options) {
       console.log(chalk.yellow(`  ⚠ ${findings.length} issue(s) found. Review before committing.\n`));
     }
 
-    process.exit(1);
+    process.exitCode = 1;
+    return;
 
   } catch (err) {
-    spinner.fail(`Env audit error: ${err.message}`);
-    process.exit(1);
+    if (spinner) spinner.fail(`Env audit error: ${err.message}`);
+    else if (machineOutput) console.log(JSON.stringify({ error: err.message, findings, clean: false }, null, 2));
+    else console.error(`Env audit error: ${err.message}`);
+    process.exitCode = 1;
+    return;
   }
 }
 

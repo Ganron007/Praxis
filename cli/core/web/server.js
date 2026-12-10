@@ -19,7 +19,8 @@
 import http from 'http';
 import { URL } from 'url';
 import { isIP } from 'net';
-import { listProjects, addProject, getProject, removeProject } from './projects.js';
+import { listProjects, addProject, getProject, removeProject, updateProjectOutputDir } from './projects.js';
+import { getDefaultResultsRoot } from '../results-dir.js';
 import { JobQueue, runScanWithOrchestrator } from './jobs.js';
 import { renderFrontend, AGENT_ROSTER } from './ui.js';
 import jsonReport from '../output/json.js';
@@ -221,8 +222,10 @@ export function createServer({ host: _host = '127.0.0.1', port: _port = 7317, to
       return sendJSON(res, 403, { error: 'untrusted Host header' });
     }
 
-    // Auth for remote binds.
-    if (token) {
+    // Auth for remote binds: protect all API and SSE endpoints; the static shell
+    // at `/` contains only non-sensitive UI markup + public agent metadata so
+    // the browser can prompt for and send the bearer/custom token.
+    if (token && route.startsWith('/api/')) {
       const auth = req.headers.authorization || '';
       const bearer = auth.startsWith('Bearer ') ? auth.slice(7) : '';
       if (!tokenMatches(bearer || req.headers['x-praxis-token'], token)) {
@@ -238,6 +241,14 @@ export function createServer({ host: _host = '127.0.0.1', port: _port = 7317, to
 
     try {
       // ── API ────────────────────────────────────────────────────────────────
+      if (route === '/api/config' && method === 'GET') {
+        return sendJSON(res, 200, {
+          defaultResultsRoot: getDefaultResultsRoot(),
+          zeroWriteTarget: true,
+          supportedTargets: ['Local Offline Codebase', 'AI/LLM/ML & RAG Pipelines', 'MCP Servers & Agent Configs', 'Remote Git URL (CLI & Web UI)'],
+        });
+      }
+
       if (route === '/api/projects' && method === 'GET') {
         return sendJSON(res, 200, { projects: listProjects() });
       }
@@ -246,7 +257,7 @@ export function createServer({ host: _host = '127.0.0.1', port: _port = 7317, to
         const body = await readBody(req);
         // The path comes from the operator's own request; it is resolved, pinned and
         // validated server-side, and thereafter addressed only by id.
-        const result = addProject(body.path);
+        const result = addProject(body.path, body.outputDir || null);
         if (!result.ok) return sendJSON(res, 400, { error: result.error });
         return sendJSON(res, result.created ? 201 : 200, { project: result.project, created: result.created });
       }
@@ -255,8 +266,11 @@ export function createServer({ host: _host = '127.0.0.1', port: _port = 7317, to
       if (projectMatch) {
         const found = getProject(projectMatch[1]);
         if (!found.ok) return sendJSON(res, 404, { error: found.error });
-        if (!found.project.present) {
-          return sendJSON(res, 410, { error: 'registered project path no longer exists', project: found.project });
+
+        if (!projectMatch[2] && method === 'PATCH') {
+          const body = await readBody(req);
+          const updated = updateProjectOutputDir(projectMatch[1], body.outputDir || null);
+          return updated.ok ? sendJSON(res, 200, { project: updated.project }) : sendJSON(res, 400, { error: updated.error });
         }
 
         if (!projectMatch[2] && method === 'DELETE') {
@@ -265,7 +279,11 @@ export function createServer({ host: _host = '127.0.0.1', port: _port = 7317, to
         }
 
         if (projectMatch[2] === '/scan' && method === 'POST') {
-          const queued = jobs.enqueue(found.project);
+          if (!found.project.present) {
+            return sendJSON(res, 410, { error: 'registered project path no longer exists', project: found.project });
+          }
+          const body = await readBody(req).catch(() => ({}));
+          const queued = jobs.enqueue(found.project, { excludeTests: Boolean(body?.excludeTests) });
           if (!queued.ok) return sendJSON(res, 429, { error: queued.error });
           return sendJSON(res, 202, { job: queued.job });
         }
@@ -273,7 +291,9 @@ export function createServer({ host: _host = '127.0.0.1', port: _port = 7317, to
         if (projectMatch[2] === '/report' && method === 'GET') {
           const url_ = url.searchParams.get('job');
           const job = url_ ? jobs.get(url_) : [...jobs.list()].reverse().find(j => j.projectId === found.project.id && j.hasResult);
-          if (!job) return sendJSON(res, 404, { error: 'no completed scan for this project' });
+          if (!job || job.projectId !== found.project.id) {
+            return sendJSON(res, 404, { error: 'no completed scan for this project' });
+          }
           const full = jobs.get(job.id);
           if (!full?.result) return sendJSON(res, 404, { error: 'scan has no result' });
           return sendJSON(res, 200, { job: jobs._public(full), result: JSON.parse(jsonReport(full.result)) });

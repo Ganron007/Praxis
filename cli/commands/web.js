@@ -12,7 +12,13 @@ import * as output from '../utils/output.js';
 
 export async function webCommand(options = {}) {
   const host = options.host || '127.0.0.1'; // praxis-ignore SSRF_INTERNAL_IP — loopback default; resolveBind() enforces the remote-bind policy
-  const port = parseInt(options.port || '7317', 10);
+  const rawPort = options.port !== undefined ? String(options.port) : '7317';
+  const port = Number.parseInt(rawPort, 10);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    output.error(`Invalid port: ${rawPort}. Expected an integer between 1 and 65535.`);
+    process.exitCode = 1;
+    return;
+  }
   const allowRemote = Boolean(options.allowRemote);
   const token = options.token || process.env.PRAXIS_WEB_TOKEN || null;
 

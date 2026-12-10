@@ -25,6 +25,11 @@ export const UNTRUSTED_SOURCES = [
   /\bsys\.argv\b/,
   /\binput\s*\(/,
   /\b(?:userInput|user_input|userPayload|user_payload|userQuery|user_query|userPrompt|user_prompt|userMessage|user_message|rawInput|raw_input)\b/i,
+  // AI/LLM/RAG/Tool untrusted sources (LLM01 / LLM05 / LLM08)
+  /\b(?:completion\.choices|choices\[0\]\.message\.content|response\.output_text|ai_response|llm_output|llmOutput|model_output|modelOutput)\b/,
+  /\b(?:retrieved_chunks|retrievedChunks|retrieved_docs|retrieved_documents|tool_result|toolResult)\b/,
+  /\.(?:similarity_search|similarity_search_with_score|as_retriever|retrieve)\s*\(/,
+  /\.(?:chat\.completions\.create|messages\.create|generate_content)\s*\(/,
 ];
 
 export const SANITIZERS = [
@@ -36,8 +41,10 @@ export const SANITIZERS = [
   { name: 'shlex.quote', regex: /\bshlex\.quote\s*\(/ },
   { name: 'html.escape', regex: /\bhtml\.escape\s*\(/ },
   { name: 'schema.safeParse/Zod', regex: /\b(?:schema\.safeParse|safeParse|schema\.parse|zod|yup|ajv)\b/i },
-  { name: 'parameterized/prepared', regex: /(?:\$1|\$\d+|\?|Prisma\.sql|prepared|bindValue|bindParam)/i },
+  { name: 'parameterized/prepared', regex: /(?:\$\d+|(?:VALUES|WHERE|SET|SELECT|UPDATE|DELETE|INSERT)\b[^?\n:]*\?(?![.:])|Prisma\.sql|prepared|bindValue|bindParam)/i },
 ];
+
+const UNTRUSTED_PARAM_RE = /^(?:req|request|ctx|context|event|evt|input|body|query|params|payload|user|userInput|prompt|cmd|command|url|uri|file|path|arg|args|data|msg|message|raw|untrusted)$/i;
 
 export class TaintTracker {
   /**
@@ -119,7 +126,12 @@ export class TaintTracker {
         };
       }
 
-      if (hasScopeUserInput || hasDirectUserInput || encFn?.params?.length > 0) {
+      const idMatches = matched.match(/[a-zA-Z_$][a-zA-Z0-9_$]*/g) || [];
+      const referencedTaintedParam = encFn?.params?.some(
+        p => UNTRUSTED_PARAM_RE.test(p) && (idMatches.includes(p) || findingLine.includes(p))
+      );
+
+      if (hasScopeUserInput || hasDirectUserInput || referencedTaintedParam) {
         return {
           isTainted: true,
           isSanitized: false,
@@ -131,7 +143,6 @@ export class TaintTracker {
       }
 
       // Check if variables referenced in matched text are static in scope
-      const idMatches = matched.match(/[a-zA-Z_$][a-zA-Z0-9_$]*/g) || [];
       const staticVars = idMatches.filter(id => scopeTree.isVariableStatic(id, line));
       if (staticVars.length > 0 && !hasScopeUserInput) {
         return {

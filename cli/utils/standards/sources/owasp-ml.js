@@ -24,19 +24,22 @@ export const controls = [
   { id: 'ML10', title: 'Model Poisoning',            description: 'Malicious modifications to model parameters.' },
 ];
 
+import { isAiContextFinding } from '../ai-context.js';
+
 export function mapFinding(finding) {
   const ids = new Set();
-  const owasp = finding.owasp || '';
+  const owasp = String(finding.owasp || '').replace(/^(ASI)-(\d+)/i, '$1$2').toUpperCase();
   const cat = finding.category || '';
   const rule = (finding.rule || '').toLowerCase();
   const title = (finding.title || '').toLowerCase();
+  const aiCtx = isAiContextFinding(finding);
 
   if (/adversarial|prompt.?inject|jailbreak/.test(rule + title) || owasp === 'ASI01') ids.add('ML01');
-  if (owasp === 'ASI05' || /poison|tamper|rag\b|embedding/.test(rule + title)) { ids.add('ML02'); ids.add('ML10'); }
+  if (owasp === 'ASI06' || /poison|tamper|rag\b|embedding|memory/.test(rule + title)) { ids.add('ML02'); ids.add('ML10'); }
   if (/inversion|extract.?training/.test(rule + title)) ids.add('ML03');
   if (/membership.?inference/.test(rule + title)) ids.add('ML04');
   if (/model.?(?:theft|steal|exfil)|weights.?leak/.test(rule + title)) ids.add('ML05');
-  if (cat === 'supply-chain' || cat === 'deps' || owasp === 'ASI04') ids.add('ML06');
+  if (cat === 'supply-chain' || (cat === 'deps' && aiCtx) || owasp === 'ASI04' || /model|dataset|pickle|torch|huggingface|safetensors/.test(rule + title)) ids.add('ML06');
   if (/pretrain|fine.?tune.?backdoor|transfer.?learn/.test(rule + title)) ids.add('ML07');
   if (/feedback.?loop|skew/.test(rule + title)) ids.add('ML08');
   if (/output.?integrity|response.?tamper/.test(rule + title)) ids.add('ML09');

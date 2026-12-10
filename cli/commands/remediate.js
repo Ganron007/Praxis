@@ -27,7 +27,7 @@
  * RECOMMENDED ORDER:
  *   1. praxis rotate   — revoke the exposed key first
  *   2. praxis remediate — fix source code
- *   3. praxis purge-history — scrub git history (v4.0.0)
+ *   3. Use git filter-repo if secrets were committed to git history
  */
 
 import fs from 'fs';
@@ -39,15 +39,8 @@ import chalk from 'chalk';
 import ora from 'ora';
 import writeFileAtomic from 'write-file-atomic';
 import fg from '../core/glob.js';
-import {
-  SECRET_PATTERNS,
-  SKIP_DIRS,
-  SKIP_EXTENSIONS,
-  SKIP_FILENAMES,
-  TEST_FILE_PATTERNS,
-  MAX_FILE_SIZE
-} from '../utils/patterns.js';
-import { isHighEntropyMatch, getConfidence, isDocumentedSecretExample } from '../utils/entropy.js';
+import { discoverProjectFiles, scanFileSecrets } from '../core/scanner.js';
+import { maskLineSecrets } from '../core/output/redact.js';
 import * as output from '../utils/output.js';
 
 // =============================================================================
@@ -124,7 +117,7 @@ function computeReplacement(matched, envRef) {
   }
 
   // Case 2: unquoted assignment — key = value  (no quotes around value)
-  const unquotedAssignment = matched.match(/^(.*?[:=]\s*)([^\s"'<>\[\]{},;]{8,})(\s*)$/s);
+  const unquotedAssignment = matched.match(/^(.*?[:=]\s*)([^\s"'<>[\]{},;]{8,})(\s*)$/s);
   if (unquotedAssignment) {
     const [, prefix, secretValue, suffix] = unquotedAssignment;
     return { replacement: prefix + envRef + suffix, secretValue };
@@ -156,7 +149,7 @@ function replaceInLine(line, matched, colIndex, replacement) {
  *   - modifiedLines: string[]
  *   - changes: [{lineNum, originalLine, newLine, varName, secretValue}]
  */
-function buildPlan(scanResults, framework, rootPath) {
+function buildPlan(scanResults, framework, _rootPath) {
   const plan = [];
   const seenVarNames = new Set();
 
@@ -221,7 +214,7 @@ function showDiff(planItem, rootPath) {
   for (const change of planItem.changes) {
     console.log(chalk.gray(`    Line ${change.lineNum}:`));
     // Mask secret value in the diff output — never print raw secrets
-    const maskedOriginal = maskLine(change.originalLine);
+    const maskedOriginal = maskLine(change.originalLine, change.secretValue);
     console.log(chalk.red(`    - ${maskedOriginal.trim()}`));
     console.log(chalk.green(`    + ${change.newLine.trim()}`));
   }
@@ -231,12 +224,8 @@ function showDiff(planItem, rootPath) {
  * Mask what looks like a secret value in a line for safe display.
  * Shows first 4 chars + asterisks so the user can identify which secret it is.
  */
-function maskLine(line) {
-  // Mask quoted strings that look like secrets (>8 chars of alphanum)
-  return line.replace(/["']([a-zA-Z0-9_\-+/=.]{8,})["']/g, (_, val) => {
-    const prefix = val.substring(0, 4);
-    return `"${prefix}${'*'.repeat(Math.min(val.length - 4, 12))}"`;
-  });
+function maskLine(line, rawSecret = null) {
+  return maskLineSecrets(line, rawSecret);
 }
 
 // =============================================================================
@@ -249,9 +238,9 @@ async function confirm(question) {
     rl.question(chalk.yellow(`\n  ${question} `), (answer) => {
       rl.close();
       const a = answer.trim().toLowerCase();
-      if (a === 's' || a === 'skip') resolve('skip');
-      else if (a === 'n' || a === 'no') resolve('no');
-      else resolve('yes');
+      if (a === 'y' || a === 'yes') resolve('yes');
+      else if (a === 's' || a === 'skip') resolve('skip');
+      else resolve('no');
     });
   });
 }
@@ -431,59 +420,11 @@ function stageFiles(files, rootPath) {
 // =============================================================================
 
 async function findFiles(rootPath) {
-  const globIgnore = Array.from(SKIP_DIRS).map(dir => `**/${dir}/**`);
-  const files = await fg('**/*', {
-    cwd: rootPath, absolute: true, onlyFiles: true, ignore: globIgnore, dot: true
-  });
-
-  const filtered = [];
-  for (const file of files) {
-    const ext = path.extname(file).toLowerCase();
-    if (SKIP_EXTENSIONS.has(ext)) continue;
-    if (SKIP_FILENAMES.has(path.basename(file))) continue;
-    const basename = path.basename(file);
-    if (basename.endsWith('.min.js') || basename.endsWith('.min.css')) continue;
-    if (TEST_FILE_PATTERNS.some(p => p.test(file))) continue;
-    if (basename === '.env' || basename === '.env.example') continue;
-    try {
-      const stats = fs.statSync(file);
-      if (stats.size > MAX_FILE_SIZE) continue;
-    } catch { continue; }
-    filtered.push(file);
-  }
-  return filtered;
+  return discoverProjectFiles(rootPath, { includeTests: false, excludeBasenames: ['.env', '.env.example'] });
 }
 
 async function scanFile(filePath) {
-  const findings = [];
-  try {
-    const content = fs.readFileSync(filePath, 'utf-8');
-    const lines = content.split('\n');
-
-    for (let lineNum = 0; lineNum < lines.length; lineNum++) {
-      const line = lines[lineNum];
-      if (/praxis-ignore/i.test(line)) continue;
-
-      for (const pattern of SECRET_PATTERNS) {
-        pattern.pattern.lastIndex = 0;
-        let match;
-        while ((match = pattern.pattern.exec(line)) !== null) {
-          if (isDocumentedSecretExample(pattern.name, match[0])) continue;
-          if (pattern.requiresEntropyCheck && !isHighEntropyMatch(match[0])) continue;
-          findings.push({
-            line: lineNum + 1,
-            column: match.index + 1,
-            matched: match[0],
-            patternName: pattern.name,
-            severity: pattern.severity,
-            confidence: getConfidence(pattern, match[0]),
-          });
-        }
-      }
-    }
-  } catch { /* skip unreadable files */ }
-
-  return findings;
+  return scanFileSecrets(filePath, { dedupBy: 'none' });
 }
 
 // =============================================================================
@@ -499,7 +440,7 @@ async function scanFile(filePath) {
  *
  * Returns array of human-readable fix descriptions.
  */
-async function autoFixAgentFindings(rootPath, options) { // praxis-ignore — function name, not an agent with elevated permissions
+async function autoFixAgentFindings(rootPath, _options) { // praxis-ignore — function name, not an agent with elevated permissions
   const fixes = [];
 
   // ── 1. Pin GitHub Actions to commit SHA ─────────────────────────────
@@ -545,11 +486,13 @@ async function autoFixAgentFindings(rootPath, options) { // praxis-ignore — fu
         if (/httpOnly/i.test(opts)) return match; // already has it
         modified = true;
         const additions = [];
-        if (!/httpOnly/i.test(opts)) additions.push(' httpOnly: true');
-        if (!/secure/i.test(opts)) additions.push(' secure: true');
-        if (!/sameSite/i.test(opts)) additions.push(" sameSite: 'strict'");
-        const addStr = additions.length > 0 ? ',' + additions.join(',') : '';
-        return prefix + opts.trimEnd() + addStr + ' ' + suffix;
+        if (!/httpOnly/i.test(opts)) additions.push('httpOnly: true');
+        if (!/secure/i.test(opts)) additions.push('secure: true');
+        if (!/sameSite/i.test(opts)) additions.push("sameSite: 'strict'");
+        const trimmed = opts.trimEnd();
+        const isEmpty = trimmed.trim().length === 0;
+        const sep = isEmpty ? ' ' : (trimmed.endsWith(',') ? ' ' : ', ');
+        return prefix + trimmed + sep + additions.join(', ') + ' ' + suffix;
       });
 
       if (modified) {
@@ -584,7 +527,7 @@ async function autoFixAgentFindings(rootPath, options) { // praxis-ignore — fu
 
   // ── 4. Replace hardcoded debug settings with env var reference ──── praxis-ignore
   const configFiles = await fg('**/*.{py,js,ts,env.example}', {
-    cwd: rootPath, absolute: true, ignore: ['**/node_modules/**', '**/dist/**', '**/.env'],
+    cwd: rootPath, absolute: true, dot: true, ignore: ['**/node_modules/**', '**/dist/**', '**/.env'],
   });
 
   for (const filePath of configFiles.slice(0, 100)) {
@@ -626,7 +569,8 @@ export async function remediateCommand(targetPath = '.', options = {}) {
 
   if (!fs.existsSync(absolutePath)) {
     output.error(`Path does not exist: ${absolutePath}`);
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 
   // ── 1. Scan ──────────────────────────────────────────────────────────────

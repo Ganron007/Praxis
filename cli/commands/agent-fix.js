@@ -58,7 +58,8 @@ export async function agentFixCommand(targetPath = '.', options = {}) {
 
   if (!fs.existsSync(root)) {
     output.error(`Path does not exist: ${root}`);
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 
   console.log();
@@ -83,29 +84,19 @@ export async function agentFixCommand(targetPath = '.', options = {}) {
     } else if (state === 'dirty') {
       output.error('Working tree has uncommitted changes.');
       console.log(chalk.gray('  Commit or stash first, or pass --allow-dirty.'));
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
   }
 
-  // ── Optional branch isolation ────────────────────────────────────────────
-  let branchCreated = null;
-  if (options.branch) {
-    if (!initialBranch) {
-      console.log(chalk.yellow('  --branch requires a git repository. Skipping branch creation.'));
-    } else {
-      const stamp      = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 16);
-      const branchName = options.branch === true
-        ? `praxis/fixes-${stamp}`
-        : String(options.branch);
-      try {
-        execFileSync('git', ['checkout', '-b', branchName], { cwd: root, stdio: 'pipe' });
-        branchCreated = branchName;
-        console.log(chalk.gray(`  Branch: ${chalk.cyan(branchName)}`));
-      } catch (err) {
-        output.error(`Could not create branch ${branchName}: ${err.message}`);
-        process.exit(1);
-      }
+  if (options.sandbox) {
+    if (!isDockerAvailable()) {
+      output.error('--sandbox requested, but Docker daemon is not available.');
+      console.log(chalk.gray('  Start Docker Desktop/daemon or omit --sandbox to verify on host.'));
+      process.exitCode = 1;
+      return;
     }
+    console.log(chalk.gray('  Sandbox:  ' + chalk.green('active') + ' (verifying fixes in Docker container)'));
   }
 
   // ── Load LLM provider ────────────────────────────────────────────────────
@@ -117,13 +108,10 @@ export async function agentFixCommand(targetPath = '.', options = {}) {
   if (!provider) {
     output.error('No LLM provider available.');
     console.log(chalk.gray('  Set one of: DEEPSEEK_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY, MOONSHOT_API_KEY, XAI_API_KEY'));
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
   console.log(chalk.gray(`  Provider: ${chalk.cyan(provider.name)}`));
-
-  if (options.sandbox) {
-    console.log(chalk.gray('  Sandbox:  ' + chalk.green('active') + ' (verifying fixes in Docker container)'));
-  }
 
   // ── Run the scan ─────────────────────────────────────────────────────────
   const scanSpinner = ora({ text: 'Scanning for issues...', color: 'cyan' }).start();
@@ -134,7 +122,8 @@ export async function agentFixCommand(targetPath = '.', options = {}) {
   } catch (err) {
     scanSpinner.fail('Scan failed');
     output.error(err.message);
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
   scanSpinner.stop();
 
@@ -155,6 +144,28 @@ export async function agentFixCommand(targetPath = '.', options = {}) {
     output.success('No fixable findings at the requested severity.');
     console.log();
     return;
+  }
+
+  // ── Optional branch isolation (deferred until actionable findings exist) ─
+  let branchCreated = null;
+  if (options.branch) {
+    if (!initialBranch) {
+      console.log(chalk.yellow('  --branch requires a git repository. Skipping branch creation.'));
+    } else {
+      const stamp      = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 16);
+      const branchName = options.branch === true
+        ? `praxis/fixes-${stamp}`
+        : String(options.branch);
+      try {
+        execFileSync('git', ['checkout', '-b', branchName], { cwd: root, stdio: 'pipe' });
+        branchCreated = branchName;
+        console.log(chalk.gray(`  Branch: ${chalk.cyan(branchName)}`));
+      } catch (err) {
+        output.error(`Could not create branch ${branchName}: ${err.message}`);
+        process.exitCode = 1;
+        return;
+      }
+    }
   }
 
   // ── Group by file ────────────────────────────────────────────────────────
@@ -236,12 +247,15 @@ export async function agentFixCommand(targetPath = '.', options = {}) {
       // Each distinct plan needs approval, unless an explicit auto mode is enabled.
       if (decision === null) {
         const risk = (plan.risk || 'medium').toLowerCase();
-        if (options.yolo || options.ci) {
+        const policy = evaluateAutoAccept(options, risk);
+        if (policy.accept) {
           decision = 'a';
-          console.log(chalk.gray(`      (${options.ci ? 'ci' : 'yolo'}: auto-accepting)`));
-        } else if (options.autoLow && risk === 'low') {
-          decision = 'a';
-          console.log(chalk.gray('      (auto-low: low-risk, auto-accepting)'));
+          console.log(chalk.gray(`      (${policy.label}: auto-accepting)`));
+        } else if (policy.skipInCi) {
+          console.log(chalk.yellow(`      (ci: skipping ${risk}-risk plan — use --yolo to auto-accept)`));
+          skipped.push({ file: filePath, findings: fileFindings, reason: `ci-risk-too-high:${risk}` });
+          finalPlan = null;
+          break;
         } else {
           decision = await promptDecision(plan, root);
         }
@@ -401,7 +415,43 @@ export async function agentFixCommand(targetPath = '.', options = {}) {
     console.log(chalk.gray('  to inspect what would change.'));
   }
 
+  if (options.ci) {
+    const residualCriticals = countResidualCriticals(applied, skipped);
+    if (residualCriticals > 0) {
+      console.log();
+      console.log(chalk.red.bold(`  ✘ CI gate failed: ${residualCriticals} critical finding(s) remain unfixed.`));
+      process.exitCode = 1;
+    }
+  }
+
   console.log();
+}
+
+export function evaluateAutoAccept(options = {}, risk = 'medium') {
+  const normalizedRisk = String(risk || 'medium').toLowerCase();
+  if (options.yolo) return { accept: true, skipInCi: false, label: 'yolo' };
+  if (options.ci) {
+    return normalizedRisk === 'low'
+      ? { accept: true, skipInCi: false, label: 'ci: low-risk' }
+      : { accept: false, skipInCi: true, label: `ci: skip ${normalizedRisk}-risk` };
+  }
+  if (options.autoLow && normalizedRisk === 'low') {
+    return { accept: true, skipInCi: false, label: 'auto-low: low-risk' };
+  }
+  return { accept: false, skipInCi: false, label: null };
+}
+
+export function countResidualCriticals(applied = [], skipped = []) {
+  let remaining = 0;
+  for (const s of skipped) {
+    remaining += (s.findings || []).filter(f => f.severity === 'critical').length;
+  }
+  for (const a of applied) {
+    if (a.verified?.allResolved) continue;
+    const origCrits = (a.findings || []).filter(f => f.severity === 'critical').length;
+    remaining += origCrits;
+  }
+  return remaining;
 }
 
 // =============================================================================
@@ -488,7 +538,7 @@ verification failure (build break, failing test, or finding still present) and f
   let response;
   try {
     response = await provider.complete(systemPrompt, userPrompt, {
-      maxTokens: 3000,
+      maxTokens: 8192,
       jsonMode:  true,
     });
   } catch (err) {
@@ -726,7 +776,7 @@ async function rescanForFile(root, filePath, options) {
       '-v', `${praxisDir}:/opt/praxis:ro`,
       '-w', '/workspace',
       'node:18-alpine',
-      'node', '/opt/praxis/cli/bin/praxis.js', 'scan', '.', '--json'
+      'node', '/opt/praxis/cli/bin/praxis.js', 'scan', '.', '--json', '--no-deps', '--no-ai'
     ], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] });
 
     const jsonStart = stdout.search(/^\s*\{/m);
@@ -1081,7 +1131,8 @@ async function editPlanInEditor(plan, root) {
   fs.writeFileSync(tmpFile, JSON.stringify(exportable, null, 2), 'utf8');
 
   try {
-    execFileSync(editor, [tmpFile], { stdio: 'inherit' });
+    const [editorCmd, ...editorArgs] = editor.trim().split(/\s+/);
+    execFileSync(editorCmd, [...editorArgs, tmpFile], { stdio: 'inherit' });
     const updated = JSON.parse(fs.readFileSync(tmpFile, 'utf8'));
     fs.unlinkSync(tmpFile);
     return updated;

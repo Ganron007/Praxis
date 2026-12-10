@@ -98,7 +98,14 @@ export class GuardrailDetector {
    * @returns {object}       — { isProtected: boolean, guardrail: string|null, reason: string|null }
    */
   static checkProtection(finding, code = '') {
-    const analysis = GuardrailDetector.detect(code);
+    let scopedCode = code;
+    if (finding?.line > 0 && code) {
+      const lines = code.split('\n');
+      const start = Math.max(0, finding.line - 26);
+      const end = Math.min(lines.length, finding.line + 25);
+      scopedCode = lines.slice(start, end).join('\n');
+    }
+    const analysis = GuardrailDetector.detect(scopedCode);
     if (!analysis.hasGuardrails) {
       return { isProtected: false, guardrail: null, reason: null };
     }

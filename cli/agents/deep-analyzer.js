@@ -36,6 +36,7 @@
 
 import fs from 'fs';
 import path from 'path';
+import { displayPath } from '../core/paths.js';
 import { createProvider, autoDetectProvider } from '../providers/llm-provider.js';
 import { ASTParser, ScopeTree, TaintTracker, GuardrailDetector } from '../core/ast/index.js';
 
@@ -227,6 +228,12 @@ export class DeepAnalyzer {
     this._tier2Count = 0;
     this._tier3Count = 0;
     this._skippedCount = 0;
+    this._cachedCount = 0;
+    // Optional CacheManager (duck-typed: getLLMCacheKey/loadLLMClassifications/
+    // saveLLMClassifications). Wired by callers that already own a cache
+    // (audit.js classification cache) so repeat deep runs cost 0 LLM calls
+    // for unchanged findings.
+    this._cache = options.cache || null;
 
     // Large-context mode for local models (Gemma 4, etc.)
     const ctxWindow = this.provider?.contextWindow ?? 0;
@@ -249,7 +256,7 @@ export class DeepAnalyzer {
         model:   options.model,
         baseUrl: options.ollamaUrl,
       });
-      return new DeepAnalyzer({ provider, ...options });
+      return new DeepAnalyzer({ ...options, provider });
     }
 
     const provider = autoDetectProvider(rootPath, {
@@ -259,7 +266,7 @@ export class DeepAnalyzer {
     });
     if (!provider) return null;
 
-    return new DeepAnalyzer({ provider, ...options });
+    return new DeepAnalyzer({ ...options, provider });
   }
 
   /**
@@ -272,6 +279,7 @@ export class DeepAnalyzer {
    */
   async analyze(findings, context = {}) {
     if (!this.provider) return findings;
+    this._rootPath = context.rootPath || null;
 
     // Load playbook context once — injected into all LLM calls for this run
     if (context.rootPath) {
@@ -282,23 +290,63 @@ export class DeepAnalyzer {
       } catch { this._playbookContext = ''; }
     }
 
-    // Only analyze critical/high findings
-    const candidates = findings.filter(
-      f => f.severity === 'critical' || f.severity === 'high'
-    );
+    if (this.budgetCents <= 0) return findings;
+
+    // Only analyze critical/high findings; prioritize critical before slicing
+    const sevOrder = { critical: 0, high: 1 };
+    const candidates = findings
+      .filter(f => f.severity === 'critical' || f.severity === 'high')
+      .sort((a, b) => (sevOrder[a.severity] ?? 2) - (sevOrder[b.severity] ?? 2));
     if (candidates.length === 0) return findings;
 
     // Cap at MAX_FINDINGS with budget scaling
-    const toAnalyze = candidates.slice(0, MAX_FINDINGS);
-    const estimatedCost = this._estimateCost(toAnalyze.length);
-    if (estimatedCost > this.budgetCents) {
-      const affordable = Math.floor(this.budgetCents / (estimatedCost / toAnalyze.length));
-      toAnalyze.length = Math.max(1, affordable);
+    let toAnalyze = candidates.slice(0, MAX_FINDINGS);
+
+    // Cache partition: findings with a stored deep analysis (same finding
+    // hash + model scope) skip LLM calls entirely and consume no budget.
+    const cachedResults = new Map();
+    if (this._cache) {
+      try {
+        const store = this._cache.loadLLMClassifications();
+        const uncached = [];
+        for (const f of toAnalyze) {
+          const hit = store[this._deepCacheKey(f)];
+          if (hit?.analysis) cachedResults.set(this._findingId(f), hit.analysis);
+          else uncached.push(f);
+        }
+        toAnalyze = uncached;
+      } catch { /* cache is best-effort */ }
+    }
+    this._cachedCount = cachedResults.size;
+
+    if (toAnalyze.length > 0) {
+      const estimatedCost = this._estimateCost(toAnalyze.length);
+      if (estimatedCost > this.budgetCents) {
+        const affordable = Math.floor(this.budgetCents / (estimatedCost / toAnalyze.length));
+        if (affordable < 1 && cachedResults.size === 0) return findings;
+        toAnalyze.length = Math.max(0, affordable);
+      }
     }
 
-    const results = this._supportsTools
-      ? await this._analyzeTiered(toAnalyze, context)
-      : await this._analyzeSingleTier(toAnalyze, context);
+    const freshResults = toAnalyze.length > 0
+      ? (this._supportsTools
+        ? await this._analyzeTiered(toAnalyze, context)
+        : await this._analyzeSingleTier(toAnalyze, context))
+      : new Map();
+    const results = new Map([...cachedResults, ...freshResults]);
+
+    if (this._cache && freshResults.size > 0) {
+      try {
+        const entries = {};
+        for (const f of toAnalyze) {
+          const analysis = freshResults.get(this._findingId(f));
+          if (analysis) {
+            entries[this._deepCacheKey(f)] = { analysis, cachedAt: new Date().toISOString(), model: this.provider?.name || 'llm' };
+          }
+        }
+        if (Object.keys(entries).length > 0) this._cache.saveLLMClassifications(entries);
+      } catch { /* cache is best-effort */ }
+    }
 
     // Attach deep analysis to findings
     for (const finding of findings) {
@@ -310,6 +358,7 @@ export class DeepAnalyzer {
           sanitized:      analysis.sanitized,
           exploitability: analysis.exploitability,
           reasoning:      analysis.reasoning,
+          ...(analysis.triage         ? { triage:         analysis.triage }         : {}),
           ...(analysis.attackVector   ? { attackVector:   analysis.attackVector }   : {}),
           ...(analysis.businessImpact ? { businessImpact: analysis.businessImpact } : {}),
           ...(analysis.fix            ? { fix:            analysis.fix }            : {}),
@@ -348,7 +397,22 @@ export class DeepAnalyzer {
 
     const toReview   = findings.filter(f => triageMap.get(this._findingId(f)) === 'review');
     const toEscalate = findings.filter(f => triageMap.get(this._findingId(f)) === 'escalate');
-    const skipped    = findings.length - toReview.length - toEscalate.length;
+    const skippedFindings = findings.filter(f => {
+      const tier = triageMap.get(this._findingId(f));
+      return tier !== 'review' && tier !== 'escalate';
+    });
+    const skipped    = skippedFindings.length;
+
+    // Record Tier-1 'skip' decisions so audit.js accounts them in aiSuppressedFindings
+    for (const f of skippedFindings) {
+      results.set(this._findingId(f), {
+        tainted: false,
+        sanitized: true,
+        triage: 'skip',
+        exploitability: 'false_positive',
+        reasoning: 'Triaged out at Tier 1 as low-risk or non-exploitable.',
+      });
+    }
 
     this._skippedCount += skipped;
 
@@ -680,7 +744,15 @@ export class DeepAnalyzer {
   }
 
   _findingId(finding) {
-    const file = finding.file ? path.basename(finding.file) : 'unknown';
+    let file = 'unknown';
+    if (finding.file) {
+      if (this._rootPath) {
+        file = displayPath(finding.file, this._rootPath);
+      } else {
+        const s = String(finding.file).replace(/\\/g, '/');
+        file = path.isAbsolute(finding.file) || s.startsWith('/') ? path.basename(finding.file) : s;
+      }
+    }
     return `${file}:${finding.line}:${finding.rule}`;
   }
 
@@ -758,9 +830,17 @@ export class DeepAnalyzer {
     return inputCost + outputCost;
   }
 
+  _deepCacheKey(finding) {
+    const base = this._cache && typeof this._cache.getLLMCacheKey === 'function'
+      ? this._cache.getLLMCacheKey(finding)
+      : this._findingId(finding);
+    return `deep:${base}:${this._isAnthropic ? 'tiered' : (this.provider?.name || 'llm')}`;
+  }
+
   getStats() {
     return {
       analyzedCount: this.analyzedCount,
+      cachedCount:   this._cachedCount,
       skippedCount:  this._skippedCount,
       tier2Count:    this._tier2Count,
       tier3Count:    this._tier3Count,

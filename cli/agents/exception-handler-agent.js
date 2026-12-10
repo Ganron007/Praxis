@@ -17,7 +17,7 @@
  */
 
 import path from 'path';
-import { BaseAgent, createFinding } from './base-agent.js';
+import { BaseAgent } from './base-agent.js';
 
 // =============================================================================
 // EXCEPTION HANDLING PATTERNS
@@ -28,7 +28,7 @@ export const PATTERNS = [
   {
     rule: 'EXCEPTION_EMPTY_CATCH',
     title: 'Exception: Empty catch Block',
-    regex: /catch\s*\(\s*(?:e|err|error|ex|exception|_)?\s*\)\s*\{\s*\}/g,
+    regex: /catch\s*(?:\(\s*(?:e|err|error|ex|exception|_)?\s*\))?\s*\{\s*\}/g,
     severity: 'medium',
     cwe: 'CWE-390',
     owasp: 'A10:2025',
@@ -38,7 +38,7 @@ export const PATTERNS = [
   {
     rule: 'EXCEPTION_CATCH_COMMENT_ONLY',
     title: 'Exception: catch Block With Only a Comment',
-    regex: /catch\s*\(\s*\w*\s*\)\s*\{\s*\/\/[^\n]*\s*\}/g,
+    regex: /catch\s*(?:\(\s*\w*\s*\))?\s*\{\s*\/\/[^\n]*\s*\}/g,
     severity: 'low',
     cwe: 'CWE-390',
     owasp: 'A10:2025',

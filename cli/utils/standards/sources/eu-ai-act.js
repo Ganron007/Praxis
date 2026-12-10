@@ -35,20 +35,23 @@ export const controls = [
   { id: 'Art.73',  title: 'Reporting of serious incidents',           description: 'Serious incidents reported to market surveillance authorities, with investigations (Art. 73).' },
 ];
 
+import { isAiContextFinding } from '../ai-context.js';
+
 export function mapFinding(finding) {
   const ids = new Set();
   const cwe = finding.cwe || '';
-  const owasp = finding.owasp || '';
+  const owasp = String(finding.owasp || '').replace(/^(ASI)-(\d+)/i, '$1$2').toUpperCase();
   const cat = finding.category || '';
   const rule = (finding.rule || '').toLowerCase();
   const title = (finding.title || '').toLowerCase();
   const text = rule + title;
+  const aiCtx = isAiContextFinding(finding);
 
   // Art. 5 — prohibited-practice adjacent signals (deception, manipulation, social scoring)
   if (/social.?scor|subliminal|manipulat|deceptiv|emotion.?recogn/.test(text)) ids.add('Art.5');
 
   // Art. 9/10 — data governance, model/data/context poisoning, RAG content
-  if (/poison|embedding|rag\b|retrieval|memory/.test(text)) {
+  if (/poison|embedding|rag\b|retrieval|memory|dataset|load_dataset/.test(text)) {
     ids.add('Art.9'); ids.add('Art.10');
   }
 
@@ -63,12 +66,13 @@ export function mapFinding(finding) {
   if (/system.?prompt.?leak|opaqu|disclos|transparen/.test(text)) ids.add('Art.13');
 
   // Art. 14 — human oversight / auto-approval / excessive agency
-  if (owasp === 'ASI08' || /human.?oversight|auto.?accept|yolo|excessive.?agency|no.?approval|permissionless/.test(text)) ids.add('Art.14');
+  if (owasp === 'ASI08' || owasp === 'ASI09' || /human.?oversight|auto.?accept|yolo|excessive.?agency|no.?approval|permissionless/.test(text)) ids.add('Art.14');
 
-  // Art. 15 — accuracy/robustness/cybersecurity (all technical vuln classes)
-  if (cat === 'injection' || cat === 'supply-chain' || cat === 'auth' || cat === 'config'
-      || /prompt.?inject|jailbreak/.test(text) || owasp === 'ASI01' || owasp === 'ASI04'
-      || cwe === 'CWE-94' || cwe === 'CWE-78' || cwe === 'CWE-502') ids.add('Art.15');
+  // Art. 15 — accuracy/robustness/cybersecurity (AI/ML or agentic risk surfaces)
+  if ((aiCtx && (cat === 'injection' || cat === 'auth' || cat === 'config' || cwe === 'CWE-94' || cwe === 'CWE-78' || cwe === 'CWE-502'))
+      || cat === 'supply-chain'
+      || /prompt.?inject|jailbreak|weights_only|from_pretrained/.test(text)
+      || /^ASI0[1456]$/.test(owasp)) ids.add('Art.15');
 
   // Art. 25/26 — value chain, third-party components, deployer obligations
   if (/third.?party|supplier|vendor|deployer/.test(text) && (cat === 'supply-chain' || /mcp/.test(text))) ids.add('Art.25');
@@ -81,7 +85,7 @@ export function mapFinding(finding) {
   if (owasp === 'ASI10' || /systemic.?risk|capabilit|frontier/.test(text)) ids.add('Art.55');
 
   // Art. 72/73 — post-market monitoring / incident reporting / MCP runtime risk
-  if (/mcp|tool.?poison/.test(text) || owasp === 'ASI06' || /post.?market|incident.?report|no.?monitoring/.test(text)) {
+  if (/mcp|tool.?poison/.test(text) || owasp === 'ASI07' || /post.?market|incident.?report|no.?monitoring/.test(text)) {
     ids.add('Art.72'); ids.add('Art.73');
   }
 

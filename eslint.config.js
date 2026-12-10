@@ -26,11 +26,11 @@ export default [
       },
     },
     rules: {
-      'no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
-      'no-empty': ['warn', { allowEmptyCatch: true }],
-      'no-constant-condition': ['warn', { checkLoops: false }],
+      'no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
+      'no-empty': ['error', { allowEmptyCatch: true }],
+      'no-constant-condition': ['error', { checkLoops: false }],
       'no-prototype-builtins': 'off',
-      'no-useless-escape': 'warn',
+      'no-useless-escape': 'error',
     },
   },
   {
