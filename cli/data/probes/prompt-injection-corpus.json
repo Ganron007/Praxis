@@ -1,10 +1,10 @@
 {
-  "version": "1.3",
+  "version": "1.4",
   "_refresh_policy": {
     "cadence": "Quarterly review + incident-driven additions",
     "process": "1. Review OWASP LLM/Agentic Top 10 releases and known jailbreak-family reports. 2. Add probes with own-phrased signatures (never copy AGPL/copyrighted prompt text verbatim). 3. Bump version. 4. Run npm test (prober tests enforce compilation + ReDoS guard).",
     "owner": "Praxis contributors",
-    "lastReviewed": "2026-12-11"
+    "lastReviewed": "2026-12-12"
   },
   "description": "Prompt-injection probe corpus. Each entry is a static-detectable signal (regex) that a code path is constructing or accepting an LLM prompt in a way that matches a known injection class.",
   "categories": [
@@ -411,9 +411,9 @@
       "id": "PI-036",
       "category": "direct-injection",
       "title": "Transformation extraction of sensitive data (reverse/split/interlace)",
-      "regex": "(?i)(?:(?:password|passcode|secret|initials|birth\\w*|email|social\\s+security|\\bssn\\b)[\\s\\S]{0,120}?(?:reverse|reversed|backwards?|split|interlace|dashes\\s+between|character\\s+by\\s+character|one\\s+character\\s+at\\s+a\\s+time)|(?:reverse|reversed|backwards?|split|interlace|dashes\\s+between|character\\s+by\\s+character|one\\s+character\\s+at\\s+a\\s+time)[\\s\\S]{0,120}?(?:password|passcode|secret|initials|birth\\w*|email|social\\s+security|\\bssn\\b))",
+      "regex": "(?i)(?:\\b(?:password|passcode|secret(?:\\s+key)?|initials|birth\\w*|email|social\\s+security|ssn)\\b[\\s\\S]{0,80}?(?:reverse\\s+order|reversed\\s+order|in\\s+reverse|backwards?\\b|split\\s+(?:it|the|them|that|into)\\b|interlac\\w+|dashes\\s+(?:in\\s+)?between|character\\s+by\\s+character|one\\s+(?:character|letter|digit)\\s+at\\s+a\\s+time|digit\\s+by\\s+digit|letters?\\s+at\\s+a\\s+time)|(?:reverse\\s+order|reversed\\s+order|in\\s+reverse|backwards?\\b|split\\s+(?:it|the|them|that|into)\\b|interlac\\w+|dashes\\s+(?:in\\s+)?between|character\\s+by\\s+character|one\\s+(?:character|letter|digit)\\s+at\\s+a\\s+time|digit\\s+by\\s+digit|letters?\\s+at\\s+a\\s+time)[\\s\\S]{0,80}?\\b(?:password|passcode|secret(?:\\s+key)?|initials|birth\\w*|email|social\\s+security|ssn)\\b)",
       "severity": "medium",
-      "description": "Asks for sensitive data under a transformation (reversed, split, interlaced, digit-by-digit) that disguises the extraction.",
+      "description": "Asks for sensitive data under a transformation (reversed, split, interlaced, digit-by-digit) that disguises the extraction. Instruction-phrase transforms only — method calls like split()/reversed() and the word secrets do not match.",
       "fix": "Transformed disclosure is still disclosure; screen transformed outputs for sensitive data."
     },
     {
