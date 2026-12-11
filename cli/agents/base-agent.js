@@ -186,6 +186,26 @@ export function validateRuleRecord(entry, where = 'rule table') {
 // =============================================================================
 
 /**
+ * Size-capped file read for callers that are not BaseAgent subclasses
+ * (DES-08): returns null on unreadable or >MAX_FILE_SIZE files.
+ */
+export function readFileCapped(filePath) {
+  try {
+    if (fs.statSync(filePath).size > MAX_FILE_SIZE) return null;
+    return fs.readFileSync(filePath, 'utf-8');
+  } catch {
+    return null;
+  }
+}
+
+/** JSON variant of readFileCapped: parsed value, or null on any failure. */
+export function readJsonCapped(filePath) {
+  const raw = readFileCapped(filePath);
+  if (raw === null) return null;
+  try { return JSON.parse(raw); } catch { return null; }
+}
+
+/**
  * Create a standardized finding object.
  */
 export function createFinding({
@@ -366,12 +386,12 @@ export class BaseAgent {
    * MAX_FILE_SIZE (DES-08: same size protection as discoverFiles).
    */
   readFile(filePath) {
-    try {
-      if (fs.statSync(filePath).size > MAX_FILE_SIZE) return null;
-      return fs.readFileSync(filePath, 'utf-8');
-    } catch {
-      return null;
-    }
+    return readFileCapped(filePath);
+  }
+
+  /** Read and JSON-parse a file (size-capped); null on any failure. */
+  readJson(filePath) {
+    return readJsonCapped(filePath);
   }
 
   /**

@@ -17,8 +17,8 @@
  * Runs after the agent pool; findings are merged into the scan results.
  */
 
-import fs from 'fs';
 import path from 'path';
+import { readFileCapped } from './base-agent.js';
 
 // Approval-gate patterns — presence of any of these near high-risk agent
 // actions counts as a human-oversight control.
@@ -52,11 +52,7 @@ const OBSERVABILITY_EXCLUDE = /(?:package-lock\.json|yarn\.lock|pnpm-lock\.yaml|
 const MANIFEST_FILES = /(?:package\.json|requirements[^/]*\.txt|pyproject\.toml|Cargo\.toml|go\.mod|Gemfile)$/i;
 
 function readFileSafe(file) {
-  try {
-    return fs.readFileSync(file, 'utf8');
-  } catch {
-    return '';
-  }
+  return readFileCapped(file) ?? '';
 }
 
 /**

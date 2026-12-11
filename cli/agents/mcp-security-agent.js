@@ -549,8 +549,8 @@ export class MCPSecurityAgent extends BaseAgent {
     for (const configPath of homeConfigs) {
       try {
         if (fs.existsSync(configPath)) {
-          const content = fs.readFileSync(configPath, 'utf-8');
-          const config = JSON.parse(content);
+          const config = this.readJson(configPath);
+          if (!config) continue;
           const servers = config.mcpServers || config.servers || {};
           const serverCount = Object.keys(servers).length;
 

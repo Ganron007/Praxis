@@ -113,7 +113,7 @@ export class SupplyChainAudit extends BaseAgent {
     const pkgPath = path.join(rootPath, 'package.json');
     if (fs.existsSync(pkgPath)) {
       try {
-        const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
+        const pkg = this.readJson(pkgPath);
         const allDeps = {
           ...(pkg.dependencies || {}),
           ...(pkg.devDependencies || {}),
@@ -216,7 +216,7 @@ export class SupplyChainAudit extends BaseAgent {
     // ── 2. Dependency confusion detection ─────────────────────────────────────
     if (fs.existsSync(pkgPath)) {
       try {
-        const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
+        const pkg = this.readJson(pkgPath);
         const allDeps = {
           ...(pkg.dependencies || {}),
           ...(pkg.devDependencies || {}),
@@ -270,7 +270,7 @@ export class SupplyChainAudit extends BaseAgent {
             const depPkgPath = path.join(nodeModulesPath, depName, 'package.json');
             if (!fs.existsSync(depPkgPath)) continue;
             try {
-              const depPkg = JSON.parse(fs.readFileSync(depPkgPath, 'utf-8'));
+              const depPkg = this.readJson(depPkgPath);
               const scripts = depPkg.scripts || {};
               for (const hook of ['preinstall', 'install', 'postinstall']) {
                 const cmd = scripts[hook];
@@ -352,7 +352,7 @@ export class SupplyChainAudit extends BaseAgent {
     // ── 5. Package behavioral signals (Socket-style) ─────────────────────────
     if (fs.existsSync(pkgPath)) {
       try {
-        const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
+        const pkg = this.readJson(pkgPath);
         const allDeps = {
           ...(pkg.dependencies || {}),
           ...(pkg.devDependencies || {}),
@@ -366,7 +366,7 @@ export class SupplyChainAudit extends BaseAgent {
             const depPkgPath = path.join(depDir, 'package.json');
             if (!fs.existsSync(depPkgPath)) continue;
             try {
-              const depPkg = JSON.parse(fs.readFileSync(depPkgPath, 'utf-8'));
+              const depPkg = this.readJson(depPkgPath);
 
               // Check for postinstall scripts with network/eval calls
               const scripts = depPkg.scripts || {};
@@ -400,7 +400,7 @@ export class SupplyChainAudit extends BaseAgent {
         ).slice(0, 30);
         if (codeFiles.length === 0 && fs.existsSync(pkgPath) && fs.existsSync(path.join(rootPath, 'node_modules'))) {
           try {
-            const rootPkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
+            const rootPkg = this.readJson(pkgPath);
             const depNames = Object.keys({ ...(rootPkg.dependencies || {}), ...(rootPkg.devDependencies || {}) });
             for (const depName of depNames) {
               if (codeFiles.length >= 30) break;
@@ -408,7 +408,7 @@ export class SupplyChainAudit extends BaseAgent {
               const depPkgFile = path.join(depDir, 'package.json');
               if (!fs.existsSync(depPkgFile)) continue;
               try {
-                const depPkg = JSON.parse(fs.readFileSync(depPkgFile, 'utf-8'));
+                const depPkg = this.readJson(depPkgFile);
                 const mainRel = typeof depPkg.main === 'string' ? depPkg.main : 'index.js';
                 const entryPath = path.resolve(depDir, mainRel);
                 const relEntry = path.relative(depDir, entryPath);
@@ -622,7 +622,7 @@ export class SupplyChainAudit extends BaseAgent {
     // npm packages
     if (fs.existsSync(pkgPath)) {
       try {
-        const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
+        const pkg = this.readJson(pkgPath);
         const allDeps = {
           ...(pkg.dependencies || {}),
           ...(pkg.devDependencies || {}),
@@ -705,7 +705,7 @@ export class SupplyChainAudit extends BaseAgent {
     //    Patterns from Axios 1.8.2, LiteLLM 1.82.7, TeamPCP campaign (Mar 2026)
     if (fs.existsSync(path.join(rootPath, 'node_modules'))) {
       try {
-        const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
+        const pkg = this.readJson(pkgPath);
         const allDeps = {
           ...(pkg.dependencies || {}),
           ...(pkg.devDependencies || {}),
@@ -722,7 +722,7 @@ export class SupplyChainAudit extends BaseAgent {
           if (!fs.existsSync(depPkgPath)) continue;
 
           try {
-            const depPkg = JSON.parse(fs.readFileSync(depPkgPath, 'utf-8'));
+            const depPkg = this.readJson(depPkgPath);
 
             // 9a. Hidden dependencies added by attacker
             //     Axios 1.8.2 injected a hidden malicious dep that wasn't in the legitimate version.
@@ -789,8 +789,8 @@ export class SupplyChainAudit extends BaseAgent {
             const entryPath = path.join(depDir, main);
             if (fs.existsSync(entryPath)) {
               try {
-                const entryContent = fs.readFileSync(entryPath, 'utf-8');
-                if (entryContent.length < 500_000) {
+                const entryContent = this.readFile(entryPath);
+                if (entryContent && entryContent.length < 500_000) {
                   // DNS-based exfiltration (encode data in subdomain)
                   if (/dns\.resolve|dns\.lookup/i.test(entryContent) &&
                       /process\.env|os\.hostname/i.test(entryContent)) {
@@ -835,7 +835,7 @@ export class SupplyChainAudit extends BaseAgent {
     // ── 10. Blockchain C2 indicators (CanisterWorm / ICP) ────────────────────
     if (fs.existsSync(path.join(rootPath, 'node_modules'))) {
       try {
-        const pkg2 = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
+        const pkg2 = this.readJson(pkgPath);
         const allDeps2 = {
           ...(pkg2.dependencies || {}),
           ...(pkg2.devDependencies || {}),
@@ -844,7 +844,7 @@ export class SupplyChainAudit extends BaseAgent {
           const depPkgPath = path.join(rootPath, 'node_modules', depName, 'package.json');
           if (!fs.existsSync(depPkgPath)) continue;
           try {
-            const depPkg = JSON.parse(fs.readFileSync(depPkgPath, 'utf-8'));
+            const depPkg = this.readJson(depPkgPath);
             const depDeps = {
               ...(depPkg.dependencies || {}),
               ...(depPkg.devDependencies || {}),

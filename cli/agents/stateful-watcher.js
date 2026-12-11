@@ -17,11 +17,10 @@
  *   npx praxis-sec watch . --deep --stateful --provider kimi
  */
 
-import fs from 'fs';
 import path from 'path';
 import { autoDetectProvider } from '../providers/llm-provider.js';
 import { resolveProjectFile } from '../core/fs.js';
-import { createFinding } from './base-agent.js';
+import { createFinding, readFileCapped } from './base-agent.js';
 
 // Max chars of diff content per event
 const MAX_DIFF_CHARS = 20_000;
@@ -140,7 +139,8 @@ Never include issues you already reported in previous messages.`;
       if (totalChars >= MAX_DIFF_CHARS) break;
       try {
         const relPath = path.relative(this.rootPath, filePath);
-        const content = fs.readFileSync(filePath, 'utf-8');
+        const content = readFileCapped(filePath);
+        if (content === null) continue;
         const snippet = content.slice(0, Math.min(5000, MAX_DIFF_CHARS - totalChars));
         parts.push(`### ${relPath}\n\`\`\`\n${snippet}\n\`\`\``);
         totalChars += snippet.length;

@@ -35,10 +35,10 @@
  */
 
 import { logSwallowed } from '../core/errors.js';
-import fs from 'fs';
 import path from 'path';
 import { displayPath } from '../core/paths.js';
 import { createProvider, autoDetectProvider } from '../providers/llm-provider.js';
+import { readFileCapped } from './base-agent.js';
 import { ASTParser, ScopeTree, TaintTracker, GuardrailDetector } from '../core/ast/index.js';
 
 // Lazy-import ScanPlaybook to avoid circular dep; only used when rootPath is known
@@ -689,7 +689,8 @@ export class DeepAnalyzer {
     if (!finding.file) return '';
 
     try {
-      const content = fs.readFileSync(finding.file, 'utf-8');
+      const content = readFileCapped(finding.file);
+      if (content === null) return '';
       const lines = content.split('\n');
       const lineNum = finding.line || 1;
 

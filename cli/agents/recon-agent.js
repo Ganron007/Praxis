@@ -152,7 +152,8 @@ export class ReconAgent extends BaseAgent {
     const pkgPath = path.join(rootPath, 'package.json');
     if (fs.existsSync(pkgPath)) {
       try {
-        const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
+        const pkg = this.readJson(pkgPath);
+        if (!pkg) throw new Error('unreadable package.json');
         const allDeps = { ...pkg.dependencies, ...pkg.devDependencies };
 
         if (allDeps['express']) recon.frameworks.push('express');

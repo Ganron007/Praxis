@@ -13,7 +13,7 @@
 
 import fs from 'fs';
 import path from 'path';
-import { createFinding } from './base-agent.js';
+import { createFinding, readFileCapped } from './base-agent.js';
 
 const CODE_EXTS = new Set(['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.py', '.go', '.java', '.rb']);
 const SKIP_REVIEW_PATH = /(?:node_modules|\.git|__tests__|tests?[\\/]|fixtures?[\\/]|benchmarks?[\\/]|_bench|\.(?:test|spec|min|bundle)\.|(?:^|[\\/])(?:agents|core[\\/]ast|data)[\\/])/i;
@@ -52,7 +52,7 @@ export function selectReviewCandidates(files = [], rootPath = process.cwd(), max
     if (!stat.isFile() || stat.size < 80 || stat.size > 40000) continue;
 
     let content = '';
-    try { content = fs.readFileSync(file, 'utf8'); } catch { continue; }
+    content = readFileCapped(file);
     if (!content) continue;
 
     let score = 0;

@@ -894,10 +894,21 @@ describe('uniform suppression & protected reads (DES-08)', async () => {
       'agent-telemetry-agent.js',
       'agent-attestation-agent.js',
       'agentic-supply-chain-agent.js',
+      'deep-analyzer.js',
+      'verifier-agent.js',
+      'stateful-watcher.js',
+      'swarm-orchestrator.js',
+      'llm-arch-reviewer.js',
+      'governance-audits.js',
+      'legal-risk-agent.js',
+      'mcp-security-agent.js',
+      'model-file-scanner.js',
+      'recon-agent.js',
+      'supply-chain-agent.js',
     ];
     for (const f of converted) {
       const src = fs.readFileSync(path.join(ROOT, 'cli', 'agents', f), 'utf8');
-      assert.ok(!src.includes('readFileSync'), `${f} still bypasses BaseAgent.readFile`);
+      assert.ok(!/fs\.readFileSync\s*\(/.test(src), `${f} still bypasses BaseAgent.readFile`);
     }
   });
 

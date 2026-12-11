@@ -168,12 +168,8 @@ export class LegalRiskAgent extends BaseAgent {
     const pkgPath = path.join(rootPath, 'package.json');
     if (!fs.existsSync(pkgPath)) return findings;
 
-    let pkg;
-    try {
-      pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
-    } catch {
-      return findings;
-    }
+    const pkg = this.readJson(pkgPath);
+    if (!pkg) return findings;
 
     const allDeps = {
       ...(pkg.dependencies || {}),

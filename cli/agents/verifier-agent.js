@@ -15,7 +15,7 @@
  * Impact: Unverified findings get downgraded one confidence level.
  */
 
-import fs from 'fs';
+import { readFileCapped } from './base-agent.js';
 import { ASTParser, ScopeTree, TaintTracker, GuardrailDetector } from '../core/ast/index.js';
 
 // =============================================================================
@@ -164,7 +164,8 @@ export class VerifierAgent {
       scopeTree = astCache.get(file);
     } else {
       try {
-        content = fs.readFileSync(file, 'utf-8');
+        content = readFileCapped(file);
+        if (content === null) throw new Error('unreadable file');
         lines = content.split('\n');
         fileCache.set(file, content);
 

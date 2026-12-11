@@ -416,8 +416,8 @@ export class ModelFileScanner extends BaseAgent {
   }
 
   _missingCardSections(cardPath) {
-    let text = '';
-    try { text = fs.readFileSync(cardPath, 'utf8'); } catch { return []; }
+    const text = this.readFile(cardPath);
+    if (text === null) return [];
     const checks = [
       { label: 'license', re: /\blicense\b/i },
       { label: 'intended use', re: /\b(?:intended[\s_-]?use|use[\s_-]?cases?|purpose)\b/i },

@@ -18,11 +18,10 @@
  *   npx praxis-sec scan ai . --swarm --provider kimi
  */
 
-import fs from 'fs';
 import path from 'path';
 import { autoDetectProvider } from '../providers/llm-provider.js';
 import { resolveProjectFile } from '../core/fs.js';
-import { createFinding } from './base-agent.js';
+import { createFinding, readFileCapped } from './base-agent.js';
 
 // =============================================================================
 // AGENT ROLE DEFINITIONS — maps Praxis's 23 attack classes to swarm roles
@@ -161,7 +160,8 @@ export class SwarmOrchestrator {
       if (totalChars >= MAX_FILE_CHARS) break;
       try {
         const relPath = path.relative(rootPath, filePath);
-        const content = fs.readFileSync(filePath, 'utf-8');
+        const content = readFileCapped(filePath);
+        if (content === null) continue;
         const snippet = content.slice(0, Math.min(8000, MAX_FILE_CHARS - totalChars));
         bundle += `\n\n### ${relPath}\n\`\`\`\n${snippet}\n\`\`\``;
         totalChars += snippet.length;
