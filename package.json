@@ -62,6 +62,8 @@
     "LICENSE"
   ],
   "dependencies": {
+    "acorn": "^8.19.2",
+    "acorn-typescript": "^1.4.13",
     "chalk": "^5.3.0",
     "commander": "^12.1.0",
     "ora": "^8.0.1",

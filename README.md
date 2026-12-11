@@ -53,7 +53,7 @@ Scan roots must be directories. Use `praxis --help` and each command's `--help` 
 | Capability | Coverage |
 | --- | --- |
 | AI and agent scanning | Prompt injection, MCP tool abuse, agent memory, model deserialization, RAG, telemetry, agent configuration, and infrastructure inventory |
-| Code analysis | Patterns, token/regex JS/TS and Python parsing, lexical scope tracking, and guardrail detection |
+| Code analysis | Patterns, Acorn ESTree JS/TS and custom Python parsing, lexical scope tracking, and guardrail detection |
 | Fix workflow | Proposed diffs, approval, atomic writes, available project checks, complete re-scans, failed-fix rollback, and an undo ledger |
 | Live testing | `praxis agents mcp <target> --test-live` for MCP server manifest/fuzzing checks (runtime pentesting lives in RedStrike) |
 | Threat intelligence | Cached advisory and exploit data, a bundled AI threatpack, and optional keyed providers |

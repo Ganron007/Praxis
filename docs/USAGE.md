@@ -841,9 +841,9 @@ produce them, so reports can distinguish tool gaps from absent evidence.
 
 ## Token/AST Scope & Dataflow Analysis
 
-Praxis incorporates a pure ESM, zero-native-dependency token and scope heuristic engine (`cli/core/ast/`):
+Praxis incorporates a pure-ESM scope and dataflow engine (`cli/core/ast/`): Acorn ESTree parsing for JS/TS (adapted into the custom AST shape below), a custom indentation-aware parser for Python, lexical scope resolution, and intra-file taint tracking. Files Acorn cannot parse fall back to the fault-tolerant custom tokenizer parser, so analysis never hard-fails on unparseable syntax.
 
-- **JS/TS Parsing**: Fault-tolerant custom lexer and recursive declaration/expression parser (`parser.js`) extracting functions, classes, variables, imports, try/catch blocks, and call expressions without external parser dependencies.
+- **JS/TS Parsing**: Acorn (with the TypeScript plugin) extracts functions, classes, variables, imports, try/catch blocks, and call expressions; the adapter in `parser.js` converts ESTree into the same node shapes the custom parser produced, so scope/taint analysis is parser-agnostic.
 - **Python Parsing**: Indentation-aware tokenizer and declaration scanner (`parser.js`) tracking functions, classes, assignments, and calls without requiring a Python runtime.
 - **Lexical Scope Resolution (`scope-tree.js`)**: Tracks variable declarations, parameter bindings, enclosing function contexts, and variable mutability across parsed function bodies.
 - **Intra-File Source-to-Sink Taint Tracking (`taint-tracker.js`)**: Matches untrusted user-input sources (`req.body`, `req.query`, `process.env`, `input()`, `request.args`), sanitizer calls, and static literals within enclosing function scopes to adjust finding confidence.

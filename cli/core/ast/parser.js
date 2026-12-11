@@ -10,7 +10,14 @@
  * 2. Abstract Syntax Tree (AST): functions, classes, variables, assignments, calls,
  *    imports, template literals, try/catch, and block scopes.
  * 3. Fault-tolerant (never throws, returns best-effort AST on syntax errors).
+ *
+ * JS/TS statements are parsed with Acorn (CORE-19 Phase 1) and adapted into
+ * the shape below; Python and Acorn-parse failures use the custom tokenizer
+ * path. See the Acorn adapter section above ASTParser.
  */
+
+import * as acorn from 'acorn';
+import tsPlugin from 'acorn-typescript';
 
 // =============================================================================
 // TOKEN TYPES & NODE TYPES
@@ -341,6 +348,353 @@ export class Tokenizer {
 }
 
 // =============================================================================
+// ACORN ADAPTER (CORE-19 Phase 1)
+// Converts Acorn ESTree (JS/TS/JSX/TSX) into the custom AST shape consumed
+// by ScopeTree/TaintTracker. Mirrors custom-parser conventions: function
+// nodes collected from expression contexts are appended to the program body
+// (range-reparented by ScopeTree), variable-assigned arrows ride as
+// decl.fnNode, callback arrows are named '(callback)', and isStatic mirrors
+// the tokenizer heuristic (literal-only initializers). Python never reaches
+// this code — it keeps the custom parser path below.
+// =============================================================================
+
+const _acornParser = acorn.Parser.extend(tsPlugin());
+const _acornJsxParser = acorn.Parser.extend(tsPlugin({ jsx: true }));
+
+function _acornRange(node) {
+  return {
+    startLine: node.loc?.start?.line || 1,
+    endLine: node.loc?.end?.line || node.loc?.start?.line || 1,
+  };
+}
+
+function _srcText(code, node) {
+  return node && typeof node.start === 'number' ? code.slice(node.start, node.end) : null;
+}
+
+function _dottedName(node, code) {
+  if (!node) return null;
+  switch (node.type) {
+    case 'Identifier': return node.name;
+    case 'ThisExpression': return 'this';
+    case 'Literal': return String(node.value);
+    case 'MemberExpression': {
+      const o = _dottedName(node.object, code);
+      const p = node.computed ? _srcText(code, node.property) : (node.property?.name || '');
+      return o ? `${o}.${p}` : p;
+    }
+    case 'CallExpression':
+    case 'ChainExpression':
+      return _dottedName(node.callee || node.expression, code);
+    default:
+      return _srcText(code, node);
+  }
+}
+
+function _isStaticExpr(node) {
+  if (!node) return false;
+  switch (node.type) {
+    case 'Literal': return true;
+    case 'TemplateLiteral': return (node.expressions || []).length === 0;
+    case 'ArrayExpression': return (node.elements || []).every(el => el === null || _isStaticExpr(el));
+    case 'ObjectExpression': return (node.properties || []).every(p => p.type === 'Property' && _isStaticExpr(p.value));
+    case 'UnaryExpression': return ['-', '+', '!'].includes(node.operator) && _isStaticExpr(node.argument);
+    case 'BinaryExpression': return ['+', '-'].includes(node.operator) && _isStaticExpr(node.left) && _isStaticExpr(node.right);
+    case 'Identifier': return node.name === 'undefined';
+    default: return false;
+  }
+}
+
+function _flattenPatternNames(pat, out = []) {
+  if (!pat) return out;
+  switch (pat.type) {
+    case 'Identifier': out.push(pat.name); break;
+    case 'RestElement': _flattenPatternNames(pat.argument, out); break;
+    case 'AssignmentPattern': _flattenPatternNames(pat.left, out); break;
+    case 'ArrayPattern': for (const el of pat.elements || []) _flattenPatternNames(el, out); break;
+    case 'ObjectPattern':
+      for (const prop of pat.properties || []) {
+        if (prop.type === 'RestElement') _flattenPatternNames(prop.argument, out);
+        else _flattenPatternNames(prop.value, out);
+      }
+      break;
+    case 'TSParameterProperty': _flattenPatternNames(pat.parameter, out); break;
+    default: break;
+  }
+  return out;
+}
+
+class AcornAdapter {
+  constructor(code) {
+    this.code = code;
+    this.pending = [];
+  }
+
+  convertProgram(estree) {
+    const body = this.convertStatements(estree.body || []);
+    const seen = new Set();
+    for (const fn of this.pending) {
+      const key = `${fn.name}:${fn.range.startLine}:${fn.range.endLine}:${(fn.params || []).join(',')}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      body.push(fn);
+    }
+    return {
+      type: NodeType.PROGRAM,
+      body,
+      range: { startLine: 1, endLine: estree.loc?.end?.line || 1 },
+    };
+  }
+
+  convertStatements(stmts) {
+    const out = [];
+    for (const s of stmts || []) {
+      const c = this.convertStatement(s);
+      if (!c) continue;
+      if (Array.isArray(c)) out.push(...c);
+      else out.push(c);
+    }
+    return out;
+  }
+
+  convertStmtOrBlock(stmt) {
+    if (!stmt) return [];
+    if (stmt.type === 'BlockStatement') return this.convertStatements(stmt.body || []);
+    const c = this.convertStatement(stmt);
+    if (!c) return [];
+    return Array.isArray(c) ? c : [c];
+  }
+
+  convertStatement(node) {
+    if (!node || typeof node.type !== 'string') return null;
+    switch (node.type) {
+      case 'VariableDeclaration': return this.convertVarDecl(node);
+      case 'FunctionDeclaration':
+        return this.convertFunction(node, node.id?.name || '(anonymous)', false);
+      case 'ClassDeclaration':
+      case 'ClassExpression':
+        return this.convertClass(node);
+      case 'ImportDeclaration':
+        return {
+          type: NodeType.IMPORT_DECLARATION,
+          source: node.source?.value || '',
+          importedNames: (node.specifiers || []).map(s => s.local?.name).filter(Boolean),
+          line: node.loc?.start?.line || 1,
+        };
+      case 'TryStatement': {
+        const body = [
+          ...this.convertStatements(node.block?.body || []),
+          ...(node.handler ? this.convertStatements(node.handler.body?.body || []) : []),
+          ...(node.finalizer ? this.convertStatements(node.finalizer.body || []) : []),
+        ];
+        return { type: NodeType.TRY_STATEMENT, body, line: node.loc?.start?.line || 1, range: _acornRange(node) };
+      }
+      case 'ReturnStatement':
+        this.collectExprFunctions(node.argument);
+        return { type: NodeType.RETURN_STATEMENT, line: node.loc?.start?.line || 1 };
+      case 'ThrowStatement':
+        this.collectExprFunctions(node.argument);
+        return { type: NodeType.THROW_STATEMENT, line: node.loc?.start?.line || 1 };
+      case 'ExpressionStatement':
+        return this.convertExpressionStatement(node.expression);
+      case 'BlockStatement':
+        return this.convertStatements(node.body || []);
+      case 'IfStatement': {
+        const out = this.convertStmtOrBlock(node.consequent);
+        if (node.alternate) out.push(...this.convertStmtOrBlock(node.alternate));
+        return out;
+      }
+      case 'ForStatement': {
+        const out = [];
+        if (node.init) out.push(...this.convertStmtOrBlock(node.init.type === 'VariableDeclaration' ? node.init : { ...node.init, type: 'ExpressionStatement' }));
+        out.push(...this.convertStmtOrBlock(node.body));
+        return out;
+      }
+      case 'ForInStatement':
+      case 'ForOfStatement': {
+        const out = [];
+        if (node.left?.type === 'VariableDeclaration') out.push(this.convertVarDecl(node.left));
+        out.push(...this.convertStmtOrBlock(node.body));
+        return out;
+      }
+      case 'WhileStatement':
+      case 'DoWhileStatement':
+        return this.convertStmtOrBlock(node.body);
+      case 'LabeledStatement':
+        return this.convertStmtOrBlock(node.body);
+      case 'SwitchStatement': {
+        const out = [];
+        this.collectExprFunctions(node.discriminant);
+        for (const c of node.cases || []) out.push(...this.convertStatements(c.consequent || []));
+        return out;
+      }
+      case 'ExportNamedDeclaration':
+      case 'ExportDefaultDeclaration':
+      case 'ExportAllDeclaration': {
+        if (!node.declaration) return null;
+        if (node.declaration.type === 'FunctionDeclaration') {
+          return this.convertFunction(node.declaration, node.declaration.id?.name || '(anonymous)', false);
+        }
+        return this.convertStatement(node.declaration);
+      }
+      default:
+        // TS-only declarations (interfaces, type aliases, enums) and anything
+        // unhandled: collect embedded functions, emit no statement (mirrors
+        // the custom parser's skip-on-unknown behavior).
+        this.collectExprFunctions(node);
+        return null;
+    }
+  }
+
+  convertVarDecl(node) {
+    const declarations = [];
+    for (const d of node.declarations || []) {
+      const names = _flattenPatternNames(d.id);
+      let fnNode = null;
+      if (d.init && (d.init.type === 'ArrowFunctionExpression' || d.init.type === 'FunctionExpression')) {
+        fnNode = this.convertFunction(d.init, names[0] || '(arrow)', false);
+      } else if (d.init) {
+        this.collectExprFunctions(d.init);
+      }
+      names.forEach((name, idx) => {
+        declarations.push({
+          name,
+          kind: node.kind,
+          init: d.init ? _srcText(this.code, d.init) : null,
+          isStatic: d.init ? _isStaticExpr(d.init) : false,
+          fnNode: idx === 0 ? fnNode : null,
+          line: d.loc?.start?.line || node.loc?.start?.line || 1,
+          col: (d.loc?.start?.column || 0) + 1,
+        });
+      });
+    }
+    return { type: NodeType.VARIABLE_DECLARATION, kind: node.kind, declarations, line: node.loc?.start?.line || 1 };
+  }
+
+  convertFunction(node, name, collect) {
+    let body;
+    if (node.body?.type === 'BlockStatement') {
+      body = this.convertStatements(node.body.body || []);
+    } else if (node.body) {
+      this.collectExprFunctions(node.body);
+      body = [{ type: NodeType.RETURN_STATEMENT, line: node.loc?.start?.line || 1 }];
+    } else {
+      body = [];
+    }
+    const fn = {
+      type: NodeType.FUNCTION_DECLARATION,
+      name,
+      params: (node.params || []).flatMap(p => _flattenPatternNames(p)),
+      isAsync: !!node.async,
+      body,
+      range: _acornRange(node),
+      line: node.loc?.start?.line || 1,
+      col: (node.loc?.start?.column || 0) + 1,
+    };
+    if (collect) this.pending.push(fn);
+    return fn;
+  }
+
+  convertClass(node) {
+    const body = [];
+    for (const member of node.body?.body || []) {
+      if (member.type === 'MethodDefinition' && member.value) {
+        const keyName = member.key?.name || member.key?.value || 'method';
+        body.push(this.convertFunction(member.value, String(keyName), false));
+      } else if (member.value) {
+        this.collectExprFunctions(member.value);
+      }
+    }
+    return {
+      type: NodeType.CLASS_DECLARATION,
+      name: node.id?.name || '(anonymous)',
+      body,
+      line: node.loc?.start?.line || 1,
+      range: _acornRange(node),
+    };
+  }
+
+  convertExpressionStatement(expr) {
+    if (!expr) return null;
+    if (expr.type === 'AwaitExpression') return this.convertExpressionStatement(expr.argument);
+    if (expr.type === 'CallExpression' || expr.type === 'NewExpression') {
+      this.collectExprFunctions(expr);
+      return {
+        type: NodeType.CALL_EXPRESSION,
+        callee: _dottedName(expr.callee, this.code) || _srcText(this.code, expr.callee) || '',
+        args: (expr.arguments || []).map(a => _srcText(this.code, a)),
+        line: expr.loc?.start?.line || 1,
+        col: (expr.loc?.start?.column || 0) + 1,
+      };
+    }
+    if (expr.type === 'AssignmentExpression') {
+      this.collectExprFunctions(expr.right);
+      return {
+        type: NodeType.ASSIGNMENT,
+        target: _dottedName(expr.left, this.code) || _srcText(this.code, expr.left) || '',
+        value: _srcText(this.code, expr.right),
+        isStatic: _isStaticExpr(expr.right),
+        line: expr.loc?.start?.line || 1,
+      };
+    }
+    if (expr.type === 'MemberExpression') {
+      this.collectExprFunctions(expr);
+      return {
+        type: NodeType.MEMBER_EXPRESSION,
+        object: _dottedName(expr.object, this.code) || _srcText(this.code, expr.object),
+        property: expr.property?.name || _srcText(this.code, expr.property),
+        line: expr.loc?.start?.line || 1,
+      };
+    }
+    this.collectExprFunctions(expr);
+    return null;
+  }
+
+  collectExprFunctions(node) {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const el of node) this.collectExprFunctions(el);
+      return;
+    }
+    if (node.type === 'ArrowFunctionExpression' || node.type === 'FunctionExpression') {
+      this.convertFunction(node, node.id?.name || '(callback)', true);
+      return;
+    }
+    if (node.type === 'FunctionDeclaration') {
+      this.convertFunction(node, node.id?.name || '(anonymous)', true);
+      return;
+    }
+    if (node.type === 'Property' && node.value
+      && (node.value.type === 'ArrowFunctionExpression' || node.value.type === 'FunctionExpression')) {
+      this.convertFunction(node.value, node.key?.name || node.key?.value || '(callback)', true);
+      return;
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (key === 'loc' || key === 'range' || key === 'start' || key === 'end') continue;
+      if (value && typeof value === 'object') this.collectExprFunctions(value);
+    }
+  }
+}
+
+function parseWithAcorn(code, ext) {
+  const parser = (ext === 'tsx' || ext === 'jsx') ? _acornJsxParser : _acornParser;
+  for (const sourceType of ['module', 'script']) {
+    try {
+      const estree = parser.parse(code, {
+        ecmaVersion: 'latest',
+        sourceType,
+        locations: true,
+        allowReturnOutsideFunction: true,
+        allowAwaitOutsideFunction: true,
+        allowHashBang: true,
+      });
+      return new AcornAdapter(code).convertProgram(estree);
+    } catch { /* try next sourceType, then custom fallback */ }
+  }
+  return null;
+}
+
+// =============================================================================
 // AST PARSER
 // =============================================================================
 
@@ -365,6 +719,14 @@ export class ASTParser {
     const meaningfulTokens = allTokens.filter(t => t.type !== TokenType.WHITESPACE);
     const comments = allTokens.filter(t => t.type === TokenType.COMMENT);
     const lines = code.split('\n');
+
+    // CORE-19 Phase 1: Acorn ESTree for JS/TS, custom tokenizer fallback.
+    if (lang === 'javascript') {
+      const acornAst = parseWithAcorn(code, ext);
+      if (acornAst) {
+        return { ast: acornAst, tokens: allTokens, lines, comments, lang };
+      }
+    }
 
     const parser = new ASTParserInstance(meaningfulTokens, code, lines, lang);
     const ast = parser.parseProgram();

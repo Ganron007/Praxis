@@ -1381,6 +1381,26 @@ describe('hot-path performance (CODE-11)', async () => {
     assert.ok(src.includes('loadRootPkg'), 'cached loader missing');
   });
 
+  it('CORE-12 remainder: nested callback in nested call argument gets its own scope', async () => {
+    const { ASTParser, ScopeTree } = await import('../core/ast/index.js');
+    const code = [
+      'function outer(fn) { return fn(); }',
+      'function inner(fn) { return fn; }',
+      'outer(inner(() => {',
+      '  const token = req.headers.authorization;',
+      '  return token;',
+      '}));',
+      '',
+    ].join('\n');
+    const { ast } = ASTParser.parse(code, 'nested.js');
+    const tree = ScopeTree.build(ast, code);
+    const cb = tree.getEnclosingFunction(4);
+    assert.ok(cb, 'nested callback scope must resolve at its body line');
+    assert.deepEqual(cb.params, []);
+    assert.equal(cb.lookupVariable('token')?.kind, 'const');
+    assert.equal(tree.globalScope.lookupVariable('token'), null, 'callback local must not leak to global scope');
+  });
+
   it('SecurityMemory index stays consistent across suppress/learn/forget/clear', async () => {
     const { SecurityMemory } = await import('../utils/security-memory.js');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-secmem-'));
