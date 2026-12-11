@@ -22,6 +22,7 @@ import chalk from 'chalk';
 import ora from 'ora';
 import { displayPath } from '../core/paths.js';
 import { buildOrchestratorAsync } from '../agents/index.js';
+import { deduplicateFindings } from '../agents/base-agent.js';
 import { SwarmOrchestrator } from '../agents/swarm-orchestrator.js';
 import { ReconAgent } from '../agents/recon-agent.js';
 import { ScoringEngine } from '../agents/scoring-engine.js';
@@ -483,15 +484,7 @@ function printResults(scoreResult, findings, recon, agentResults, depVulns, root
   console.log(chalk.cyan('  ' + '═'.repeat(58)));
 }
 
-function deduplicateFindings(findings) {
-  const seen = new Set();
-  return findings.filter(f => {
-    const key = `${f.file}:${f.line}:${f.rule}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-}
+// deduplicateFindings imported from base-agent.js (DES-06: file+line+CWE family).
 
 function outputJSON(scoreResult, findings, recon, agentResults) {
   const failedAgents = (agentResults || []).filter(a => a && a.success === false);

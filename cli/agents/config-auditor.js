@@ -70,7 +70,7 @@ export const DOCKERFILE_PATTERNS = [
 // CONFIG FILE PATTERNS
 // =============================================================================
 
-const CONFIG_PATTERNS = [
+export const CONFIG_PATTERNS = [
   // ── Security Headers ───────────────────────────────────────────────────────
   // NOTE: MISSING_CSP is intentionally NOT a line pattern — absence of a
   // header cannot be proven per-line. It is checked structurally in

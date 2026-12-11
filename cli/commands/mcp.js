@@ -410,7 +410,7 @@ const CRITICAL_AGENT_PATTERNS = [
   ...SUPABASE_PATTERNS,
   ...VIBE_PATTERNS,
 ].filter(p => p && p.severity === 'critical' && p.regex);
-const criticalPatternChecker = new BaseAgent('SuppressCheck', 'Sync critical pattern checker', 'security');
+const criticalPatternChecker = new BaseAgent('SuppressCheck', 'Sync critical pattern checker', 'injection');
 
 export function mcpSuppressFinding({ file, line, reason }) {
   const absPath = path.resolve(file);

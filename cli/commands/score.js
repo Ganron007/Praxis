@@ -32,8 +32,8 @@ import chalk from 'chalk';
 import ora from 'ora';
 import {
   SECRET_PATTERNS,
-  SECURITY_PATTERNS,
 } from '../utils/patterns.js';
+import { getLightweightCodePatterns } from '../utils/lightweight-patterns.js';
 import { discoverProjectFiles, scanFileSecrets } from '../core/scanner.js';
 import { redactFinding } from '../core/output/redact.js';
 import { validateDir } from '../core/fs.js';
@@ -374,4 +374,4 @@ function formatCounts(counts) {
 // INTERNAL SCAN (no subprocess — import patterns directly)
 // =============================================================================
 
-const ALL_PATTERNS = [...SECRET_PATTERNS, ...SECURITY_PATTERNS];
+const ALL_PATTERNS = [...SECRET_PATTERNS, ...getLightweightCodePatterns()];

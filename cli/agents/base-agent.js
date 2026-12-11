@@ -81,6 +81,31 @@ export function ruleTableLineMask(lines) {
 /** Canonical severity values for rules and findings. */
 export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'];
 
+/**
+ * Deduplicate findings at merge points (DES-06): same file + line + CWE
+ * (falling back to rule id when no CWE) collapses to one finding — the
+ * highest severity, then highest confidence, then first seen. This stops
+ * agent-vs-scanner and agent-vs-LLM-review duplicates of the same issue
+ * under different rule IDs from inflating scores and counts.
+ */
+export function deduplicateFindings(findings) {
+  const SEV_RANK = { critical: 4, high: 3, medium: 2, low: 1, info: 0 };
+  const CONF_RANK = { high: 2, medium: 1, low: 0 };
+  const byKey = new Map();
+  for (const f of findings) {
+    const family = f.cwe ? String(f.cwe).toUpperCase() : f.rule;
+    const key = `${f.file}:${f.line}:${family}`;
+    const prev = byKey.get(key);
+    if (!prev) { byKey.set(key, f); continue; }
+    const sev = SEV_RANK[f.severity] ?? 2;
+    const prevSev = SEV_RANK[prev.severity] ?? 2;
+    const better = sev > prevSev
+      || (sev === prevSev && (CONF_RANK[f.confidence] ?? 1) > (CONF_RANK[prev.confidence] ?? 1));
+    if (better) byKey.set(key, f);
+  }
+  return [...byKey.values()];
+}
+
 /** Canonical scoring categories (DES-05) — the 8 `ScoringEngine` buckets. */
 export const CANONICAL_CATEGORIES = ['secrets', 'injection', 'deps', 'auth', 'config', 'supply-chain', 'api', 'llm'];
 

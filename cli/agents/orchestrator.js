@@ -19,6 +19,7 @@ import path from 'path';
 import ora from 'ora';
 import chalk from 'chalk';
 import { normalizeFindingPaths } from '../core/paths.js';
+import { deduplicateFindings } from './base-agent.js';
 import { ReconAgent } from './recon-agent.js';
 import { VerifierAgent } from './verifier-agent.js';
 import { DeepAnalyzer } from './deep-analyzer.js';
@@ -395,16 +396,10 @@ export class Orchestrator {
   }
 
   /**
-   * Remove duplicate findings (same file + line + rule).
+   * Remove duplicate findings (same file + line + CWE/rule family — DES-06).
    */
   deduplicate(findings) {
-    const seen = new Set();
-    return findings.filter(f => {
-      const key = `${f.file}:${f.line}:${f.rule}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
+    return deduplicateFindings(findings);
   }
 }
 

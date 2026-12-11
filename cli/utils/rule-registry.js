@@ -4,7 +4,7 @@
  *
  * Why this exists. Measured on 2026-10-02; rule totals re-verified 2026-12-10:
  *
- *   423 pattern rules total — 298 in agent rule tables + 125 in patterns.js
+ *   405 pattern rules total - 298 in agent rule tables + 107 in patterns.js (DES-06: code checks are agent-owned; patterns.js owns secrets only)
  *   100% of them are plain {rule, title, regex, severity, cwe, owasp, …} records
  *   regex construct usage: lookbehind 4, negative lookahead 50,
  *                          named groups / backrefs / unicode properties: 0
@@ -217,7 +217,6 @@ export async function collectPortableRules() {
     const patterns = await import('../utils/patterns.js');
     for (const [name, table] of [
       ['SECRET_PATTERNS', patterns.SECRET_PATTERNS],
-      ['SECURITY_PATTERNS', patterns.SECURITY_PATTERNS],
       ['TEST_FILE_PATTERNS', patterns.TEST_FILE_PATTERNS],
     ]) {
       if (!Array.isArray(table)) continue;

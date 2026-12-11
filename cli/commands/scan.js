@@ -27,8 +27,8 @@ import ora from 'ora';
 import chalk from 'chalk';
 import {
   SECRET_PATTERNS,
-  SECURITY_PATTERNS
 } from '../utils/patterns.js';
+import { getLightweightCodePatterns } from '../utils/lightweight-patterns.js';
 import * as output from '../utils/output.js';
 import { CacheManager } from '../utils/cache-manager.js';
 import { isGitUrl, cloneGitRepo } from '../core/git-clone.js';
@@ -131,7 +131,7 @@ export async function scanCommand(targetPath = '.', options = {}) {
 
   // Load custom patterns from .praxis.json
   const customPatterns = loadCustomPatterns(absolutePath);
-  const allPatterns = [...SECRET_PATTERNS, ...SECURITY_PATTERNS, ...customPatterns];
+  const allPatterns = [...SECRET_PATTERNS, ...getLightweightCodePatterns(), ...customPatterns];
 
   let scanDirs;
   try {

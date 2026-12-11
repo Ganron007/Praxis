@@ -15,7 +15,8 @@ import path from 'path';
 import chalk from 'chalk';
 import { displayPath } from '../core/paths.js';
 import { execFileSync } from 'child_process';
-import { SKIP_DIRS, SKIP_EXTENSIONS, SKIP_FILENAMES, SECRET_PATTERNS, SECURITY_PATTERNS } from '../utils/patterns.js';
+import { SKIP_DIRS, SKIP_EXTENSIONS, SKIP_FILENAMES, SECRET_PATTERNS } from '../utils/patterns.js';
+import { getLightweightCodePatterns } from '../utils/lightweight-patterns.js';
 import { scanFileSecrets, discoverProjectFiles } from '../core/scanner.js';
 import * as output from '../utils/output.js';
 import { ScoringEngine } from '../agents/scoring-engine.js';
@@ -136,7 +137,7 @@ export async function watchCommand(targetPath = '.', options = {}) {
   console.log(chalk.gray('  Press Ctrl+C to stop'));
   console.log();
 
-  const allPatterns = [...SECRET_PATTERNS, ...SECURITY_PATTERNS];
+  const allPatterns = [...SECRET_PATTERNS, ...getLightweightCodePatterns()];
   const skipDirSet = SKIP_DIRS;
   let debounceTimer = null;
   const pendingFiles = new Set();

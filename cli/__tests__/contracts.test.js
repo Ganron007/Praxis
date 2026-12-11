@@ -751,8 +751,9 @@ describe('canonical rule schema (CODE-06)', async () => {
   const { validateRuleRecord, BaseAgent } = await import('../agents/base-agent.js');
   const patterns = await import('../utils/patterns.js');
 
-  it('patterns.js tables are canonical', () => {
-    for (const [name, table] of [['SECRET_PATTERNS', patterns.SECRET_PATTERNS], ['SECURITY_PATTERNS', patterns.SECURITY_PATTERNS]]) {
+  it('patterns.js tables are canonical (DES-06: secrets only, agents own code families)', () => {
+    assert.equal(patterns.SECURITY_PATTERNS, undefined, 'SECURITY_PATTERNS duplicates must stay deleted (DES-06)');
+    for (const [name, table] of [['SECRET_PATTERNS', patterns.SECRET_PATTERNS]]) {
       assert.ok(table.length > 0, `${name} must not be empty`);
       for (const entry of table) {
         assert.doesNotThrow(() => validateRuleRecord(entry, name), `${name}: ${entry.rule}`);
@@ -787,11 +788,11 @@ describe('canonical rule schema (CODE-06)', async () => {
     }
   });
 
-  it('portable export remains 423 valid rules with stable ids', async () => {
+  it('portable export remains 405 valid rules with stable ids (DES-06: agent-owned code families, patterns.js secrets only)', async () => {
     const { collectPortableRules } = await import('../utils/rule-registry.js');
     const { rules, errors } = await collectPortableRules();
     assert.equal(errors.length, 0);
-    assert.equal(rules.length, 423);
+    assert.equal(rules.length, 405);
     assert.ok(rules.some(r => r.id === 'AWS_ACCESS_KEY_ID'), 'patterns.js portable id slug changed');
     assert.ok(rules.every(r => r.id && r.title), 'normalized rule missing id/title');
   });
@@ -841,5 +842,42 @@ describe('canonical categories & standards tags (DES-05)', async () => {
     assert.equal(engine.resolveCategory('legal'), 'config');
     assert.equal(engine.resolveCategory('recon'), null);
     assert.throws(() => engine.resolveCategory('bogus-category'), /Unknown finding category/);
+  });
+});
+
+// =============================================================================
+// Rule-table ownership & merge dedupe (DES-06)
+// =============================================================================
+
+describe('rule ownership & dedupe (DES-06)', async () => {
+  const { deduplicateFindings } = await import('../agents/base-agent.js');
+  const patterns = await import('../utils/patterns.js');
+
+  it('patterns.js owns secrets only; code families live in agent tables', () => {
+    assert.equal(patterns.SECURITY_PATTERNS, undefined);
+    assert.ok(patterns.SECRET_PATTERNS.length > 0);
+  });
+
+  it('lightweight flows compose agent-owned code patterns tagged vulnerability', async () => {
+    const { getLightweightCodePatterns } = await import('../utils/lightweight-patterns.js');
+    const code = getLightweightCodePatterns();
+    assert.ok(code.length > 50, `expected agent code tables, got ${code.length}`);
+    assert.ok(code.every(p => p.category === 'vulnerability'), 'lightweight code patterns must carry the vulnerability category');
+    assert.ok(code.some(p => p.rule === 'XSS_DANGEROUS_HTML'), 'InjectionTester XSS rule missing from lightweight set');
+    assert.ok(code.some(p => p.rule === 'CORS_WILDCARD'), 'ConfigAuditor CORS rule missing from lightweight set');
+  });
+
+  it('deduplicateFindings collapses same file+line+CWE across rule IDs, keeps highest severity', () => {
+    const out = deduplicateFindings([
+      { file: 'a.js', line: 3, rule: 'XSS_INNERHTML', cwe: 'CWE-79', severity: 'medium', confidence: 'high' },
+      { file: 'a.js', line: 3, rule: 'XSS_DANGEROUS_HTML', cwe: 'CWE-79', severity: 'high', confidence: 'high' },
+      { file: 'a.js', line: 3, rule: 'SQL_INJECTION_RAW', cwe: 'CWE-89', severity: 'critical', confidence: 'high' },
+      { file: 'a.js', line: 4, rule: 'XSS_INNERHTML', cwe: 'CWE-79', severity: 'medium', confidence: 'high' },
+      { file: 'b.js', line: 3, rule: 'AWS_SECRET', severity: 'critical', confidence: 'high' },
+      { file: 'b.js', line: 3, rule: 'AWS_SECRET', severity: 'critical', confidence: 'high' },
+    ]);
+    assert.equal(out.length, 4);
+    const line3xss = out.find(f => f.file === 'a.js' && f.line === 3 && f.cwe === 'CWE-79');
+    assert.equal(line3xss.rule, 'XSS_DANGEROUS_HTML', 'highest severity wins the CWE group');
   });
 });
