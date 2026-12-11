@@ -1353,3 +1353,18 @@ describe('single checklist source (DES-09)', async () => {
     });
   });
 });
+
+// =============================================================================
+// AST index default export (CODE-05)
+// =============================================================================
+
+describe('ast index default export (CODE-05)', async () => {
+  it('default export carries every named export (no partial surface)', async () => {
+    const ast = await import('../core/ast/index.js');
+    const named = Object.keys(ast).filter(k => k !== 'default');
+    assert.ok(named.length >= 13, `expected >=13 named exports, got ${named.length}`);
+    for (const key of named) {
+      assert.equal(ast.default[key], ast[key], `default export missing or mismatched: ${key}`);
+    }
+  });
+});

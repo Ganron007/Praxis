@@ -25,8 +25,16 @@ export {
 
 export default {
   ASTParser,
+  Tokenizer,
+  TokenType,
+  NodeType,
   ScopeTree,
+  Scope,
+  ScopeType,
   TaintTracker,
+  UNTRUSTED_SOURCES,
+  SANITIZERS,
   GuardrailDetector,
+  GUARDRAIL_FRAMEWORKS,
   DataflowAnalyzer,
 };
