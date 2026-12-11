@@ -910,7 +910,7 @@ describe('uniform suppression & protected reads (DES-08)', async () => {
       fs.writeFileSync(path.join(dir, 'app.js'), [
         `eval(req.body.code);${ig}`,
         `document.getElementById('x').innerHTML = userInput;${ig}`,
-        `const key = "AKIA1234567890ABCDEF";${ig}`,
+        'const key = "AKIA' + '1234567890ABCDEF";' + ig,
         '',
       ].join('\n'));
       fs.writeFileSync(path.join(dir, 'app.py'), [
@@ -940,6 +940,30 @@ describe('uniform suppression & protected reads (DES-08)', async () => {
       assert.equal(onLine(ignoredFindings, 'app.py', 2), false, 'praxis-ignore must suppress the pickle line');
     } finally {
       for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  it('GitHistoryScanner respects .praxisignore for diff paths', async () => {
+    const { GitHistoryScanner } = await import('../agents/git-history-scanner.js');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-githist-'));
+    try {
+      const git = (...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' });
+      git('init', '-q');
+      git('config', 'user.email', 'test@example.com');
+      git('config', 'user.name', 'Test');
+      const fakeKey = 'AKIA' + '1234567890ABCDEF';
+      fs.writeFileSync(path.join(dir, '.praxisignore'), 'tests/\n');
+      fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+      fs.mkdirSync(path.join(dir, 'tests'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'src', 'app.js'), `const k = "${fakeKey}";\n`);
+      fs.writeFileSync(path.join(dir, 'tests', 'fake.js'), `const k = "${fakeKey}";\n`);
+      git('add', '-A');
+      git('commit', '-qm', 'fixture secrets');
+      const findings = await new GitHistoryScanner().analyze({ rootPath: dir, files: [], recon: {}, options: {} });
+      assert.ok(findings.some(f => String(f.file).replace(/\\/g, '/').endsWith('src/app.js')), 'non-ignored history secret must be found');
+      assert.equal(findings.some(f => String(f.file).replace(/\\/g, '/').includes('/tests/')), false, 'praxisignored history paths must be skipped');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });

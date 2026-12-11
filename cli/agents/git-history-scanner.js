@@ -13,6 +13,7 @@ import path from 'path';
 import { createHash } from 'crypto';
 import { BaseAgent, createFinding } from './base-agent.js';
 import { SECRET_PATTERNS, TEST_FILE_PATTERNS } from '../utils/patterns.js';
+import { isPraxisIgnored } from '../core/scanner.js';
 import { isDocumentedSecretExample } from '../utils/entropy.js';
 
 // Compile a fast combined regex from all secret patterns
@@ -35,6 +36,11 @@ export class GitHistoryScanner extends BaseAgent {
 
     // Check if this is a git repository
     if (!this.isGitRepo(rootPath)) return [];
+
+    // DES-08 follow-up: honor .praxisignore for diff paths, same as the
+    // current-tree scanner — ignored trees (e.g. test fixtures with fake
+    // secrets) must not resurface as history findings.
+    const ignorePatterns = this._loadIgnorePatterns(rootPath);
 
     try {
       // Get recent commits (default: last 50, configurable)
@@ -72,6 +78,7 @@ export class GitHistoryScanner extends BaseAgent {
 
         if (!line.startsWith('+') || line.startsWith('+++')) return;
         if (line.length > 8192) return;
+        if (currentFile && ignorePatterns.length && isPraxisIgnored(path.join(rootPath, currentFile), rootPath, ignorePatterns)) return;
         if (options?.excludeTests && currentFile && TEST_FILE_PATTERNS.some(p => p.test(currentFile))) return;
 
         const addedLine = line.slice(1);
