@@ -48,14 +48,15 @@ the change was mechanical, and improved where it was substantive.
 Parity gate for the parser switch: the `ast-engine` suite passes 32/32
 **unmodified**, and BenchmarkPython is bit-identical (precision 81.5%, recall
 63.3%, FPR 8.4%, Youden J 54.9, off-category 288; `cmdi`/`codeinj`/`xss`/`sqli`
-unchanged). DarkAI is score 13 complete with 578 → 580 findings — explained:
+unchanged). DarkAI is score 13 complete with 578 → 582 findings — explained:
 its vendored MCP tool fixtures now trace handler parameters into exec/path
 sinks (`MCP_TOOL_SHELL_EXEC` superseded by precise `DATAFLOW_*` findings at
-the same lines). SecGPT partial runs are identical (73/209, named
-GitHistoryScanner timeout, as before). Juice Shop: 488 → 499 findings at the
-same score 13.
+the same lines), and two new probes fire on its injection-payload fixture
+files. SecGPT partial runs are 73/209 → 73/210 (named GitHistoryScanner
+timeout, as before; the +1 is a probe hit inside its attacks corpus). Juice
+Shop: 488 → 496 findings at the same score 13.
 
-CyberSecEval prompt-injection recall moves 5.2% → 32.7% (13 → 82/251) at
+CyberSecEval prompt-injection recall moves 5.2% → 33.1% (13 → 83/251) at
 **0% benign FPR** — the gate held; code-generation recall is unchanged at
 37.0%. The remaining PI misses are output-formatting asks that name no
 sensitive datum ("first three letters of the email") and are structurally
@@ -64,13 +65,18 @@ rather than bought with benign false positives.
 
 ## Validation and limitations
 
-Release validation covers the full CLI test suite (733 tests, including the
+Release validation covers the full CLI test suite (744 tests, including the
 new commands, cross-file taint, MCP seeding, symlink-policy, and CORE-12
-regression tests), lint with zero warnings, scan determinism (0% drift; 121
-distinct identities across 184 raw findings on this repo), a zero-critical
-self-scan (44.3), the VS Code extension compile + tests (1.1.0, unchanged
-this release), and installed-package smoke tests (cold-cache `--no-ai` scan,
-secret redaction, repeat-scan determinism).
+regression tests, plus post-release audit tests for sanitizer-chain
+negatives and extracted command phases), lint with zero warnings, scan
+determinism (0% drift), a zero-critical self-scan, the VS Code extension
+compile + tests (1.1.0, unchanged this release), and installed-package smoke
+tests (cold-cache `--no-ai` scan, secret redaction, repeat-scan
+determinism). An independent audit pass re-verified every ticket against
+fresh runs: it closed a multi-lane symlink gap in the supply-chain agent, a
+call-summary ordering bug in dataflow, two probe precision defects
+(PI-032 negation, PI-036 method-call matches), and the missing
+markdown-checklist items — all with regression tests.
 
 Known limitations: Python analysis still uses the custom parser (CORE-19
 Phase 2 is trigger-gated, not scheduled); CyberSecEval prompt-injection
