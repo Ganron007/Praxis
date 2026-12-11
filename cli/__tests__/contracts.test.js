@@ -1368,3 +1368,45 @@ describe('ast index default export (CODE-05)', async () => {
     }
   });
 });
+
+// =============================================================================
+// Hot-path performance (CODE-11)
+// =============================================================================
+
+describe('hot-path performance (CODE-11)', async () => {
+  it('SupplyChainAudit parses the root package.json exactly once per run', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'cli', 'agents', 'supply-chain-agent.js'), 'utf8');
+    const parses = (src.match(/this\.readJson\(pkgPath\)/g) || []).length;
+    assert.equal(parses, 1, `root package.json must be parsed via the single cached loader, found ${parses} direct parses`);
+    assert.ok(src.includes('loadRootPkg'), 'cached loader missing');
+  });
+
+  it('SecurityMemory index stays consistent across suppress/learn/forget/clear', async () => {
+    const { SecurityMemory } = await import('../utils/security-memory.js');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-secmem-'));
+    try {
+      const memory = new SecurityMemory(dir);
+      const finding = { rule: 'PROBE', file: 'src/a.js', line: 3, matched: 'snippet-one', title: 'probe finding', severity: 'high' };
+      memory.suppress(finding, 'confirmed safe');
+      let res = memory.filter([finding]);
+      assert.equal(res.suppressedCount, 1);
+      assert.equal(res.suppressed[0].suppressionReason, 'confirmed safe');
+
+      const key = SecurityMemory.keyOf(finding);
+      assert.equal(memory.forget(key), 1);
+      res = memory.filter([finding]);
+      assert.equal(res.suppressedCount, 0, 'index must invalidate after forget');
+
+      const fp = { ...finding, deepAnalysis: { exploitability: 'false_positive', reasoning: 'unreachable' } };
+      assert.equal(memory.learnFromAnalysis([fp]), 1);
+      res = memory.filter([finding]);
+      assert.equal(res.suppressedCount, 1, 'index must see learnFromAnalysis additions');
+
+      memory.clear();
+      res = memory.filter([finding]);
+      assert.equal(res.suppressedCount, 0, 'index must invalidate after clear');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

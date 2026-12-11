@@ -48,6 +48,7 @@ export class SecurityMemory {
     this.memoryDir  = options.stateDir || path.join(rootPath, MEMORY_DIR);
     this.memoryPath = path.join(this.memoryDir, MEMORY_FILE);
     this._data      = null; // lazy-loaded
+    this._index     = null; // cached key -> entry Map (CODE-11)
   }
 
   // ===========================================================================
@@ -73,7 +74,16 @@ export class SecurityMemory {
     return this._data;
   }
 
+  /** Cached key -> entry index (CODE-11): built once, invalidated on save. */
+  _getIndex() {
+    if (!this._index) {
+      this._index = new Map(this._load().entries.map(e => [e.key, e]));
+    }
+    return this._index;
+  }
+
   _save() {
+    this._index = null; // mutations invalidate the cached lookup map
     try {
       if (!fs.existsSync(this.memoryDir)) {
         fs.mkdirSync(this.memoryDir, { recursive: true });
@@ -182,7 +192,7 @@ export class SecurityMemory {
       return { kept: findings, suppressed: [], suppressedCount: 0 };
     }
 
-    const byKey = new Map(data.entries.map(e => [e.key, e]));
+    const byKey = this._getIndex();
     const kept       = [];
     const suppressed = [];
 

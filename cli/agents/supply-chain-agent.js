@@ -111,9 +111,20 @@ export class SupplyChainAudit extends BaseAgent {
 
     // ── 1. Check package.json ─────────────────────────────────────────────────
     const pkgPath = path.join(rootPath, 'package.json');
+    // CODE-11: parse the root package.json once per run (was re-read and
+    // re-parsed at 7 separate lanes below).
+    let _rootPkgCache;
+    let _rootPkgLoaded = false;
+    const loadRootPkg = () => {
+      if (!_rootPkgLoaded) {
+        _rootPkgLoaded = true;
+        _rootPkgCache = this.readJson(pkgPath);
+      }
+      return _rootPkgCache;
+    };
     if (fs.existsSync(pkgPath)) {
       try {
-        const pkg = this.readJson(pkgPath);
+        const pkg = loadRootPkg();
         const allDeps = {
           ...(pkg.dependencies || {}),
           ...(pkg.devDependencies || {}),
@@ -216,7 +227,7 @@ export class SupplyChainAudit extends BaseAgent {
     // ── 2. Dependency confusion detection ─────────────────────────────────────
     if (fs.existsSync(pkgPath)) {
       try {
-        const pkg = this.readJson(pkgPath);
+        const pkg = loadRootPkg();
         const allDeps = {
           ...(pkg.dependencies || {}),
           ...(pkg.devDependencies || {}),
@@ -352,7 +363,7 @@ export class SupplyChainAudit extends BaseAgent {
     // ── 5. Package behavioral signals (Socket-style) ─────────────────────────
     if (fs.existsSync(pkgPath)) {
       try {
-        const pkg = this.readJson(pkgPath);
+        const pkg = loadRootPkg();
         const allDeps = {
           ...(pkg.dependencies || {}),
           ...(pkg.devDependencies || {}),
@@ -400,7 +411,7 @@ export class SupplyChainAudit extends BaseAgent {
         ).slice(0, 30);
         if (codeFiles.length === 0 && fs.existsSync(pkgPath) && fs.existsSync(path.join(rootPath, 'node_modules'))) {
           try {
-            const rootPkg = this.readJson(pkgPath);
+            const rootPkg = loadRootPkg();
             const depNames = Object.keys({ ...(rootPkg.dependencies || {}), ...(rootPkg.devDependencies || {}) });
             for (const depName of depNames) {
               if (codeFiles.length >= 30) break;
@@ -622,7 +633,7 @@ export class SupplyChainAudit extends BaseAgent {
     // npm packages
     if (fs.existsSync(pkgPath)) {
       try {
-        const pkg = this.readJson(pkgPath);
+        const pkg = loadRootPkg();
         const allDeps = {
           ...(pkg.dependencies || {}),
           ...(pkg.devDependencies || {}),
@@ -705,7 +716,7 @@ export class SupplyChainAudit extends BaseAgent {
     //    Patterns from Axios 1.8.2, LiteLLM 1.82.7, TeamPCP campaign (Mar 2026)
     if (fs.existsSync(path.join(rootPath, 'node_modules'))) {
       try {
-        const pkg = this.readJson(pkgPath);
+        const pkg = loadRootPkg();
         const allDeps = {
           ...(pkg.dependencies || {}),
           ...(pkg.devDependencies || {}),
@@ -835,7 +846,7 @@ export class SupplyChainAudit extends BaseAgent {
     // ── 10. Blockchain C2 indicators (CanisterWorm / ICP) ────────────────────
     if (fs.existsSync(path.join(rootPath, 'node_modules'))) {
       try {
-        const pkg2 = this.readJson(pkgPath);
+        const pkg2 = loadRootPkg();
         const allDeps2 = {
           ...(pkg2.dependencies || {}),
           ...(pkg2.devDependencies || {}),
