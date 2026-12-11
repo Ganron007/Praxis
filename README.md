@@ -30,7 +30,7 @@ praxis --version
 
 Requires Node.js 18 or newer. The npm package is **`praxis-sec`**; it installs the **`praxis`** command. Static scanning needs no account or API key. LLM features require a configured cloud or local provider.
 
-GitHub releases and npm publication are separate. The [1.3.0 release notes](docs/RELEASE-1.3.0.md) describe this release; the npm badge shows the version currently published to npm. To use a GitHub release before npm publication, install its attached package tarball, or check out the tag and run `npm ci` followed by `node cli/bin/praxis.js --version`.
+GitHub releases and npm publication are separate. The [1.4.0 release notes](docs/RELEASE-1.4.0.md) describe this release; the npm badge shows the version currently published to npm. To use a GitHub release before npm publication, install its attached package tarball, or check out the tag and run `npm ci` followed by `node cli/bin/praxis.js --version`.
 
 ## Quick start
 
@@ -119,7 +119,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: Ganron007/Praxis@v1.3.0
+      - uses: Ganron007/Praxis@v1.4.0
         with:
           threshold: '80'
           net-new: 'true'
@@ -147,7 +147,7 @@ The export manifest identifies pattern rules and explains limitations for AST/ta
 ## Documentation
 
 - [Usage guide](docs/USAGE.md): commands, options, configuration, and reports
-- [1.3.0 release notes](docs/RELEASE-1.3.0.md): AI/LLM/ML core alignment, standards depth, and targeted SAST
+- [1.4.0 release notes](docs/RELEASE-1.4.0.md): contract hardening, rule ownership, and detection precision
 - [Release procedure](docs/RELEASING.md): versioning, gates, tags, and npm handoff
 - [Threat intelligence](docs/THREAT_INTEL.md): sources, caching, and freshness
 - [Third-party notices](docs/THIRD_PARTY_NOTICES.md): vendored data attribution
