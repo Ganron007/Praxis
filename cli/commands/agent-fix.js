@@ -12,12 +12,12 @@
  *   6. Logs every change to .praxis/fixes.jsonl
  *
  * USAGE:
- *   praxis agent [path]              Interactive fix loop
- *   praxis agent . --plan-only       Generate plans, never write
- *   praxis agent . --severity high   Only fix high+ severity
- *   praxis agent . --branch fixes    Create a branch, commit per file
- *   praxis agent . --pr              After fixing, push and open a PR
- *   praxis agent . --provider deepseek-flash
+ *   praxis fix [path]                Interactive fix loop
+ *   praxis fix . --plan-only         Generate plans, never write
+ *   praxis fix . --severity high     Only fix high+ severity
+ *   praxis fix . --branch fixes      Create a branch, commit per file
+ *   praxis fix . --pr                After fixing, push and open a PR
+ *   praxis fix . --provider deepseek-flash
  *
  * SAFETY:
  *   - Refuses to operate on a dirty git tree (use --allow-dirty to override)

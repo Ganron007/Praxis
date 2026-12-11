@@ -8,6 +8,7 @@
  * EPSS scoring, and KEV flagging.
  */
 
+import { logSwallowed } from '../core/errors.js';
 import fs from 'fs';
 import path from 'path';
 import { BaseAgent, createFinding } from './base-agent.js';
@@ -209,7 +210,7 @@ export class SupplyChainAudit extends BaseAgent {
           }
         }
 
-      } catch { /* skip parse errors */ }
+      } catch (err) { logSwallowed(err, 'supply-chain:parse'); /* skip parse errors */ }
     }
 
     // ── 2. Dependency confusion detection ─────────────────────────────────────
@@ -288,10 +289,10 @@ export class SupplyChainAudit extends BaseAgent {
                   }));
                 }
               }
-            } catch { /* skip */ }
+            } catch (err) { logSwallowed(err, 'supply-chain:entry'); /* skip */ }
           }
         }
-      } catch { /* skip */ }
+      } catch (err) { logSwallowed(err, 'supply-chain:lockfile'); /* skip */ }
     }
 
     // ── 3. Check lockfile integrity ── ───────────────────────────────────────────
@@ -386,7 +387,7 @@ export class SupplyChainAudit extends BaseAgent {
                   }));
                 }
               }
-            } catch { /* skip */ }
+            } catch (err) { logSwallowed(err, 'supply-chain:entry'); /* skip */ }
           }
         }
 
@@ -414,9 +415,9 @@ export class SupplyChainAudit extends BaseAgent {
                 if (!relEntry.startsWith('..') && !path.isAbsolute(relEntry) && fs.existsSync(entryPath) && path.extname(entryPath) === '.js' && !entryPath.endsWith('.min.js')) {
                   codeFiles.push(entryPath);
                 }
-              } catch { /* skip */ }
+              } catch (err) { logSwallowed(err, 'supply-chain:manifest'); /* skip */ }
             }
-          } catch { /* skip */ }
+          } catch (err) { logSwallowed(err, 'supply-chain:manifest'); /* skip */ }
         }
 
         for (const file of codeFiles) {
@@ -517,7 +518,7 @@ export class SupplyChainAudit extends BaseAgent {
           }
         }
 
-      } catch { /* skip */ }
+      } catch (err) { logSwallowed(err, 'supply-chain:parse'); /* skip */ }
     }
 
     // ── 6. npm token scope in .npmrc ──────────────────────────────────────────
@@ -614,7 +615,7 @@ export class SupplyChainAudit extends BaseAgent {
           if (a.firstPatchedVersion && version && cmpSemver(version, a.firstPatchedVersion) >= 0) continue;
           advisories.push({ source: 'ghsa', ...a });
         }
-      } catch { /* threat-intel optional; ignore */ }
+      } catch (err) { logSwallowed(err, 'supply-chain:ghsa'); /* threat-intel optional; ignore */ }
       return advisories;
     };
 
@@ -647,7 +648,7 @@ export class SupplyChainAudit extends BaseAgent {
             });
           }
         }
-      } catch { /* skip */ }
+      } catch (err) { logSwallowed(err, 'supply-chain:entry'); /* skip */ }
     }
 
     // Python requirements.txt
@@ -823,12 +824,12 @@ export class SupplyChainAudit extends BaseAgent {
                     }));
                   }
                 }
-              } catch { /* skip */ }
+              } catch (err) { logSwallowed(err, 'supply-chain:trojan'); /* skip */ }
             }
 
-          } catch { /* skip */ }
+          } catch (err) { logSwallowed(err, 'supply-chain:trojan'); /* skip */ }
         }
-      } catch { /* skip */ }
+      } catch (err) { logSwallowed(err, 'supply-chain:trojan'); /* skip */ }
     }
 
     // ── 10. Blockchain C2 indicators (CanisterWorm / ICP) ────────────────────
@@ -862,9 +863,9 @@ export class SupplyChainAudit extends BaseAgent {
                 fix: 'Immediately audit or remove this dependency. ICP blockchain packages have no legitimate role in most application dependencies.',
               }));
             }
-          } catch { /* skip */ }
+          } catch (err) { logSwallowed(err, 'supply-chain:entry'); /* skip */ }
         }
-      } catch { /* skip */ }
+      } catch (err) { logSwallowed(err, 'supply-chain:entry'); /* skip */ }
     }
 
     return findings;
@@ -914,7 +915,7 @@ function enrichWithCveSignals(cves) {
         result.maxEpss = epss.score;
         result.maxEpssCve = cve;
       }
-    } catch { /* threat-intel not loaded; ignore */ }
+    } catch (err) { logSwallowed(err, 'supply-chain:epss'); /* threat-intel not loaded; ignore */ }
   }
   return result;
 }

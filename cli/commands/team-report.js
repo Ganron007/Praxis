@@ -7,10 +7,10 @@
  * and renders everything through Praxis's HTML reporter.
  *
  * USAGE:
- *   praxis team-report                     Read from stdin (pipe Hermes output)
- *   praxis team-report output.txt          Read from file
- *   praxis team-report output.txt --html   Save as HTML
- *   praxis team-report output.txt --json   JSON output
+ *   praxis report team                     Read from stdin (pipe Hermes output)
+ *   praxis report team output.txt          Read from file
+ *   praxis report team output.txt --html   Save as HTML
+ *   praxis report team output.txt --json   JSON output
  */
 
 import fs from 'fs';

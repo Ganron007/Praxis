@@ -1022,3 +1022,48 @@ describe('LLM provider contract (DES-04)', async () => {
     assert.ok(calls[0].init.signal instanceof AbortSignal);
   });
 });
+
+// =============================================================================
+// Stale command references (CODE-04)
+// =============================================================================
+
+describe('command references resolve to the registry (CODE-04)', () => {
+  function cliSourceFiles(dir) {
+    const out = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === '__tests__' || entry.name === 'node_modules') continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...cliSourceFiles(full));
+      else if (entry.name.endsWith('.js')) out.push(full);
+    }
+    return out;
+  }
+
+  it('no runtime string references a non-existent command', () => {
+    const binSource = fs.readFileSync(CLI_ENTRY, 'utf8');
+    const registered = new Set(['help']);
+    for (const m of binSource.matchAll(/\.command\('([a-z][a-z-]*)[\s']/g)) registered.add(m[1]);
+    for (const m of binSource.matchAll(/legacy\('([a-z][a-z-]*)[\s']/g)) registered.add(m[1]);
+
+    // Only invocation-shaped lines are checked (usage comments, npx lines,
+    // "Run praxis ..." hints) — English prose mentioning the product is fine.
+    const INVOCATION_RE = /(?:npx\s+praxis-sec\s+|^\s*\*\s+praxis\s+|Run praxis\s+|run:\s+praxis\s+)([a-z][a-z-]*)/gm;
+    const offenders = [];
+    for (const file of cliSourceFiles(path.join(ROOT, 'cli'))) {
+      const src = fs.readFileSync(file, 'utf8');
+      for (const m of src.matchAll(INVOCATION_RE)) {
+        if (!registered.has(m[1])) offenders.push(`${path.relative(ROOT, file)}: "praxis ${m[1]}"`);
+      }
+      for (const banned of ['praxis agent ', 'praxis team-report', 'praxis remediate', 'purge-history', '--offline']) {
+        if (src.includes(banned)) offenders.push(`${path.relative(ROOT, file)}: banned stale reference "${banned.trim()}"`);
+      }
+    }
+    assert.deepEqual(offenders, []);
+  });
+
+  it('env-template --force is a real registered option', () => {
+    const binSource = fs.readFileSync(CLI_ENTRY, 'utf8');
+    const fixBlock = binSource.slice(binSource.indexOf(".command('env-template')"));
+    assert.ok(fixBlock.slice(0, 400).includes("'--force'"), 'fix env-template must register --force (fix.js hint promises it)');
+  });
+});

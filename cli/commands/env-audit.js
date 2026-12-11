@@ -12,8 +12,8 @@
  *   4. Agent configs can't read credential files without restriction
  *
  * USAGE:
- *   praxis env-audit [path]
- *   praxis env-audit . --json
+ *   praxis scan env [path]
+ *   praxis scan env . --json
  *
  * EXIT CODES:
  *   0 — clean

@@ -6,10 +6,10 @@
  * Much faster than a full audit — perfect for pre-commit hooks and PR reviews.
  *
  * USAGE:
- *   praxis diff              Scan uncommitted changes (staged + unstaged)
- *   praxis diff --staged     Scan only staged changes
- *   praxis diff HEAD~3       Scan changes in last 3 commits
- *   praxis diff main         Scan changes since branching from main
+ *   praxis scan changed              Scan uncommitted changes (staged + unstaged)
+ *   praxis scan changed --staged     Scan only staged changes
+ *   praxis scan changed HEAD~3       Scan changes in last 3 commits
+ *   praxis scan changed main         Scan changes since branching from main
  */
 
 import { execFileSync } from 'child_process';

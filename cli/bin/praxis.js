@@ -393,6 +393,7 @@ fix
   .command('env-template')
   .description('Generate a .env.example with placeholder values from found secrets')
   .option('--dry-run', 'Preview without writing')
+  .option('--force', 'Overwrite existing .env.example')
   .action(legacyFixCommand);
 
 // =============================================================================
@@ -882,6 +883,7 @@ legacy('undo [path]', 'Revert the last fix (alias of `fix undo`)', [
 
 legacy('env-template', 'Generate .env.example from found secrets (alias of `fix env-template`)', [
   ['--dry-run', 'Preview without writing'],
+  ['--force', 'Overwrite existing .env.example'],
 ]).action(legacyFixCommand);
 
 legacy('red-team [path]', 'AI/agent risk pack scan (alias of `scan ai`)', [

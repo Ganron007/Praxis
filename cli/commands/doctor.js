@@ -88,7 +88,7 @@ export async function doctorCommand() {
       pass('.praxisignore found');
     }
   } else {
-    info('.praxisignore not found (run: praxis init)');
+    info('.praxisignore not found (run: praxis project init)');
   }
 
   // 6. Cache directory

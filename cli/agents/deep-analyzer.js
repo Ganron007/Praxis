@@ -34,6 +34,7 @@
  *   const enrichedFindings = await analyzer.analyze(findings, context);
  */
 
+import { logSwallowed } from '../core/errors.js';
 import fs from 'fs';
 import path from 'path';
 import { displayPath } from '../core/paths.js';
@@ -315,7 +316,7 @@ export class DeepAnalyzer {
           else uncached.push(f);
         }
         toAnalyze = uncached;
-      } catch { /* cache is best-effort */ }
+      } catch (err) { logSwallowed(err, 'deep-analyzer:cache'); /* cache is best-effort */ }
     }
     this._cachedCount = cachedResults.size;
 
@@ -345,7 +346,7 @@ export class DeepAnalyzer {
           }
         }
         if (Object.keys(entries).length > 0) this._cache.saveLLMClassifications(entries);
-      } catch { /* cache is best-effort */ }
+      } catch (err) { logSwallowed(err, 'deep-analyzer:cache'); /* cache is best-effort */ }
     }
 
     // Attach deep analysis to findings
@@ -531,7 +532,7 @@ export class DeepAnalyzer {
         try {
           const fallbackResult = await this._runSingleTierBatch(batch, context, model);
           for (const [id, analysis] of fallbackResult) results.set(id, analysis);
-        } catch { /* ignore */ }
+        } catch (err) { logSwallowed(err, 'deep-analyzer:tier-fallback'); /* ignore */ }
       }
     }
 
@@ -579,7 +580,7 @@ export class DeepAnalyzer {
         try {
           const fallback = await this._runDeepAnalysis([finding], context, this._isAnthropic ? TIER2_MODEL : null);
           for (const [id, analysis] of fallback) results.set(id, analysis);
-        } catch { /* ignore */ }
+        } catch (err) { logSwallowed(err, 'deep-analyzer:tier-fallback'); /* ignore */ }
       }
     }
 
@@ -663,7 +664,7 @@ export class DeepAnalyzer {
         if (this._playbookContext) {
           parts.push(`Repo playbook:\n${this._playbookContext}`);
         }
-      } catch { /* ignore */ }
+      } catch (err) { logSwallowed(err, 'deep-analyzer:context'); /* ignore */ }
     }
 
     // Single-run recon context
@@ -716,7 +717,7 @@ export class DeepAnalyzer {
         if (details.length > 0) {
           astHeader = `[AST Structural Context]\n${details.map(d => `* ${d}`).join('\n')}\n\n`;
         }
-      } catch { /* AST fallback */ }
+      } catch (err) { logSwallowed(err, 'deep-analyzer:ast-context'); /* AST fallback */ }
 
       let context;
       if (this.largeContext) {
@@ -812,7 +813,7 @@ export class DeepAnalyzer {
             try {
               const candidate = JSON.parse(text.slice(start, i + 1));
               if (Array.isArray(candidate) && candidate.length > 0) return candidate;
-            } catch { /* not valid JSON — keep scanning */ }
+            } catch (err) { logSwallowed(err, 'deep-analyzer:json-scan'); /* not valid JSON — keep scanning */ }
             break;
           }
         }

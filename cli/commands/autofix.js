@@ -12,10 +12,10 @@
  *   - GitHub CLI (`gh`) installed for PR creation, OR GITHUB_TOKEN + repo info
  *
  * USAGE:
- *   npx praxis-sec autofix                        Auto-fix from last report
- *   npx praxis-sec autofix --report report.json   Auto-fix from specific report
- *   npx praxis-sec autofix --dry-run              Preview fixes without applying
- *   npx praxis-sec autofix --severity high        Only fix critical+high findings
+ *   npx praxis-sec fix from-report                        Auto-fix from last report
+ *   npx praxis-sec fix from-report --report report.json   Auto-fix from specific report
+ *   npx praxis-sec fix from-report --dry-run              Preview fixes without applying
+ *   npx praxis-sec fix from-report --severity high        Only fix critical+high findings
  *
  * SAFETY:
  *   - Never auto-commits secrets, config files, or .env

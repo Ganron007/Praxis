@@ -16,7 +16,7 @@
  *
  * RECOMMENDED ORDER:
  *   1. praxis rotate      ← revoke the key so it can't be used
- *   2. praxis remediate   ← fix source code
+ *   2. praxis fix quick   ← fix source code
  *   3. Commit fixed files
  */
 
@@ -731,7 +731,7 @@ export async function rotateCommand(targetPath = '.', options = {}) {
   // ── 5. Final guidance ─────────────────────────────────────────────────────
   console.log();
   console.log(chalk.cyan.bold('  After rotating all keys:'));
-  console.log(chalk.white('  1.') + chalk.gray(' Run praxis remediate . to fix your source code'));
+  console.log(chalk.white('  1.') + chalk.gray(' Run praxis fix quick . to fix your source code'));
   console.log(chalk.white('  2.') + chalk.gray(' Commit the cleaned files'));
   console.log(chalk.white('  3.') + chalk.gray(' Run praxis scan . to confirm nothing was missed'));
   console.log();

@@ -5,7 +5,7 @@
  * Pure functions that transform a source line to fix a security issue.
  * Each rule maps to a finding rule name from the agents.
  *
- * Used by `praxis remediate --all` to auto-fix agent-detected issues
+ * Used by `praxis fix quick --all` to auto-fix agent-detected issues
  * beyond just secrets.
  */
 

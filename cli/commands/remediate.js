@@ -9,10 +9,10 @@
  *   4. Updating .env.example with safe placeholders
  *
  * USAGE:
- *   praxis remediate .              Interactive — shows diff, confirms per file
- *   praxis remediate . --dry-run    Preview only, writes nothing
- *   praxis remediate . --yes        Apply all without prompting (CI use)
- *   praxis remediate . --stage      Also run git add on modified files
+ *   praxis fix quick .              Interactive — shows diff, confirms per file
+ *   praxis fix quick . --dry-run    Preview only, writes nothing
+ *   praxis fix quick . --yes        Apply all without prompting (CI use)
+ *   praxis fix quick . --stage      Also run git add on modified files
  *
  * SAFETY GUARANTEES:
  *   - Dry-run by default shows full diff before any write
@@ -26,7 +26,7 @@
  *
  * RECOMMENDED ORDER:
  *   1. praxis rotate   — revoke the exposed key first
- *   2. praxis remediate — fix source code
+ *   2. praxis fix quick — fix source code
  *   3. Use git filter-repo if secrets were committed to git history
  */
 
