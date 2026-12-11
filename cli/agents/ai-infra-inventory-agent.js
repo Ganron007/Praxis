@@ -27,7 +27,6 @@
  * runtimes) escalate to HIGH.
  */
 
-import fs from 'fs';
 import path from 'path';
 import { BaseAgent, createFinding, ruleTableLineMask } from './base-agent.js';
 import { loadThreatPackState, compileSafeProbeRegex } from '../utils/threatpack-loader.js';
@@ -163,9 +162,7 @@ export class AiInfraInventoryAgent extends BaseAgent {
     const { files = [], rootPath } = context;
     const findings = [];
 
-    const read = (f) => {
-      try { return fs.readFileSync(f, 'utf8'); } catch { return ''; }
-    };
+    const read = (f) => this.readFile(f) ?? '';
 
     const tp = loadThreatPackState();
     const gatewayChecks = (tp.gateways || [])

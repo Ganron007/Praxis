@@ -249,7 +249,9 @@ export class AgenticSupplyChainAgent extends BaseAgent {
       const p = path.join(rootPath, vercelConfig);
       if (!fs.existsSync(p)) continue;
       try {
-        const cfg = JSON.parse(fs.readFileSync(p, 'utf-8'));
+        const raw = this.readFile(p);
+        if (raw === null) continue;
+        const cfg = JSON.parse(raw);
         this._auditVercelIntegrations(p, cfg, findings);
       } catch { /* skip parse errors */ }
     }

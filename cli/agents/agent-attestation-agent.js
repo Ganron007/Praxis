@@ -19,7 +19,6 @@
  *   - Any file declaring agent versions, integrity hashes, or provenance
  */
 
-import fs from 'fs';
 import path from 'path';
 import { BaseAgent, createFinding } from './base-agent.js';
 
@@ -275,12 +274,8 @@ export class AgentAttestationAgent extends BaseAgent {
 
       if (!isManifest && !isPackageJson && !isSourceWithLoad) continue;
 
-      let content;
-      try {
-        content = fs.readFileSync(file, 'utf-8');
-      } catch {
-        continue;
-      }
+      const content = this.readFile(file);
+      if (content === null) continue;
 
       // Skip huge source files that are unlikely to contain manifest loading
       if (isSourceWithLoad && content.length > 200_000) continue;

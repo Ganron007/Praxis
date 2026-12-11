@@ -19,6 +19,7 @@ import fs from 'fs';
 import path from 'path';
 import fg from '../core/glob.js';
 import { SKIP_DIRS, SKIP_EXTENSIONS, SKIP_FILENAMES, TEST_FILE_PATTERNS, MAX_FILE_SIZE, MAX_SCAN_FILES, loadGitignorePatterns } from '../utils/patterns.js';
+import { isPraxisIgnored } from '../core/scanner.js';
 
 // =============================================================================
 // RULE-TABLE SUPPRESSION
@@ -361,14 +362,37 @@ export class BaseAgent {
   }
 
   /**
-   * Read a file safely, returning null on failure.
+   * Read a file safely, returning null on failure or when the file exceeds
+   * MAX_FILE_SIZE (DES-08: same size protection as discoverFiles).
    */
   readFile(filePath) {
     try {
+      if (fs.statSync(filePath).size > MAX_FILE_SIZE) return null;
       return fs.readFileSync(filePath, 'utf-8');
     } catch {
       return null;
     }
+  }
+
+  /**
+   * Apply the uniform discovery protections to a caller-globbed file list
+   * (DES-08): refuse symlinks, cap file size, honor .praxisignore. Agents
+   * with their own glob discovery (agent-config surfaces, endpoint configs)
+   * route results through here instead of scanning raw glob output.
+   */
+  filterProtectedFiles(files, rootPath) {
+    const ignorePatterns = this._loadIgnorePatterns(rootPath);
+    return files.filter(file => {
+      try {
+        const lst = fs.lstatSync(file);
+        if (lst.isSymbolicLink()) return false;
+        if (fs.statSync(file).size > MAX_FILE_SIZE) return false;
+      } catch {
+        return false;
+      }
+      if (ignorePatterns.length && isPraxisIgnored(file, rootPath, ignorePatterns)) return false;
+      return true;
+    });
   }
 
   /**

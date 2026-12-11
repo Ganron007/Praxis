@@ -149,16 +149,16 @@ export class EndpointAgentAbuseAgent extends BaseAgent {
 
     const opts = { cwd: rootPath, absolute: true, dot: true, onlyFiles: true };
 
-    const hookFiles = await fg(HOOK_CONFIG_GLOBS, opts).catch(() => []);
+    const hookFiles = this.filterProtectedFiles(await fg(HOOK_CONFIG_GLOBS, opts).catch(() => []), rootPath);
     for (const f of hookFiles) findings.push(...this._scanHookConfig(f));
 
-    const mcpFiles = await fg(MCP_CONFIG_GLOBS, opts).catch(() => []);
+    const mcpFiles = this.filterProtectedFiles(await fg(MCP_CONFIG_GLOBS, opts).catch(() => []), rootPath);
     for (const f of mcpFiles) findings.push(...this._scanMcpEnvExpansion(f));
 
     const pkgPath = path.join(rootPath, 'package.json');
     if (fs.existsSync(pkgPath)) findings.push(...this._scanPackageLifecycle(pkgPath));
 
-    const scriptFiles = await fg(SCRIPT_GLOBS, opts).catch(() => []);
+    const scriptFiles = this.filterProtectedFiles(await fg(SCRIPT_GLOBS, opts).catch(() => []), rootPath);
     for (const f of scriptFiles) findings.push(...this._scanScriptsForPermissiveAgent(f));
 
     const tp = loadThreatPackState();
@@ -179,7 +179,7 @@ export class EndpointAgentAbuseAgent extends BaseAgent {
       })
       .filter(Boolean);
 
-    const envFiles = await fg(ENV_FILE_GLOBS, opts).catch(() => []);
+    const envFiles = this.filterProtectedFiles(await fg(ENV_FILE_GLOBS, opts).catch(() => []), rootPath);
     for (const f of [...envFiles, ...scriptFiles]) findings.push(...this._scanEnvOverrides(f, extraGateways));
 
     if (extraEaaRules.length > 0) {
@@ -187,7 +187,7 @@ export class EndpointAgentAbuseAgent extends BaseAgent {
       for (const f of scanPool) findings.push(...this._scanExtraEaaRules(f, extraEaaRules));
     }
 
-    const stateFiles = await fg(AGENT_STATE_GLOBS, opts).catch(() => []);
+    const stateFiles = this.filterProtectedFiles(await fg(AGENT_STATE_GLOBS, opts).catch(() => []), rootPath);
     for (const f of stateFiles) findings.push(...this._scanCommittedState(f, rootPath));
 
     return this._stampEaaTechniques(findings);
@@ -199,7 +199,7 @@ export class EndpointAgentAbuseAgent extends BaseAgent {
     const findings = [];
     let settings;
     try {
-      settings = JSON.parse(fs.readFileSync(file, 'utf-8'));
+      settings = JSON.parse(this.readFile(file));
     } catch {
       return findings;
     }
@@ -248,7 +248,8 @@ export class EndpointAgentAbuseAgent extends BaseAgent {
     const findings = [];
     let content;
     try {
-      content = fs.readFileSync(file, 'utf-8');
+      content = this.readFile(file);
+      if (content === null) return findings;
       JSON.parse(content); // only well-formed config
     } catch {
       return findings;
@@ -285,7 +286,7 @@ export class EndpointAgentAbuseAgent extends BaseAgent {
     const findings = [];
     let pkg;
     try {
-      pkg = JSON.parse(fs.readFileSync(file, 'utf-8'));
+      pkg = JSON.parse(this.readFile(file));
     } catch {
       return findings;
     }
@@ -316,7 +317,8 @@ export class EndpointAgentAbuseAgent extends BaseAgent {
     const findings = [];
     let content;
     try {
-      content = fs.readFileSync(file, 'utf-8');
+      content = this.readFile(file);
+      if (content === null) return findings;
     } catch {
       return findings;
     }
@@ -348,7 +350,8 @@ export class EndpointAgentAbuseAgent extends BaseAgent {
     const findings = [];
     let content;
     try {
-      content = fs.readFileSync(file, 'utf-8');
+      content = this.readFile(file);
+      if (content === null) return findings;
     } catch {
       return findings;
     }
@@ -427,7 +430,8 @@ export class EndpointAgentAbuseAgent extends BaseAgent {
     const findings = [];
     let content;
     try {
-      content = fs.readFileSync(file, 'utf-8');
+      content = this.readFile(file);
+      if (content === null) return findings;
     } catch {
       return findings;
     }
@@ -470,7 +474,8 @@ export class EndpointAgentAbuseAgent extends BaseAgent {
 
     let content;
     try {
-      content = fs.readFileSync(file, 'utf-8');
+      content = this.readFile(file);
+      if (content === null) return findings;
     } catch {
       return findings;
     }

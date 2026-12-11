@@ -881,3 +881,65 @@ describe('rule ownership & dedupe (DES-06)', async () => {
     assert.equal(line3xss.rule, 'XSS_DANGEROUS_HTML', 'highest severity wins the CWE group');
   });
 });
+
+// =============================================================================
+// Uniform BaseAgent I/O protections (DES-08)
+// =============================================================================
+
+describe('uniform suppression & protected reads (DES-08)', async () => {
+  it('converted agents contain no raw fs.readFileSync bypasses', () => {
+    const converted = [
+      'endpoint-agent-abuse-agent.js',
+      'ai-infra-inventory-agent.js',
+      'agent-telemetry-agent.js',
+      'agent-attestation-agent.js',
+      'agentic-supply-chain-agent.js',
+    ];
+    for (const f of converted) {
+      const src = fs.readFileSync(path.join(ROOT, 'cli', 'agents', f), 'utf8');
+      assert.ok(!src.includes('readFileSync'), `${f} still bypasses BaseAgent.readFile`);
+    }
+  });
+
+  it('praxis-ignore trailing comments suppress trigger lines across the full scan', () => {
+    const mkFixture = (ignored) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-des08-'));
+      const ig = ignored ? ' // praxis-ignore' : '';
+      const igPy = ignored ? ' # praxis-ignore' : '';
+      fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'des08-fixture', version: '1.0.0' }));
+      fs.writeFileSync(path.join(dir, 'app.js'), [
+        `eval(req.body.code);${ig}`,
+        `document.getElementById('x').innerHTML = userInput;${ig}`,
+        `const key = "AKIA1234567890ABCDEF";${ig}`,
+        '',
+      ].join('\n'));
+      fs.writeFileSync(path.join(dir, 'app.py'), [
+        'import pickle',
+        `data = pickle.loads(payload)${igPy}`,
+        '',
+      ].join('\n'));
+      return dir;
+    };
+
+    const dirs = [];
+    try {
+      const plainDir = mkFixture(false); dirs.push(plainDir);
+      const ignoredDir = mkFixture(true); dirs.push(ignoredDir);
+
+      const plain = runCliJson(['scan', plainDir, '--no-ai', '--no-deps', '--json']).parsed;
+      const plainFindings = plain.findings || [];
+      const onLine = (fsArr, file, line) => fsArr.some(f => String(f.file).replace(/\\/g, '/').endsWith(file) && f.line === line);
+      assert.ok(onLine(plainFindings, 'app.js', 1), 'fixture must trigger the eval finding without suppression');
+      assert.ok(onLine(plainFindings, 'app.js', 3), 'fixture must trigger the secret finding without suppression');
+
+      const ignored = runCliJson(['scan', ignoredDir, '--no-ai', '--no-deps', '--json']).parsed;
+      const ignoredFindings = ignored.findings || [];
+      assert.equal(onLine(ignoredFindings, 'app.js', 1), false, 'praxis-ignore must suppress the eval line');
+      assert.equal(onLine(ignoredFindings, 'app.js', 2), false, 'praxis-ignore must suppress the innerHTML line');
+      assert.equal(onLine(ignoredFindings, 'app.js', 3), false, 'praxis-ignore must suppress the secret line');
+      assert.equal(onLine(ignoredFindings, 'app.py', 2), false, 'praxis-ignore must suppress the pickle line');
+    } finally {
+      for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
+    }
+  });
+});

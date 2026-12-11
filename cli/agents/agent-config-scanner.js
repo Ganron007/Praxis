@@ -341,7 +341,7 @@ export class AgentConfigScanner extends BaseAgent {
       const globbed = await fg(AGENT_RULES_GLOBS, {
         cwd: rootPath, absolute: true, dot: true,
       });
-      rulesFiles.push(...globbed);
+      rulesFiles.push(...this.filterProtectedFiles(globbed, rootPath));
     } catch { /* skip */ }
 
     // ── OpenClaw files ──────────────────────────────────────────────────────
@@ -353,7 +353,7 @@ export class AgentConfigScanner extends BaseAgent {
       const globbed = await fg(OPENCLAW_GLOBS, {
         cwd: rootPath, absolute: true, dot: true,
       });
-      openclawFiles.push(...globbed);
+      openclawFiles.push(...this.filterProtectedFiles(globbed, rootPath));
     } catch { /* skip */ }
 
     // ── Claude settings (project + shadow) ──────────────────────────────────
@@ -373,7 +373,7 @@ export class AgentConfigScanner extends BaseAgent {
       const globbed = await fg(MEMORY_GLOBS, {
         cwd: rootPath, absolute: true, dot: true,
       });
-      memoryFiles.push(...globbed);
+      memoryFiles.push(...this.filterProtectedFiles(globbed, rootPath));
     } catch { /* skip */ }
 
     // ── openclaude profile files ─────────────────────────────────────────────

@@ -22,7 +22,6 @@
  * surface them as generic evidence.
  */
 
-import fs from 'fs';
 import path from 'path';
 import { BaseAgent, createFinding, ruleTableLineMask } from './base-agent.js';
 import { isDocumentedSecretExample } from '../utils/entropy.js';
@@ -273,12 +272,7 @@ export class AgentTelemetryAgent extends BaseAgent {
         continue;
       }
 
-      let content = '';
-      try {
-        content = fs.readFileSync(filePath, 'utf8');
-      } catch {
-        continue;
-      }
+      const content = this.readFile(filePath);
       if (!content) continue;
 
       const lines = content.split(/\r?\n/);
