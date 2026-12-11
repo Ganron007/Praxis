@@ -468,12 +468,11 @@ export class DeepAnalyzer {
       const prompt = `Triage these ${items.length} security findings. For each, decide: "skip" (obvious false-positive), "review" (needs deeper analysis), or "escalate" (confirmed critical, clear user-input-to-dangerous-sink path).\n\nFindings:\n${JSON.stringify(items, null, 2)}`;
 
       try {
-        const result = await this.provider.completeWithTools(
+        const result = await this.provider.completeStructured(
           TRIAGE_SYSTEM,
           prompt,
-          'triage_findings',
           TRIAGE_SCHEMA,
-          { maxTokens: 1024, ...(model ? { model } : {}) }
+          { maxTokens: 1024, toolName: 'triage_findings', ...(model ? { model } : {}) }
         );
 
         this._trackCost(prompt.length, JSON.stringify(result || '').length);
@@ -514,12 +513,11 @@ export class DeepAnalyzer {
       const prompt = `Analyze these ${items.length} security findings for taint reachability and exploitability.${projectContext}\n\nFindings:\n${JSON.stringify(items, null, 2)}`;
 
       try {
-        const result = await this.provider.completeWithTools(
+        const result = await this.provider.completeStructured(
           DEEP_SYSTEM,
           prompt,
-          'report_analysis',
           DEEP_ANALYSIS_SCHEMA,
-          { maxTokens: 1500, ...(model ? { model } : {}) }
+          { maxTokens: 1500, toolName: 'report_analysis', ...(model ? { model } : {}) }
         );
 
         this._trackCost(prompt.length, JSON.stringify(result || '').length);
@@ -563,12 +561,11 @@ export class DeepAnalyzer {
       const prompt = `Perform full exploit-chain analysis on this security finding.\n\nFinding:\n${JSON.stringify(item, null, 2)}`;
 
       try {
-        const result = await this.provider.completeWithTools(
+        const result = await this.provider.completeStructured(
           EXPLOIT_SYSTEM,
           prompt,
-          'report_exploit_chain',
           EXPLOIT_SCHEMA,
-          { maxTokens: 2048, ...(model ? { model } : {}) }
+          { maxTokens: 2048, toolName: 'report_exploit_chain', ...(model ? { model } : {}) }
         );
 
         this._trackCost(prompt.length, JSON.stringify(result || '').length);

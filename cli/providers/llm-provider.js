@@ -51,6 +51,39 @@ class BaseLLMProvider {
     throw new Error(`${this.name}.complete() not implemented`);
   }
 
+  /** Whether this provider guarantees schema-shaped structured output. */
+  get supportsStructuredOutput() { return false; }
+
+  /**
+   * Complete with JSON matching `schema` (DES-04 unified contract).
+   * Providers with native structured output (Anthropic tool-use,
+   * OpenAI-compatible function calling on supported models) delegate to
+   * completeWithTools; everyone else falls back to a jsonMode completion
+   * parsed and required-key-validated here.
+   *
+   * @returns {Promise<object|null>} parsed object, or null on parse/validation failure
+   */
+  async completeStructured(systemPrompt, userPrompt, schema, options = {}) {
+    if (this.supportsStructuredOutput && typeof this.completeWithTools === 'function') {
+      return this.completeWithTools(systemPrompt, userPrompt, options.toolName || 'structured_output', schema, options);
+    }
+    const schemaText = schema ? `\n\nRespond with JSON matching this schema:\n${JSON.stringify(schema)}` : '';
+    const text = await this.complete(`${systemPrompt}${schemaText}`, userPrompt, { ...options, jsonMode: true });
+    const cleaned = String(text || '').replace(/^```(?:json)?\s*/i, '').replace(/\s*```\s*$/i, '').trim();
+    let parsed;
+    try {
+      parsed = JSON.parse(cleaned);
+    } catch {
+      return null;
+    }
+    if (schema?.required?.length && parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      for (const key of schema.required) {
+        if (!(key in parsed)) return null;
+      }
+    }
+    return parsed;
+  }
+
   /**
    * Stream a completion as an async iterable of text chunks.
    * Default implementation falls back to complete() and yields the whole
@@ -69,7 +102,7 @@ class BaseLLMProvider {
     const response = await this.complete(
       'You are a security expert. Respond with JSON only, no markdown.',
       prompt,
-      { maxTokens: 4096, think: this.think, thinkLevel: this.thinkLevel }
+      { maxTokens: 4096, jsonMode: true, think: this.think, thinkLevel: this.thinkLevel }
     );
     return this.parseJSON(response);
   }
@@ -280,6 +313,7 @@ class OpenAIProvider extends BaseLLMProvider {
         'Accept':        'text/event-stream',
       },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(options.timeoutMs ?? 60_000),
     });
 
     if (!response.ok) {
@@ -330,7 +364,8 @@ class GoogleProvider extends BaseLLMProvider {
 
   async complete(systemPrompt, userPrompt, options = {}) {
     const model = options.model || this.model;
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+    const apiBase = (this.baseUrl || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/+$/, '');
+    const url = `${apiBase}/models/${model}:generateContent`;
     const generationConfig = { maxOutputTokens: options.maxTokens || 2048 };
     if (options.jsonMode) generationConfig.responseMimeType = 'application/json';
 
@@ -452,6 +487,7 @@ class GemmaProvider extends OllamaProvider {
           { role: 'user',   content: prompt },
         ],
       }),
+      signal: AbortSignal.timeout(60_000),
     });
 
     if (!response.ok) {

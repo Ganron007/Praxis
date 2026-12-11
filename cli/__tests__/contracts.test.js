@@ -943,3 +943,82 @@ describe('uniform suppression & protected reads (DES-08)', async () => {
     }
   });
 });
+
+// =============================================================================
+// LLM provider contract matrix (DES-04)
+// =============================================================================
+
+describe('LLM provider contract (DES-04)', async () => {
+  const { createProvider } = await import('../providers/llm-provider.js');
+  const realFetch = globalThis.fetch;
+  let calls = [];
+
+  function mockFetch(handler) {
+    calls = [];
+    globalThis.fetch = async (url, init) => {
+      calls.push({ url: String(url), init });
+      return handler(String(url), init || {});
+    };
+  }
+  function restoreFetch() { globalThis.fetch = realFetch; }
+  const jsonRes = (body) => ({ ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) });
+  const sentBody = (i = 0) => JSON.parse(calls[i].init.body);
+
+  after(restoreFetch);
+
+  it('anthropic: complete honors model override + timeout signal; structured delegates to tool-use', async () => {
+    const provider = createProvider('anthropic', 'test-key', { model: 'claude-test' });
+    assert.equal(provider.supportsStructuredOutput, true);
+    mockFetch(() => jsonRes({ content: [{ type: 'text', text: 'hello' }] }));
+    assert.equal(await provider.complete('sys', 'user'), 'hello');
+    assert.equal(sentBody().model, 'claude-test');
+    assert.ok(calls[0].init.signal instanceof AbortSignal, 'complete must pass an abort signal');
+
+    mockFetch(() => jsonRes({ content: [{ type: 'tool_use', input: { results: [1, 2] } }] }));
+    const structured = await provider.completeStructured('sys', 'user', { type: 'object', properties: { results: { type: 'array' } } }, { toolName: 'triage_findings' });
+    assert.deepEqual(structured, { results: [1, 2] });
+    assert.equal(sentBody().tools[0].name, 'triage_findings');
+  });
+
+  it('openai: jsonMode sets response_format; structured falls back to parsed JSON with required-key validation', async () => {
+    const provider = createProvider('openai', 'test-key');
+    assert.equal(provider.supportsStructuredOutput, false);
+    mockFetch(() => jsonRes({ choices: [{ message: { content: '{"ok":true}' } }] }));
+    assert.equal(await provider.complete('sys', 'user', { jsonMode: true }), '{"ok":true}');
+    assert.deepEqual(sentBody().response_format, { type: 'json_object' });
+    assert.ok(calls[0].init.signal instanceof AbortSignal);
+
+    const schema = { type: 'object', required: ['ok', 'detail'] };
+    mockFetch(() => jsonRes({ choices: [{ message: { content: '{"ok":true}' } }] }));
+    assert.equal(await provider.completeStructured('sys', 'user', schema), null, 'missing required key must fail validation');
+    mockFetch(() => jsonRes({ choices: [{ message: { content: '{"ok":true,"detail":"x"}' } }] }));
+    assert.deepEqual(await provider.completeStructured('sys', 'user', schema), { ok: true, detail: 'x' });
+  });
+
+  it('google: baseUrl override honored, jsonMode sets responseMimeType, timeout signal present', async () => {
+    const provider = createProvider('google', 'test-key', { baseUrl: 'https://example.test/v1beta' });
+    mockFetch(() => jsonRes({ candidates: [{ content: { parts: [{ text: 'hi' }] } }] }));
+    assert.equal(await provider.complete('sys', 'user', { jsonMode: true, model: 'gemini-test' }), 'hi');
+    assert.ok(calls[0].url.startsWith('https://example.test/v1beta/models/gemini-test:generateContent'), calls[0].url);
+    assert.equal(sentBody().generationConfig.responseMimeType, 'application/json');
+    assert.ok(calls[0].init.signal instanceof AbortSignal);
+  });
+
+  it('ollama: jsonMode sets format json; structured fallback parses text', async () => {
+    const provider = createProvider('ollama', null);
+    mockFetch(() => jsonRes({ message: { content: '{"a":1}' } }));
+    assert.equal(await provider.complete('sys', 'user', { jsonMode: true }), '{"a":1}');
+    assert.equal(sentBody().format, 'json');
+    assert.deepEqual(await provider.completeStructured('sys', 'user', { type: 'object', required: ['a'] }), { a: 1 });
+  });
+
+  it('deepseek preset: structured output delegates to function calling', async () => {
+    const provider = createProvider('deepseek', 'test-key');
+    assert.equal(provider.supportsStructuredOutput, true);
+    mockFetch(() => jsonRes({ choices: [{ message: { tool_calls: [{ function: { arguments: '{"results":[]}' } }] } }] }));
+    const out = await provider.completeStructured('sys', 'user', { type: 'object', properties: { results: { type: 'array' } } }, { toolName: 'triage_findings' });
+    assert.deepEqual(out, { results: [] });
+    assert.equal(sentBody().tools[0].function.name, 'triage_findings');
+    assert.ok(calls[0].init.signal instanceof AbortSignal);
+  });
+});
