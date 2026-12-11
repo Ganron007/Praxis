@@ -2,11 +2,13 @@
 
 Use this checklist to plan release verification. The checks are starting points; their effort and required evidence depend on the application.
 
+> Canonical item titles come from `cli/utils/checklist-data.js` (DES-09) — keep the headings below in sync with it.
+
 ---
 
 ## The Checklist
 
-### 1. [ ] No Exposed .git Folder
+### 1. [ ] No exposed .git folder
 **Risk:** Attackers can download your entire codebase, including commit history with old secrets.
 
 **How to check:**
@@ -21,7 +23,7 @@ Inspect the response body: a 200 response alone may be a generic application pag
 
 ---
 
-### 2. [ ] Debug Mode Disabled
+### 2. [ ] Debug mode disabled
 **Risk:** Debug mode exposes stack traces, environment variables, and internal paths.
 
 **How to check:**
@@ -34,7 +36,7 @@ Inspect the response body: a 200 response alone may be a generic application pag
 
 ---
 
-### 3. [ ] Database RLS/Security Rules Enabled
+### 3. [ ] Database RLS/Security rules enabled
 **Risk:** Without row-level security, any authenticated user can read/write any data.
 
 **How to check:**
@@ -45,7 +47,7 @@ Inspect the response body: a 200 response alone may be a generic application pag
 
 ---
 
-### 4. [ ] No Hardcoded API Keys in Frontend Code
+### 4. [ ] No hardcoded API keys in frontend
 **Risk:** Anyone can view your frontend source and steal your keys.
 
 **How to check:**
@@ -62,7 +64,7 @@ grep -r "api_key" ./src
 
 ---
 
-### 5. [ ] HTTPS Enforced
+### 5. [ ] HTTPS enforced
 **Risk:** HTTP traffic can be intercepted and modified (man-in-the-middle attacks).
 
 **How to check:**
@@ -75,7 +77,7 @@ grep -r "api_key" ./src
 
 ---
 
-### 6. [ ] Security Headers Configured
+### 6. [ ] Security headers configured
 **Risk:** Missing headers enable clickjacking, XSS, and data sniffing attacks.
 
 **How to check:**
@@ -90,7 +92,7 @@ Key headers to set:
 
 ---
 
-### 7. [ ] Rate Limiting on Auth Endpoints
+### 7. [ ] Rate limiting on auth endpoints
 **Risk:** Without rate limiting, attackers can brute-force passwords or spam your API.
 
 **How to check:**
@@ -102,7 +104,7 @@ Try hitting your login endpoint 100 times quickly. Does it block you?
 
 ---
 
-### 8. [ ] No Sensitive Data in URLs
+### 8. [ ] No sensitive data in URLs
 **Risk:** URLs are logged by servers, browsers, and proxies. Tokens in URLs get leaked.
 
 **How to check:**
@@ -115,7 +117,7 @@ Search your codebase for query parameters like:
 
 ---
 
-### 9. [ ] Error Messages Don't Leak Info
+### 9. [ ] Error messages don't leak info
 **Risk:** Detailed errors help attackers understand your system.
 
 **How to check:**
@@ -128,7 +130,7 @@ Search your codebase for query parameters like:
 
 ---
 
-### 10. [ ] Admin Routes Protected
+### 10. [ ] Admin routes protected
 **Risk:** Exposed admin panels are #1 target for attackers.
 
 **How to check:**

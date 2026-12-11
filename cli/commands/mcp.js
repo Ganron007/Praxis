@@ -57,6 +57,7 @@ import { autoDetectProvider } from '../providers/llm-provider.js';
 import { DeepAnalyzer } from '../agents/deep-analyzer.js';
 import { ASTParser, ScopeTree, TaintTracker } from '../core/ast/index.js';
 import { AUTOFIX_RULES, findAutofixRule } from '../utils/autofix-rules.js';
+import { LAUNCH_DAY_CHECKLIST, MCP_CHECKLIST_IDS } from '../utils/checklist-data.js';
 
 // =============================================================================
 // MCP TOOL DEFINITIONS
@@ -226,24 +227,15 @@ async function scanSecrets({ path: targetPath, includeTests = false }) {
 }
 
 function getChecklist() {
+  // Canonical source: cli/utils/checklist-data.js (DES-09). MCP emits its
+  // historical 14-item shape/order from the shared records.
+  const byId = new Map(LAUNCH_DAY_CHECKLIST.map(i => [i.id, i]));
   return {
     title: 'Praxis Launch-Day Security Checklist',
-    items: [
-      { id: 1, category: 'Secrets', check: 'No API keys hardcoded in source code', command: 'npx praxis-sec scan .' },
-      { id: 2, category: 'Secrets', check: '.env file is in .gitignore', command: null },
-      { id: 3, category: 'Secrets', check: '.env.example exists with placeholder values', command: 'npx praxis-sec fix' },
-      { id: 4, category: 'Database', check: 'Row Level Security (RLS) enabled on all Supabase tables', command: null },
-      { id: 5, category: 'Database', check: 'Service role key is server-side only (never in frontend)', command: null },
-      { id: 6, category: 'Auth', check: 'Authentication required on all sensitive API routes', command: null },
-      { id: 7, category: 'Auth', check: 'JWT tokens expire within 24 hours', command: null },
-      { id: 8, category: 'Headers', check: 'Security headers configured (CSP, X-Frame-Options, HSTS)', command: 'npx praxis-sec init --headers' },
-      { id: 9, category: 'API', check: 'Rate limiting implemented on auth and AI endpoints', command: null },
-      { id: 10, category: 'API', check: 'Input validation on all API endpoints', command: null },
-      { id: 11, category: 'AI', check: 'Token limits set on all LLM API calls', command: null },
-      { id: 12, category: 'AI', check: 'Budget caps configured in AI provider dashboard', command: null },
-      { id: 13, category: 'CI/CD', check: 'praxis scan runs in CI pipeline', command: null },
-      { id: 14, category: 'CI/CD', check: 'Pre-push hook installed', command: 'npx praxis-sec guard' },
-    ],
+    items: MCP_CHECKLIST_IDS.map((id, idx) => {
+      const item = byId.get(id);
+      return { id: idx + 1, category: item.category, check: item.mcpCheck || item.check, command: item.command };
+    }),
   };
 }
 

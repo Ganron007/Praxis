@@ -1288,3 +1288,68 @@ describe('off-category tightening (QUAL-02)', async () => {
     }
   });
 });
+
+// =============================================================================
+// Single checklist source (DES-09)
+// =============================================================================
+
+describe('single checklist source (DES-09)', async () => {
+  const { LAUNCH_DAY_CHECKLIST, COMMAND_CHECKLIST, MCP_CHECKLIST_IDS } = await import('../utils/checklist-data.js');
+
+  it('canonical module is well-formed with unique ids', () => {
+    assert.equal(COMMAND_CHECKLIST.length, 10);
+    const ids = LAUNCH_DAY_CHECKLIST.map(i => i.id);
+    assert.equal(new Set(ids).size, ids.length, 'checklist ids must be unique');
+    for (const item of LAUNCH_DAY_CHECKLIST) {
+      assert.ok(item.title && item.check && item.risk && item.fix, `${item.id} missing core fields`);
+    }
+  });
+
+  it('shipped markdown core headings match canonical titles in order', () => {
+    const md = fs.readFileSync(path.join(ROOT, 'checklists', 'launch-day.md'), 'utf8');
+    const headings = [...md.matchAll(/^### \d+\. \[ \] (.+)$/gm)].map(m => m[1].trim());
+    assert.deepEqual(headings, COMMAND_CHECKLIST.map(i => i.title));
+  });
+
+  it('checklist command prints every canonical core item', async () => {
+    const { checklistCommand } = await import('../commands/checklist.js');
+    const lines = [];
+    const orig = console.log;
+    console.log = (...args) => lines.push(args.join(' '));
+    try {
+      await checklistCommand({ interactive: false });
+    } finally {
+      console.log = orig;
+    }
+    const out = lines.join('\n');
+    for (const item of COMMAND_CHECKLIST) {
+      assert.ok(out.includes(item.title), `checklist output missing: ${item.title}`);
+    }
+  });
+
+  it('MCP get_checklist emits the canonical 14 items in historical order', () => {
+    const byId = new Map(LAUNCH_DAY_CHECKLIST.map(i => [i.id, i]));
+    assert.equal(MCP_CHECKLIST_IDS.length, 14);
+    for (const id of MCP_CHECKLIST_IDS) assert.ok(byId.has(id), `MCP id ${id} missing from canonical checklist`);
+
+    const initReq = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
+    const notif = JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    const callReq = JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'get_checklist', arguments: {} } });
+    const out = execFileSync(process.execPath, [CLI_ENTRY, 'agents', 'serve'], {
+      input: `${initReq}\n${notif}\n${callReq}\n`,
+      encoding: 'utf-8',
+      timeout: 60000,
+    });
+    const lines = out.trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
+    const callResult = lines.find(l => l.id === 2);
+    assert.ok(callResult?.result, `get_checklist must succeed: ${out.slice(0, 300)}`);
+    const payload = JSON.parse(callResult.result.content[0].text);
+    assert.equal(payload.items.length, 14);
+    assert.deepEqual(payload.items.map(i => i.id), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+    MCP_CHECKLIST_IDS.forEach((cid, idx) => {
+      const canonical = byId.get(cid);
+      assert.equal(payload.items[idx].category, canonical.category, `item ${idx + 1} category drift`);
+      assert.equal(payload.items[idx].check, canonical.mcpCheck || canonical.check, `item ${idx + 1} check drift`);
+    });
+  });
+});
