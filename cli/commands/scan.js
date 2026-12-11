@@ -64,11 +64,14 @@ function loadCustomPatterns(rootPath) {
     const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
     if (!Array.isArray(config.patterns)) return [];
 
+    // The .praxis.json config shape ({name, pattern: string}) is a user-facing
+    // file format and stays as-is; entries are canonicalized at this boundary.
     return config.patterns
       .filter(p => p.name && p.pattern)
       .map(p => ({
-        name: `[custom] ${p.name}`,
-        pattern: new RegExp(p.pattern, 'g'),
+        rule: `[custom] ${p.name}`,
+        title: `[custom] ${p.name}`,
+        regex: new RegExp(p.pattern, 'g'),
         severity: p.severity || 'high',
         description: p.description || `Custom pattern: ${p.name}`,
         custom: true,

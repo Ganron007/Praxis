@@ -200,9 +200,11 @@ export function compileExtraSecretPatterns(extraRules = [], { maxRules = 200, ma
     if (EXCLUDED_INTEL_RULE_IDS.has(String(r.id || '').toLowerCase())) continue;
     if (hasUnanchoredBareEntropyBranch(r.regex)) continue;
     try {
+      const intelRule = `INTEL_${String(r.id || 'RULE').toUpperCase().replace(/[^A-Z0-9_]/g, '_')}`;
       compiled.push({
-        name: `INTEL_${String(r.id || 'RULE').toUpperCase().replace(/[^A-Z0-9_]/g, '_')}`,
-        pattern: compileSafeProbeRegex(r.regex),
+        rule: intelRule,
+        title: intelRule.replace(/_/g, ' '),
+        regex: compileSafeProbeRegex(r.regex),
         severity: r.severity || 'high',
         category: 'secrets',
         description: r.description || `Threat-intel secret rule (${r.source || 'feed'})`,
@@ -237,16 +239,16 @@ export function scanFileSecrets(filePath, options = {}) {
       if (/praxis-ignore/i.test(line)) continue;
 
       for (const pattern of patterns) {
-        const re = pattern.pattern;
+        const re = pattern.regex;
         re.lastIndex = 0;
 
         let match;
         while ((match = re.exec(line)) !== null) {
-          if (isDocumentedSecretExample(pattern.name, match[0])) continue;
+          if (isDocumentedSecretExample(pattern.rule, match[0])) continue;
           // Intel-feed patterns have no documented-example registry: apply the
           // same placeholder discipline directly (replace-with-your-key,
           // example/placeholder/xxxx/change-me are never live secrets).
-          if (pattern.name.startsWith('INTEL_') && /replace-with|your[-_](?:api[-_]?key|key|token|secret)|example|placeholder|xxxx|change-me|insert[-_]your/i.test(match[0])) continue;
+          if (pattern.rule.startsWith('INTEL_') && /replace-with|your[-_](?:api[-_]?key|key|token|secret)|example|placeholder|xxxx|change-me|insert[-_]your/i.test(match[0])) continue;
           if (pattern.requiresEntropyCheck && !isHighEntropyMatch(match[0])) continue;
 
           findings.push({
@@ -254,10 +256,10 @@ export function scanFileSecrets(filePath, options = {}) {
             line: lineNum + 1,
             column: match.index + 1,
             matched: match[0],
-            patternName: pattern.name,
-            rule: pattern.name,
-            title: pattern.name.replace(/_/g, ' '),
-            type: pattern.name,
+            patternName: pattern.rule,
+            rule: pattern.rule,
+            title: pattern.title,
+            type: pattern.rule,
             severity: pattern.severity,
             confidence: getConfidence(pattern, match[0]),
             description: pattern.description,

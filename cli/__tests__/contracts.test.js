@@ -742,3 +742,57 @@ describe('Phase A, B & D — Precision, Differential AI/SARIF & Standards Contra
     }
   });
 });
+
+// =============================================================================
+// Canonical rule schema (CODE-06)
+// =============================================================================
+
+describe('canonical rule schema (CODE-06)', async () => {
+  const { validateRuleRecord, BaseAgent } = await import('../agents/base-agent.js');
+  const patterns = await import('../utils/patterns.js');
+
+  it('patterns.js tables are canonical', () => {
+    for (const [name, table] of [['SECRET_PATTERNS', patterns.SECRET_PATTERNS], ['SECURITY_PATTERNS', patterns.SECURITY_PATTERNS]]) {
+      assert.ok(table.length > 0, `${name} must not be empty`);
+      for (const entry of table) {
+        assert.doesNotThrow(() => validateRuleRecord(entry, name), `${name}: ${entry.rule}`);
+        assert.equal(entry.pattern, undefined, `${name}: ${entry.rule} still carries the legacy pattern field`);
+        assert.equal(entry.name, undefined, `${name}: ${entry.rule} still carries the legacy name field`);
+      }
+    }
+  });
+
+  it('validator rejects legacy variants', () => {
+    assert.throws(() => validateRuleRecord({ rule: 'X', title: 'X', pattern: /x/ }, 't'), /RegExp/);
+    assert.throws(() => validateRuleRecord({ rule: 'X', title: 'X', regex: 'x' }, 't'), /RegExp/);
+    assert.throws(() => validateRuleRecord({ title: 'X', regex: /x/ }, 't'), /"rule"/);
+    assert.throws(() => validateRuleRecord({ rule: 'X', title: 'X', regex: /x/, severity: 'severe' }, 't'), /invalid severity/);
+  });
+
+  it('scanFileWithPatterns fails fast on non-canonical entries', () => {
+    const agent = new BaseAgent('SchemaProbe', 'probe', 'injection');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-schema-'));
+    try {
+      const f = path.join(dir, 'a.js');
+      fs.writeFileSync(f, 'eval(x);\n');
+      assert.throws(
+        () => agent.scanFileWithPatterns(f, [{ rule: 'X', title: 'X', pattern: /eval/ }]),
+        /Non-canonical/,
+      );
+      const findings = agent.scanFileWithPatterns(f, [{ rule: 'PROBE_EVAL', title: 'eval', regex: /eval\(/, severity: 'high' }]);
+      assert.equal(findings.length, 1);
+      assert.equal(findings[0].matched, 'eval(');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('portable export remains 423 valid rules with stable ids', async () => {
+    const { collectPortableRules } = await import('../utils/rule-registry.js');
+    const { rules, errors } = await collectPortableRules();
+    assert.equal(errors.length, 0);
+    assert.equal(rules.length, 423);
+    assert.ok(rules.some(r => r.id === 'AWS_ACCESS_KEY_ID'), 'patterns.js portable id slug changed');
+    assert.ok(rules.every(r => r.id && r.title), 'normalized rule missing id/title');
+  });
+});

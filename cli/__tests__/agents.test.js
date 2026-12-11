@@ -3291,7 +3291,7 @@ describe('CORE-05 compileExtraSecretPatterns curation gates', async () => {
       { id: 'redos-bomb', regex: '(a+)+$', source: 'gitleaks' },
       { id: 'oversized', regex: 'sk-' + 'a'.repeat(600), source: 'gitleaks' },
     ]);
-    const names = compiled.map(p => p.name);
+    const names = compiled.map(p => p.rule);
     assert.ok(!names.some(n => n.includes('GENERIC')), `generic must be excluded: ${names}`);
     assert.ok(!names.some(n => n.includes('SOURCEGRAPH')), `bare-hex-branch rule must be excluded: ${names}`);
     assert.ok(names.includes('INTEL_ANTHROPIC_API_KEY'), `anchored provider rule must compile: ${names}`);

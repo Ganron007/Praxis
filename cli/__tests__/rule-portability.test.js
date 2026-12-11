@@ -116,7 +116,7 @@ describe('rule export — YAML and ids', () => {
   });
 
   it('slugifies a human label into an identifier', () => {
-    assert.equal(toRuleId({ name: 'AWS Access Key ID' }), 'AWS_ACCESS_KEY_ID');
+    assert.equal(toRuleId({ rule: 'AWS Access Key ID' }), 'AWS_ACCESS_KEY_ID');
     assert.equal(toRuleId({ rule: 'CMD_INJECTION' }), 'CMD_INJECTION');
     assert.equal(toRuleId({}), null);
   });

@@ -142,16 +142,16 @@ export async function envAuditCommand(targetPath = '.', options = {}) {
         try {
           const content = fs.readFileSync(pFile, 'utf-8');
           for (const pattern of SECRET_PATTERNS) {
-            pattern.pattern.lastIndex = 0;
+            pattern.regex.lastIndex = 0;
             let match;
-            while ((match = pattern.pattern.exec(content)) !== null) {
-              if (isDocumentedSecretExample(pattern.name, match[0])) continue;
+            while ((match = pattern.regex.exec(content)) !== null) {
+              if (isDocumentedSecretExample(pattern.rule, match[0])) continue;
               const relPath = path.relative(absolutePath, pFile).replace(/\\/g, '/');
               findings.push({
                 type: 'projects-manifest',
                 severity: 'critical',
                 file: relPath,
-                message: `${pattern.name} found in .projects manifest — credentials should not be in the manifest`,
+                message: `${pattern.title} found in .projects manifest — credentials should not be in the manifest`,
                 fix: 'Remove credential values from .projects/ config. Stripe Projects stores credentials server-side.',
               });
             }

@@ -122,12 +122,13 @@ export function yamlSingleQuoted(value) {
  * Normalizes a rule label into a stable Semgrep rule id.
  *
  * Semgrep ids are what people write in `# nosemgrep:` suppressions and what baselining
- * keys on, so they must be identifiers — not human labels. `patterns.js` carries
- * `name: "AWS Access Key ID"` with no id field at all, so the label is slugified and
- * the original is kept as the title.
+ * keys on, so they must be identifiers — not human labels. Canonical `rule`
+ * values may still be human labels (patterns.js keeps its historical label
+ * byte-identical so finding identities do not churn), so the label is slugified
+ * here and the original is kept as the title.
  */
 export function toRuleId(raw) {
-  const label = raw.rule || raw.id || raw.name || raw.patternName || null;
+  const label = raw.rule || null;
   if (!label) return null;
   const slug = String(label)
     .trim()
@@ -144,21 +145,14 @@ export function toRuleId(raw) {
 function normalizeRule(raw, origin) {
   if (!raw || typeof raw !== 'object') return null;
 
-  // Rule tables are not uniform: agent tables use `regex`, patterns.js uses `pattern`,
-  // and some entries carry a RegExp literal while others carry a plain string. Read
-  // either field and either representation, or a whole rule family is silently dropped.
-  const rawRegex = raw.regex ?? raw.pattern;
-  let source;
-  let flags = '';
-  if (rawRegex instanceof RegExp) {
-    source = rawRegex.source;
-    flags = rawRegex.flags || '';
-  } else if (typeof rawRegex === 'string') {
-    source = rawRegex;
-    flags = 'g';
-  } else {
-    return null;
-  }
+  // Canonical rule schema (CODE-06): every rule table uses
+  // { rule, title, regex: RegExp, severity, ... }. Non-canonical records
+  // (legacy `pattern` field, string regexes, non-rule string tables) are
+  // rejected here rather than silently coerced.
+  if (!raw.rule || !raw.title) return null;
+  if (!(raw.regex instanceof RegExp)) return null;
+  const source = raw.regex.source;
+  const flags = raw.regex.flags || '';
   const regex = { source, flags };
 
   const { pattern, notes } = toPortablePattern(regex.source, flags);
@@ -166,7 +160,7 @@ function normalizeRule(raw, origin) {
 
   return {
     id: toRuleId(raw),
-    title: raw.title || raw.name || raw.patternName || null,
+    title: raw.title,
     severity: String(raw.severity || 'medium').toLowerCase(),
     cwe: raw.cwe || null,
     owasp: raw.owasp || null,

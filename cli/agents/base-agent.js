@@ -75,6 +75,40 @@ export function ruleTableLineMask(lines) {
 }
 
 // =============================================================================
+// CANONICAL SCHEMA (CODE-06 / DES-05)
+// =============================================================================
+
+/** Canonical severity values for rules and findings. */
+export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'];
+
+/**
+ * Validate one canonical rule record:
+ * { rule: string, title: string, regex: RegExp, severity?, ... }.
+ * Throws TypeError on any legacy variant (`pattern` field, string regex,
+ * missing rule/title) so schema drift fails loudly in tests instead of
+ * silently dropping a rule family at runtime.
+ */
+export function validateRuleRecord(entry, where = 'rule table') {
+  const label = entry?.rule || entry?.title || '(unnamed)';
+  if (!entry || typeof entry !== 'object') {
+    throw new TypeError(`Non-canonical rule record in ${where}: expected object, got ${typeof entry}`);
+  }
+  if (typeof entry.rule !== 'string' || entry.rule.trim() === '') {
+    throw new TypeError(`Non-canonical rule record in ${where}: "rule" must be a non-empty string (got ${JSON.stringify(entry.rule)})`);
+  }
+  if (typeof entry.title !== 'string' || entry.title.trim() === '') {
+    throw new TypeError(`Non-canonical rule record ${label} in ${where}: "title" must be a non-empty string`);
+  }
+  if (!(entry.regex instanceof RegExp)) {
+    throw new TypeError(`Non-canonical rule record ${label} in ${where}: "regex" must be a RegExp instance (legacy "pattern" field or string regex?)`);
+  }
+  if (entry.severity !== undefined && !SEVERITIES.includes(entry.severity)) {
+    throw new TypeError(`Non-canonical rule record ${label} in ${where}: invalid severity ${JSON.stringify(entry.severity)} (expected one of ${SEVERITIES.join('|')})`);
+  }
+  return entry;
+}
+
+// =============================================================================
 // FINDING FACTORY
 // =============================================================================
 
@@ -97,6 +131,18 @@ export function createFinding({
   eaa = null,
   fix = null,
 }) {
+  if (!SEVERITIES.includes(severity)) {
+    throw new TypeError(`createFinding: invalid severity ${JSON.stringify(severity)} (expected one of ${SEVERITIES.join('|')})`);
+  }
+  if (typeof rule !== 'string' || rule.trim() === '') {
+    throw new TypeError('createFinding: "rule" must be a non-empty string');
+  }
+  if (typeof title !== 'string' || title.trim() === '') {
+    throw new TypeError(`createFinding (${rule}): "title" must be a non-empty string`);
+  }
+  if (typeof matched !== 'string') {
+    throw new TypeError(`createFinding (${rule}): "matched" must be a string (use matched:, not snippet:)`);
+  }
   return {
     file,
     line,
@@ -275,6 +321,7 @@ export class BaseAgent {
    * Returns findings for every match.
    */
   scanFileWithPatterns(filePath, patterns) {
+    for (const entry of patterns) validateRuleRecord(entry, `${this.name} rule table`);
     const content = this.readFile(filePath);
     if (!content) return [];
 
