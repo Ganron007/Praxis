@@ -122,6 +122,56 @@ export class SupplyChainAudit extends BaseAgent {
       }
       return _rootPkgCache;
     };
+
+    // QUAL-04 symlink policy for node_modules dep dirs, applied by EVERY lane
+    // that reads installed-dep manifests/entries (2, 5, 5b, 9, 10): a dep dir
+    // symlink resolving INSIDE the project tree is scanned normally
+    // (workspace/pnpm links are legitimate); one resolving outside the tree
+    // — or dangling — is flagged TROJAN_SYMLINK_ESCAPE once per dep and NOT
+    // followed. Silently skipping left an unverifiable blind spot; following
+    // read outside the scan boundary (DES-01) — a hostile repo could symlink
+    // a dep to /etc or ~/.ssh-adjacent config and have its package.json/hook
+    // content ingested as if it were a dependency.
+    let rootReal = path.resolve(rootPath);
+    try { rootReal = fs.realpathSync(rootReal); } catch { /* keep resolved path */ }
+    if (process.platform === 'win32') rootReal = rootReal.toLowerCase();
+    const flaggedSymlinkDeps = new Set();
+    const resolveDepDir = (depName) => {
+      const depDir = path.join(rootPath, 'node_modules', depName);
+      let st;
+      try { st = fs.lstatSync(depDir); } catch { return null; } // not installed
+      if (!st.isSymbolicLink()) return depDir;
+      let resolved = null;
+      try { resolved = fs.realpathSync(depDir); } catch { resolved = null; }
+      const cmp = resolved && process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+      if (cmp && (cmp === rootReal || cmp.startsWith(rootReal + path.sep))) return depDir;
+      if (!flaggedSymlinkDeps.has(depName)) {
+        flaggedSymlinkDeps.add(depName);
+        findings.push(createFinding({
+          file: depDir,
+          line: 0,
+          severity: 'medium',
+          category: 'supply-chain',
+          rule: 'TROJAN_SYMLINK_ESCAPE',
+          title: `Dependency Symlink Escapes Project Tree: ${depName}`,
+          description: `"${depName}" in node_modules is a symlink${resolved ? ` resolving to ${resolved}, outside the scanned project root` : ' whose target cannot be resolved'}. Its install hooks and transitive dependencies cannot be verified without leaving the scan boundary, so they are not scanned.`,
+          matched: depName,
+          fix: 'Replace the symlink with a real copy of the dependency, or move the target inside the project tree so it can be audited.',
+        }));
+      }
+      return null;
+    };
+    // Entry files named by a dep's package.json main must resolve inside the
+    // (already gated) dep dir — blocks `main: "../../x"` traversal and entry
+    // symlinks pointing outside, matching discoverFiles' symlink refusal.
+    const entryInsideDep = (depDir, entryPath) => {
+      try {
+        const norm = p => (process.platform === 'win32' ? p.toLowerCase() : p);
+        const depReal = norm(fs.realpathSync(depDir));
+        const entryReal = norm(fs.realpathSync(entryPath));
+        return entryReal === depReal || entryReal.startsWith(depReal + path.sep);
+      } catch { return false; }
+    };
     if (fs.existsSync(pkgPath)) {
       try {
         const pkg = loadRootPkg();
@@ -278,7 +328,9 @@ export class SupplyChainAudit extends BaseAgent {
         const nodeModulesPath = path.join(rootPath, 'node_modules');
         if (fs.existsSync(nodeModulesPath)) {
           for (const depName of Object.keys(allDeps).slice(0, 50)) {
-            const depPkgPath = path.join(nodeModulesPath, depName, 'package.json');
+            const depDir = resolveDepDir(depName);
+            if (!depDir) continue;
+            const depPkgPath = path.join(depDir, 'package.json');
             if (!fs.existsSync(depPkgPath)) continue;
             try {
               const depPkg = this.readJson(depPkgPath);
@@ -373,7 +425,8 @@ export class SupplyChainAudit extends BaseAgent {
         const nodeModulesPath = path.join(rootPath, 'node_modules');
         if (fs.existsSync(nodeModulesPath)) {
           for (const depName of Object.keys(allDeps).slice(0, 50)) {
-            const depDir = path.join(nodeModulesPath, depName);
+            const depDir = resolveDepDir(depName);
+            if (!depDir) continue;
             const depPkgPath = path.join(depDir, 'package.json');
             if (!fs.existsSync(depPkgPath)) continue;
             try {
@@ -415,7 +468,8 @@ export class SupplyChainAudit extends BaseAgent {
             const depNames = Object.keys({ ...(rootPkg.dependencies || {}), ...(rootPkg.devDependencies || {}) });
             for (const depName of depNames) {
               if (codeFiles.length >= 30) break;
-              const depDir = path.join(rootPath, 'node_modules', depName);
+              const depDir = resolveDepDir(depName);
+              if (!depDir) continue;
               const depPkgFile = path.join(depDir, 'package.json');
               if (!fs.existsSync(depPkgFile)) continue;
               try {
@@ -423,7 +477,7 @@ export class SupplyChainAudit extends BaseAgent {
                 const mainRel = typeof depPkg.main === 'string' ? depPkg.main : 'index.js';
                 const entryPath = path.resolve(depDir, mainRel);
                 const relEntry = path.relative(depDir, entryPath);
-                if (!relEntry.startsWith('..') && !path.isAbsolute(relEntry) && fs.existsSync(entryPath) && path.extname(entryPath) === '.js' && !entryPath.endsWith('.min.js')) {
+                if (!relEntry.startsWith('..') && !path.isAbsolute(relEntry) && fs.existsSync(entryPath) && entryInsideDep(depDir, entryPath) && path.extname(entryPath) === '.js' && !entryPath.endsWith('.min.js')) {
                   codeFiles.push(entryPath);
                 }
               } catch (err) { logSwallowed(err, 'supply-chain:manifest'); /* skip */ }
@@ -722,44 +776,11 @@ export class SupplyChainAudit extends BaseAgent {
           ...(pkg.devDependencies || {}),
         };
 
-        // Symlink policy (QUAL-04 flag-vs-skip decision): a symlinked dep dir
-        // resolving INSIDE the project tree is scanned normally (workspace
-        // links are legitimate); one resolving outside the tree — or dangling
-        // — is flagged TROJAN_SYMLINK_ESCAPE and NOT followed. The previous
-        // silent `continue` left an unverifiable blind spot; following it
-        // would read outside the scan boundary (DES-01).
-        let rootReal = path.resolve(rootPath);
-        try { rootReal = fs.realpathSync(rootReal); } catch { /* keep resolved path */ }
-        if (process.platform === 'win32') rootReal = rootReal.toLowerCase();
-
+        // Symlink gate: shared resolveDepDir (QUAL-04, defined above) —
+        // in-tree links scanned, escaping links flagged once + skipped.
         for (const depName of Object.keys(allDeps).slice(0, 80)) {
-          const depDir = path.join(rootPath, 'node_modules', depName);
-          let depStat;
-          try {
-            depStat = fs.lstatSync(depDir);
-          } catch {
-            continue; // dep not installed — nothing to scan
-          }
-          if (depStat.isSymbolicLink()) {
-            let resolved = null;
-            try { resolved = fs.realpathSync(depDir); } catch { resolved = null; }
-            const cmp = resolved && process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-            const insideTree = Boolean(cmp && (cmp === rootReal || cmp.startsWith(rootReal + path.sep)));
-            if (!insideTree) {
-              findings.push(createFinding({
-                file: depDir,
-                line: 0,
-                severity: 'medium',
-                category: 'supply-chain',
-                rule: 'TROJAN_SYMLINK_ESCAPE',
-                title: `Dependency Symlink Escapes Project Tree: ${depName}`,
-                description: `"${depName}" in node_modules is a symlink${resolved ? ` resolving to ${resolved}, outside the scanned project root` : ' whose target cannot be resolved'}. Its install hooks and transitive dependencies cannot be verified without leaving the scan boundary, so they are not scanned.`,
-                matched: depName,
-                fix: 'Replace the symlink with a real copy of the dependency, or move the target inside the project tree so it can be audited.',
-              }));
-              continue;
-            }
-          }
+          const depDir = resolveDepDir(depName);
+          if (!depDir) continue;
           const depPkgPath = path.join(depDir, 'package.json');
           if (!fs.existsSync(depPkgPath)) continue;
 
@@ -829,7 +850,7 @@ export class SupplyChainAudit extends BaseAgent {
             // 9c. Scan actual JS entry files for runtime exfiltration patterns
             const main = depPkg.main || 'index.js';
             const entryPath = path.join(depDir, main);
-            if (fs.existsSync(entryPath)) {
+            if (fs.existsSync(entryPath) && entryInsideDep(depDir, entryPath)) {
               try {
                 const entryContent = this.readFile(entryPath);
                 if (entryContent && entryContent.length < 500_000) {
@@ -883,7 +904,9 @@ export class SupplyChainAudit extends BaseAgent {
           ...(pkg2.devDependencies || {}),
         };
         for (const depName of Object.keys(allDeps2)) {
-          const depPkgPath = path.join(rootPath, 'node_modules', depName, 'package.json');
+          const depDir = resolveDepDir(depName);
+          if (!depDir) continue;
+          const depPkgPath = path.join(depDir, 'package.json');
           if (!fs.existsSync(depPkgPath)) continue;
           try {
             const depPkg = this.readJson(depPkgPath);
