@@ -20,7 +20,7 @@ const AI_LLM_SOURCE_RE = /\b(?:completion\.choices|choices\[0\]\.message\.conten
 const AI_RAG_SOURCE_RE = /\b(?:page_content|pageContent|retrieved_docs|retrievedDocs|retrieved_chunks|similarity_search|similaritySearch|get_relevant_documents)\b/;
 const AI_TOOL_SOURCE_RE = /\b(?:tool_result|toolResult|tool_output|toolOutput|function_result|mcp_result|call_tool)\b/;
 
-const SANITIZER_CALL_RE = /\b(?:html\.escape|markupsafe\.escape|cgi\.escape|escape_html|DOMPurify\.sanitize|validator\.escape|shlex\.quote|urllib\.parse\.quote(?:_plus)?|encodeURIComponent|ldap\.filter\.escape_filter_chars|os\.path\.basename|parseInt|parseFloat|Number|int|float|defusedxml)\s*\(/;
+const SANITIZER_CALL_RE = /\b(?:html\.escape|markupsafe\.escape|cgi\.escape|escape_html|escape_for_html|DOMPurify\.sanitize|validator\.escape|shlex\.quote|urllib\.parse\.quote(?:_plus)?|encodeURIComponent|ldap\.filter\.escape_filter_chars|os\.path\.basename|parseInt|parseFloat|Number|int|float|defusedxml)\s*\(/;
 
 const RANDOM_CALL_RE = /\b(?:random\.(?:random|randint|randrange|choice|choices|uniform|getrandbits)|Math\.random)\s*\(/;
 const SECURITY_RANDOM_NAME_RE = /(?:token|secret|session|cookie|csrf|nonce|auth|password|passwd|pwd|reset|key|salt|otp|pin|ticket|hash|rand|map\b|remember)/i;

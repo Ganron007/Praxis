@@ -487,13 +487,21 @@ export class AiInfraInventoryAgent extends BaseAgent {
         if (hitLine === 0) continue;
         fr.regex.lastIndex = 0;
         let m;
-        let count = 0;
-        const sample = [];
+        const allRoutes = [];
         while ((m = fr.regex.exec(content)) !== null) {
-          count++;
-          if (sample.length < 3) sample.push(m[1]);
+          if (m[1]) allRoutes.push(m[1]);
         }
-        if (count === 0) continue;
+        // QUAL-02: generic CRUD routes in an AI-adjacent repo are not AI
+        // attack surface. Files with strong vendor AI signals inventory all
+        // their routes (the file itself is AI-bearing); files reached only
+        // via the repo-level signal count just their AI-segment routes.
+        const fileHasAi = AI_SIGNAL_RE.test(content);
+        const routes = fileHasAi
+          ? allRoutes
+          : allRoutes.filter(r => /(?:chat|llm|model|completion|embedding|prompt|agent|inference|vector|rag|mcp|llama|openai|anthropic)/i.test(r));
+        if (routes.length === 0) continue;
+        const count = routes.length;
+        const sample = routes.slice(0, 3);
         const bolaCount = sample.filter(r => BOLA_SEGMENT.test(r)).length;
         findings.push(createFinding({
           file,

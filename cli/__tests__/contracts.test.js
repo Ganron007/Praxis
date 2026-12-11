@@ -1146,3 +1146,84 @@ describe('dataflow precision guards (QUAL-01)', async () => {
     assert.ok(constRes.safeCallLines.has(5), `expected safe line 5, got ${[...constRes.safeCallLines].join(',')}`);
   });
 });
+
+// =============================================================================
+// Off-category tightening (QUAL-02)
+// =============================================================================
+
+describe('off-category tightening (QUAL-02)', async () => {
+  it('generic XSS does not tag LLM05; LLM-output handling does', async () => {
+    const { mapFindingToStandards } = await import('../utils/standards/index.js');
+    const genericXss = mapFindingToStandards({
+      file: 'app.js', line: 1, rule: 'DATAFLOW_XSS', category: 'injection',
+      title: 'Dataflow: Tainted Input Rendered as Unescaped HTML', cwe: 'CWE-79', severity: 'high',
+    });
+    assert.ok(!(genericXss['owasp-llm'] || []).includes('LLM05'), `generic XSS must not tag LLM05, got ${JSON.stringify(genericXss['owasp-llm'])}`);
+
+    const llmOutput = mapFindingToStandards({
+      file: 'llm.py', line: 1, rule: 'DATAFLOW_LLM_OUTPUT_TO_SINK', category: 'llm',
+      title: 'LLM Output Reaches Shell', cwe: 'CWE-78', severity: 'high',
+    });
+    assert.ok((llmOutput['owasp-llm'] || []).includes('LLM05'), 'LLM output handling must tag LLM05');
+  });
+
+  it('escape_for_html is a recognized sanitizer for the XSS sink', async () => {
+    const { DataflowAnalyzer } = await import('../core/ast/dataflow.js');
+    const code = [
+      'from flask import request',
+      'def handler():',
+      '    out = escape_for_html(request.args.get("x"))',
+      '    return out',
+      '',
+    ].join('\n');
+    const { findings } = DataflowAnalyzer.analyzeCode(code, 'view.py', new Map());
+    assert.equal(findings.filter(f => f.rule === 'DATAFLOW_XSS').length, 0);
+  });
+
+  it('framework route inventory counts only AI-signal routes', async () => {
+    const { AiInfraInventoryAgent } = await import('../agents/ai-infra-inventory-agent.js');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-qual02-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'fixture', dependencies: { openai: '^4.0.0' } }));
+      const server = path.join(dir, 'server.ts');
+      fs.writeFileSync(server, [
+        "import express from 'express';",
+        'const app = express();',
+        "app.get('/api/users/:id', handler);",
+        "app.post('/api/chat/completions', handler);",
+        '',
+      ].join('\n'));
+      const agent = new AiInfraInventoryAgent();
+      const findings = await agent.analyze({ rootPath: dir, files: [server, path.join(dir, 'package.json')], recon: {}, options: {} });
+      const routeFindings = findings.filter(f => f.rule === 'AI_API_FRAMEWORK_ROUTES');
+      assert.equal(routeFindings.length, 1);
+      assert.ok(/1 Route\(s\) Discovered/.test(routeFindings[0].title), `expected only the AI route counted, got: ${routeFindings[0].title}`);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('workflow token-forward requires MCP/agent context in the workflow', async () => {
+    const { AgenticSupplyChainAgent } = await import('../agents/agentic-supply-chain-agent.js');
+    const mkDir = (workflowBody) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-qual02-'));
+      const wfDir = path.join(dir, '.github', 'workflows');
+      fs.mkdirSync(wfDir, { recursive: true });
+      const file = path.join(wfDir, 'ci.yml');
+      fs.writeFileSync(file, workflowBody);
+      return { dir, file };
+    };
+    const plain = mkDir('jobs:\n  build:\n    env:\n      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n');
+    const withMcp = mkDir('jobs:\n  agent:\n    env:\n      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n    steps:\n      - run: npx -y @modelcontextprotocol/server-filesystem ./data\n');
+    try {
+      const agent = new AgenticSupplyChainAgent();
+      const plainFindings = await agent.analyze({ rootPath: plain.dir, files: [plain.file], recon: {}, options: {} });
+      assert.equal(plainFindings.filter(f => f.rule === 'MCP_TOKEN_FORWARD_ENV').length, 0, 'plain CI GITHUB_TOKEN must not flag as MCP token forwarding');
+      const mcpFindings = await agent.analyze({ rootPath: withMcp.dir, files: [withMcp.file], recon: {}, options: {} });
+      assert.ok(mcpFindings.some(f => f.rule === 'MCP_TOKEN_FORWARD_ENV'), 'MCP-context workflow must flag token forwarding');
+    } finally {
+      fs.rmSync(plain.dir, { recursive: true, force: true });
+      fs.rmSync(withMcp.dir, { recursive: true, force: true });
+    }
+  });
+});
