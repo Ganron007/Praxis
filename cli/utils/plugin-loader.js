@@ -41,7 +41,7 @@
  *             title:       'Dangerous eval() usage', // praxis-ignore — JSDoc string literal
  *             description: 'eval() can execute arbitrary code', // praxis-ignore — JSDoc string literal
  *             file,
- *             remediation: 'Replace eval() with safer alternatives', // praxis-ignore — JSDoc string literal
+ *             fix: 'Replace eval() with safer alternatives', // praxis-ignore — JSDoc string literal
  *           }));
  *         }
  *       }
@@ -265,7 +265,7 @@ export default class ${className} extends BaseAgent {
             line:        i + 1,
             matched:     line.trim().slice(0, 100),
             category:    this.category,
-            remediation: 'Describe the fix here.',
+            fix: 'Describe the fix here.',
             confidence:  'medium',        // high | medium | low
           }));
         }

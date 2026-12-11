@@ -190,7 +190,7 @@ function generateHTML(target, findings, agentSections, synthesis, bullets) {
     severity: b.severity,
     title: b.title,
     location: b.location,
-    remediation: '',
+    fix: '',
   }));
 
   const sevCounts = countBySeverity(allFindings);
@@ -334,7 +334,7 @@ export async function teamReportCommand(inputFile, options = {}) {
     severity: b.severity,
     title: b.title,
     location: b.location,
-    remediation: '',
+    fix: '',
   }));
 
   if (options.json) {

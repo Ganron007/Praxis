@@ -219,7 +219,7 @@ async function scanSecrets({ path: targetPath, includeTests = false }) {
     summary: results.length === 0
       ? 'No secrets detected.'
       : `Found ${results.reduce((s, r) => s + r.findings.length, 0)} secret(s) across ${results.length} file(s).`,
-    remediation: results.length > 0
+    fix: results.length > 0
       ? 'Move secrets to environment variables. Add .env to .gitignore. Rotate any already-committed credentials.'
       : null,
   };
@@ -336,7 +336,7 @@ export async function mcpScanRepo({ path: targetPath, agents: agentFilter, llm =
         file:          f.file ? displayPath(f.file, rootPath) : null,
         line:          f.line,
         description:   f.description,
-        remediation:   f.remediation,
+        fix:          f.fix,
         confidence:    f.confidence,
         ...(f.deepAnalysis ? { deepAnalysis: f.deepAnalysis } : {}),
       })),
