@@ -1180,6 +1180,32 @@ describe('dataflow precision guards (QUAL-01)', async () => {
     assert.equal(constRes.findings.filter(f => f.cwe === 'CWE-78').length, 0);
     assert.ok(constRes.safeCallLines.has(5), `expected safe line 5, got ${[...constRes.safeCallLines].join(',')}`);
   });
+
+  it('member-receiver value reads propagate sanitized provenance (param.encode chain)', () => {
+    const code = [
+      'param = request.args.get("x")',
+      'tmp = base64.b64encode(param.encode("utf-8"))',
+      'bar = base64.b64decode(tmp).decode("utf-8")',
+      'subprocess.run(f"echo {bar}", shell=True)',
+      '',
+    ].join('\n');
+    // param is tainted here, so the sink must still fire — receiver reads
+    // propagate taint through method chains rather than being skipped.
+    const res = analyze(code);
+    assert.ok(res.findings.some(f => f.cwe === 'CWE-78'), 'tainted receiver value must reach the sink');
+  });
+
+  it('escaped-quote string literals fold as constants', () => {
+    const code = [
+      'param = request.args.get("x")',
+      "bar = 'bob\\'s your uncle'",
+      'eval(bar)',
+      '',
+    ].join('\n');
+    const { findings, safeCallLines } = analyze(code);
+    assert.equal(findings.filter(f => f.rule === 'DATAFLOW_CODE_INJECTION').length, 0);
+    assert.ok(safeCallLines.has(3), `expected safe line 3, got ${[...safeCallLines].join(',')}`);
+  });
 });
 
 // =============================================================================

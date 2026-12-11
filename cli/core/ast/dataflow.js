@@ -49,7 +49,8 @@ function getIndent(rawLine) {
 function evalConstExpr(expr, constMap) {
   if (!expr) return { known: false };
   let s = expr.trim();
-  if (/^['"][^'"]*['"]$/.test(s)) return { known: true, val: s.slice(1, -1) };
+  const litM = s.match(/^(?:'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)")$/);
+  if (litM) return { known: true, val: (litM[1] ?? litM[2]).replace(/\\(.)/g, '$1') };
   if (/^-?\d+(?:\.\d+)?$/.test(s)) return { known: true, val: Number(s) };
   if (s === 'True' || s === 'true') return { known: true, val: true };
   if (s === 'False' || s === 'false') return { known: true, val: false };
@@ -156,11 +157,13 @@ function mergeStates(a, b) {
 }
 
 /**
- * Value identifiers referenced by an expression's *code* parts: string
- * literal contents are stripped, f-string/template interpolations are kept,
- * and call targets / member receivers are excluded (their env state does
- * not describe the expression's value). `f"echo {bar}"` resolves to [bar];
- * `base64.b64decode(tmp).decode()` resolves to [tmp].
+ * Identifiers referenced by an expression's *code* parts, classified by role:
+ * string literal contents are stripped, f-string/template interpolations
+ * are kept. `value` reads contribute taint/provenance; `receiver` reads
+ * (member-access roots like `param` in `param.encode()`) contribute only
+ * when tracked in env (module roots like `base64` do not); `call` targets
+ * never contribute value state. `f"echo {bar}"` → [bar]; 
+ * `base64.b64decode(tmp).decode()` → [tmp(value)].
  */
 function exprValueIdentifiers(s) {
   const code = String(s)
@@ -172,8 +175,8 @@ function exprValueIdentifiers(s) {
   const out = [];
   for (const m of code.matchAll(/\b([A-Za-z_][A-Za-z0-9_]*)\b/g)) {
     const rest = code.slice(m.index + m[1].length);
-    if (/^\s*\(/.test(rest) || /^\s*\./.test(rest)) continue;
-    out.push(m[1]);
+    if (/^\s*\(/.test(rest)) continue; // call target — value comes from its args
+    out.push({ id: m[1], receiver: /^\s*\./.test(rest) });
   }
   return out;
 }
@@ -733,10 +736,16 @@ export class DataflowAnalyzer {
       const ids = exprValueIdentifiers(s);
       let agg = null;
       let allPositivelySafe = ids.length > 0;
-      for (const id of ids) {
+      for (const { id, receiver } of ids) {
         const st = env.get(id);
-        if (!st || !(st.hasConst || st.sanitized) || st.tainted) allPositivelySafe = false;
-        if (st && st.tainted) agg = mergeStates(agg, st);
+        if (!st) {
+          // Untracked member roots are module namespaces (base64, helpers, …)
+          // and carry no value state; untracked plain values block safe.
+          if (!receiver) allPositivelySafe = false;
+          continue;
+        }
+        if (st.tainted) agg = mergeStates(agg, st);
+        if (!(st.hasConst || st.sanitized) || st.tainted) allPositivelySafe = false;
       }
       if (agg) return agg;
       if (allPositivelySafe) return makeState({ sanitized: true });
