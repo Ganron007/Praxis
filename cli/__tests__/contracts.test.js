@@ -796,3 +796,50 @@ describe('canonical rule schema (CODE-06)', async () => {
     assert.ok(rules.every(r => r.id && r.title), 'normalized rule missing id/title');
   });
 });
+
+// =============================================================================
+// Canonical categories & standards tags (DES-05)
+// =============================================================================
+
+describe('canonical categories & standards tags (DES-05)', async () => {
+  const { createFinding, LEGAL_FINDING_CATEGORIES, CANONICAL_CATEGORIES } = await import('../agents/base-agent.js');
+  const { ScoringEngine } = await import('../agents/scoring-engine.js');
+  const { buildOrchestrator } = await import('../agents/index.js');
+  const base = { file: 'x.js', line: 1, severity: 'high', rule: 'PROBE', title: 'probe' };
+
+  it('every built-in agent category is legal and resolvable', () => {
+    const engine = new ScoringEngine();
+    for (const agent of buildOrchestrator().agents) {
+      assert.ok(LEGAL_FINDING_CATEGORIES.includes(agent.category), `${agent.name} category "${agent.category}" is not in the legal enum`);
+      assert.doesNotThrow(() => engine.resolveCategory(agent.category), `${agent.name} category must resolve`);
+      assert.doesNotThrow(
+        () => createFinding({ ...base, category: agent.category }),
+        `${agent.name} category must be accepted by createFinding`,
+      );
+    }
+  });
+
+  it('createFinding rejects unknown categories and malformed tags', () => {
+    assert.throws(() => createFinding({ ...base, category: 'bogus-category' }), /unknown category/);
+    assert.throws(() => createFinding({ ...base, owasp: 'NOT-A-TAG' }), /invalid owasp tag/);
+    assert.throws(() => createFinding({ ...base, cwe: 'CWE X' }), /invalid cwe/);
+    assert.throws(() => createFinding({ ...base, severity: 'severe' }), /invalid severity/);
+  });
+
+  it('createFinding normalizes ASI hyphenation', () => {
+    const f = createFinding({ ...base, owasp: 'ASI-01' });
+    assert.equal(f.owasp, 'ASI01');
+    assert.equal(createFinding({ ...base, owasp: 'LLM01:2025' }).owasp, 'LLM01:2025');
+    assert.equal(createFinding({ ...base, owasp: 'CICD-SEC-4' }).owasp, 'CICD-SEC-4');
+  });
+
+  it('ScoringEngine resolves canonical + alias categories and rejects unknown ones', () => {
+    const engine = new ScoringEngine();
+    for (const cat of CANONICAL_CATEGORIES) assert.equal(engine.resolveCategory(cat), cat);
+    assert.equal(engine.resolveCategory('ssrf'), 'injection');
+    assert.equal(engine.resolveCategory('history'), 'secrets');
+    assert.equal(engine.resolveCategory('legal'), 'config');
+    assert.equal(engine.resolveCategory('recon'), null);
+    assert.throws(() => engine.resolveCategory('bogus-category'), /Unknown finding category/);
+  });
+});

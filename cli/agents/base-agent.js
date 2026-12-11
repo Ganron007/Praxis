@@ -81,6 +81,47 @@ export function ruleTableLineMask(lines) {
 /** Canonical severity values for rules and findings. */
 export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'];
 
+/** Canonical scoring categories (DES-05) — the 8 `ScoringEngine` buckets. */
+export const CANONICAL_CATEGORIES = ['secrets', 'injection', 'deps', 'auth', 'config', 'supply-chain', 'api', 'llm'];
+
+/**
+ * Legal non-canonical finding categories and their scoring resolution.
+ * `null` means "recognized but unscored" (recon metadata). Anything outside
+ * CANONICAL_CATEGORIES ∪ these keys is rejected by createFinding /
+ * ScoringEngine.resolveCategory instead of silently misrouting.
+ */
+export const CATEGORY_ALIASES = {
+  'secret': 'secrets',
+  'vulnerability': 'injection',
+  'ssrf': 'injection',        // OWASP 2025: SSRF merged into A01 Broken Access Control
+  'history': 'secrets',
+  'cicd': 'config',
+  'mobile': 'injection',
+  'privacy': 'config',
+  'mcp': 'llm',
+  'agentic': 'llm',
+  'rag': 'llm',
+  'vibe': 'injection',        // Vibe coding findings → Code Vulnerabilities
+  'exception': 'injection',   // OWASP A10:2025 — Mishandling of Exceptional Conditions
+  'agent-config': 'llm',      // Agent config security → AI/LLM category
+  'agentic-security': 'llm',  // Agent telemetry/behavior security → AI/LLM category
+  'memory-poisoning': 'llm',  // Memory poisoning → AI/LLM category
+  'legal': 'config',          // Legal/IP risk → configuration/compliance bucket (was silent injection default)
+  'recon': null,              // skip recon findings
+};
+
+/** Every category string a finding may legally carry. */
+export const LEGAL_FINDING_CATEGORIES = [...CANONICAL_CATEGORIES, ...Object.keys(CATEGORY_ALIASES)];
+
+/** Canonical standards-tag shapes for `finding.owasp` / rule `owasp`. */
+export const OWASP_TAG_RE = /^(A\d{2}(:\d{4})?|LLM\d{2}(:\d{4})?|ASI-?\d{2}|M\d{1,2}|CICD-SEC-\d+)$/;
+
+/** Canonicalize a standards tag (`ASI-01` → `ASI01`); null passes through. */
+export function normalizeOwaspTag(value) {
+  if (value === null || value === undefined) return null;
+  return String(value).trim().replace(/^ASI-(\d)/i, 'ASI$1');
+}
+
 /**
  * Validate one canonical rule record:
  * { rule: string, title: string, regex: RegExp, severity?, ... }.
@@ -104,6 +145,12 @@ export function validateRuleRecord(entry, where = 'rule table') {
   }
   if (entry.severity !== undefined && !SEVERITIES.includes(entry.severity)) {
     throw new TypeError(`Non-canonical rule record ${label} in ${where}: invalid severity ${JSON.stringify(entry.severity)} (expected one of ${SEVERITIES.join('|')})`);
+  }
+  if (entry.owasp !== undefined && entry.owasp !== null && !OWASP_TAG_RE.test(String(entry.owasp))) {
+    throw new TypeError(`Non-canonical rule record ${label} in ${where}: invalid owasp tag ${JSON.stringify(entry.owasp)}`);
+  }
+  if (entry.cwe !== undefined && entry.cwe !== null && !/^CWE-\d+$/i.test(String(entry.cwe))) {
+    throw new TypeError(`Non-canonical rule record ${label} in ${where}: invalid cwe ${JSON.stringify(entry.cwe)} (expected CWE-<number>)`);
   }
   return entry;
 }
@@ -143,6 +190,16 @@ export function createFinding({
   if (typeof matched !== 'string') {
     throw new TypeError(`createFinding (${rule}): "matched" must be a string (use matched:, not snippet:)`);
   }
+  if (!LEGAL_FINDING_CATEGORIES.includes(category)) {
+    throw new TypeError(`createFinding (${rule}): unknown category ${JSON.stringify(category)} (expected one of ${LEGAL_FINDING_CATEGORIES.join('|')})`);
+  }
+  const normalizedOwasp = normalizeOwaspTag(owasp);
+  if (normalizedOwasp !== null && !OWASP_TAG_RE.test(normalizedOwasp)) {
+    throw new TypeError(`createFinding (${rule}): invalid owasp tag ${JSON.stringify(owasp)} (expected A##[:year], LLM##[:year], ASI##, M#, or CICD-SEC-#)`);
+  }
+  if (cwe !== null && cwe !== undefined && !/^CWE-\d+$/i.test(String(cwe))) {
+    throw new TypeError(`createFinding (${rule}): invalid cwe ${JSON.stringify(cwe)} (expected CWE-<number>)`);
+  }
   return {
     file,
     line,
@@ -155,7 +212,7 @@ export function createFinding({
     matched,
     confidence,
     cwe,
-    owasp,
+    owasp: normalizedOwasp,
     ...(eaa ? { eaa } : {}),
     fix,
   };

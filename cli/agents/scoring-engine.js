@@ -12,6 +12,7 @@
 import { getComplianceSummary, getAgenticSummary, enrichAgenticRisk } from '../utils/compliance-map.js';
 import { mapFindingToStandards, getStandardsSummary } from '../utils/standards/index.js';
 import { appendScoreHistory, loadRawHistory, getScoreTrend } from '../utils/score-history.js';
+import { CANONICAL_CATEGORIES, CATEGORY_ALIASES, LEGAL_FINDING_CATEGORIES } from './base-agent.js';
 
 // =============================================================================
 // SCORING CONFIGURATION
@@ -34,25 +35,19 @@ const CATEGORIES = {
   llm:           { weight: 12, label: 'AI/LLM Security',       deductions: { critical: 15, high: 8,  medium: 3 } },
 };
 
-// Fallback categories for findings that don't match a known category
-const FALLBACK_CATEGORY_MAP = {
-  'secret': 'secrets',
-  'vulnerability': 'injection',
-  'ssrf': 'injection',        // OWASP 2025: SSRF merged into A01 Broken Access Control
-  'history': 'secrets',
-  'cicd': 'config',
-  'mobile': 'injection',
-  'privacy': 'config',
-  'mcp': 'llm',
-  'agentic': 'llm',
-  'rag': 'llm',
-  'vibe': 'injection',        // Vibe coding findings → Code Vulnerabilities
-  'exception': 'injection',   // OWASP A10:2025 — Mishandling of Exceptional Conditions
-  'agent-config': 'llm',      // Agent config security → AI/LLM category
-  'agentic-security': 'llm',  // Agent telemetry/behavior security → AI/LLM category
-  'memory-poisoning': 'llm',  // Memory poisoning → AI/LLM category
-  'recon': null,               // skip recon findings
-};
+// Legal non-canonical categories + resolution live in base-agent.js
+// (CATEGORY_ALIASES / LEGAL_FINDING_CATEGORIES) so createFinding and the
+// scorer enforce one shared enum (DES-05). Re-exported under the old name.
+const FALLBACK_CATEGORY_MAP = CATEGORY_ALIASES;
+
+// The scoring buckets defined below must be exactly the canonical set —
+// drift here is a programming error, so fail at import time.
+for (const key of CANONICAL_CATEGORIES) {
+  if (!CATEGORIES[key]) throw new Error(`ScoringEngine: canonical category "${key}" missing from CATEGORIES`);
+}
+for (const key of Object.keys(CATEGORIES)) {
+  if (!CANONICAL_CATEGORIES.includes(key)) throw new Error(`ScoringEngine: non-canonical category "${key}" in CATEGORIES`);
+}
 
 const GRADES = [  { min: 90, letter: 'A', label: 'Ship it!',                    color: 'green' },
   { min: 75, letter: 'B', label: 'Minor issues to review',       color: 'cyan' },
@@ -189,7 +184,10 @@ export class ScoringEngine {
     if (FALLBACK_CATEGORY_MAP[findingCategory] !== undefined) {
       return FALLBACK_CATEGORY_MAP[findingCategory];
     }
-    return 'injection'; // default fallback
+    // Fail fast (DES-05): an unrecognized category is a programming error in
+    // the producing agent, not a scoring decision. createFinding rejects
+    // these at creation time; this guards findings built outside it.
+    throw new TypeError(`Unknown finding category ${JSON.stringify(findingCategory)} (expected one of ${LEGAL_FINDING_CATEGORIES.join('|')})`);
   }
 
   /**
