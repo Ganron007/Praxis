@@ -155,6 +155,29 @@ function mergeStates(a, b) {
   });
 }
 
+/**
+ * Value identifiers referenced by an expression's *code* parts: string
+ * literal contents are stripped, f-string/template interpolations are kept,
+ * and call targets / member receivers are excluded (their env state does
+ * not describe the expression's value). `f"echo {bar}"` resolves to [bar];
+ * `base64.b64decode(tmp).decode()` resolves to [tmp].
+ */
+function exprValueIdentifiers(s) {
+  const code = String(s)
+    .replace(/`(?:\\.|[^`\\]|\$\{[^}]*\})*`/g, m => [...m.matchAll(/\$\{([^}]*)\}/g)].map(x => x[1]).join(' '))
+    .replace(/f"(?:\\.|[^"\\]|\{[^}]*\})*"/g, m => [...m.matchAll(/\{([^}]*)\}/g)].map(x => x[1]).join(' '))
+    .replace(/f'(?:\\.|[^'\\]|\{[^}]*\})*'/g, m => [...m.matchAll(/\{([^}]*)\}/g)].map(x => x[1]).join(' '))
+    .replace(/'(?:\\.|[^'\\])*'/g, "''")
+    .replace(/"(?:\\.|[^"\\])*"/g, '""');
+  const out = [];
+  for (const m of code.matchAll(/\b([A-Za-z_][A-Za-z0-9_]*)\b/g)) {
+    const rest = code.slice(m.index + m[1].length);
+    if (/^\s*\(/.test(rest) || /^\s*\./.test(rest)) continue;
+    out.push(m[1]);
+  }
+  return out;
+}
+
 function splitCallArgs(argStr) {
   const args = [];
   let depth = 0;
@@ -253,8 +276,22 @@ const SINK_SPECS = [
     owasp: 'A05:2025',
     severity: 'critical',
     re: /\b(?:eval|exec|render_template_string|jinja2\.Template|Template|env\.from_string)\s*\(([^;\n]+)\)/,
-    checkArg(rawArgs, line, evalExpr) {
+    // Plain-string-literal validation guard (QUAL-01): sink var must be a
+    // quoted literal (startswith/endswith quote checks with early return in
+    // the surrounding code) — eval then only ever sees a quoted string, not
+    // attacker-controlled code.
+    guardSafe(rawArgs, codeAround) {
+      const args = splitCallArgs(rawArgs);
+      const varM = String(args[0] || '').trim().match(/^([A-Za-z_]\w*)/);
+      if (!varM || !codeAround) return false;
+      const esc = varM[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const hasStart = new RegExp(`\\b${esc}\\.startswith\\(\\s*['"]`).test(codeAround);
+      const hasEnd = new RegExp(`\\b${esc}\\.endswith\\(\\s*['"]`).test(codeAround);
+      return hasStart && hasEnd && /\breturn\b/.test(codeAround);
+    },
+    checkArg(rawArgs, line, evalExpr, codeAround) {
       if (/\b(?:os|re|pattern)\./.test(line)) return null;
+      if (this.guardSafe(rawArgs, codeAround)) return null;
       const args = splitCallArgs(rawArgs);
       const st = evalExpr(args[0] || '');
       return st.tainted ? st : null;
@@ -607,6 +644,9 @@ export class DataflowAnalyzer {
     let constMap = new Map();
     let containers = new Map(); // name -> { keys: Map<string, State>, items: State[] }
     let skipDepth = null; // Python indentation depth of an unreachable constant branch
+    let skipKind = null; // 'dead-if' (else reachable) | 'dead-else' (else/elif unreachable)
+    const elseDeadStack = []; // indents of known-true ifs whose else branch is dead
+    const condStack = []; // indents of open Python conditional/loop headers (QUAL-01 join semantics)
     let matchTarget = null;
     let inWebHandler = /\b(?:flask|express|fastapi|app\.route|@app\.|@router\.)\b/i.test(code);
 
@@ -647,6 +687,14 @@ export class DataflowAnalyzer {
         }
       }
 
+      // ConfigParser-style two-arg lookup `conf.get('section', 'key')`
+      const configGet = s.match(/^([A-Za-z_]\w*)\.get\s*\(\s*['"][^'"]*['"]\s*,\s*['"]([^'"]+)['"]\s*\)$/);
+      if (configGet && containers.has(configGet[1])) {
+        const cont = containers.get(configGet[1]);
+        if (cont.keys.has(configGet[2])) return cont.keys.get(configGet[2]);
+        return makeState();
+      }
+
       // Container key lookup `d['k']` or `d.get('k')` or `lst[N]`
       const dictGet = s.match(/^([A-Za-z_]\w*)(?:\.get\s*\(\s*|\[\s*)['"]([^'"]+)['"]\s*(?:,[^\])]+)?(?:\]|\))$/);
       if (dictGet && containers.has(dictGet[1])) {
@@ -674,14 +722,25 @@ export class DataflowAnalyzer {
         }
       }
 
-      // Inspect referenced identifiers inside expression / f-string / concat / format
-      const ids = s.match(/\b[A-Za-z_][A-Za-z0-9_]*\b/g) || [];
+      // Inspect referenced identifiers inside expression / f-string / concat / format.
+      // Known-safe composition (QUAL-01): when every referenced identifier has
+      // positive safe provenance in env (constant or sanitized) and none is
+      // tainted, the expression is provably untainted — return sanitized
+      // instead of the unknown default so safe-line marking can suppress
+      // coarse regex rules on it. Merely-present-but-opaque env entries
+      // (e.g. a list variable whose items we did not track, or an object
+      // built by an untracked factory call) keep the unknown verdict.
+      const ids = exprValueIdentifiers(s);
       let agg = null;
+      let allPositivelySafe = ids.length > 0;
       for (const id of ids) {
         const st = env.get(id);
+        if (!st || !(st.hasConst || st.sanitized) || st.tainted) allPositivelySafe = false;
         if (st && st.tainted) agg = mergeStates(agg, st);
       }
-      return agg || makeState();
+      if (agg) return agg;
+      if (allPositivelySafe) return makeState({ sanitized: true });
+      return makeState();
     };
 
     const pushFinding = (spec, lineNo, matched, sourceKind) => {
@@ -774,20 +833,58 @@ export class DataflowAnalyzer {
         constMap = new Map();
         containers = new Map();
         skipDepth = null;
+        skipKind = null;
+        elseDeadStack.length = 0;
+        condStack.length = 0;
       }
 
       // Exit unreachable Python dead-constant branch when dedenting
       if (skipDepth !== null) {
         if (indent <= skipDepth && /^(?:elif\b|else\s*:)/.test(trimmed)) {
+          if (skipKind === 'dead-else') continue; // elif/else chain is also dead; keep skipping
           skipDepth = null; // enter reachable else branch
+          skipKind = null;
           continue;
         }
         if (indent <= skipDepth) {
           skipDepth = null;
+          skipKind = null;
         } else {
           continue;
         }
       }
+
+      // Enter the dead else/elif block of a known-true constant if
+      if (/^(?:elif\b|else\s*:)/.test(trimmed)) {
+        const deadIdx = elseDeadStack.lastIndexOf(indent);
+        if (deadIdx >= 0) {
+          elseDeadStack.splice(deadIdx, 1);
+          skipDepth = indent;
+          skipKind = 'dead-else';
+          continue;
+        }
+      }
+
+      // Conditional-block tracking (QUAL-01 soundness): assignments under a
+      // Python conditional/loop header may not execute, so they join (merge)
+      // into env instead of overwriting — a conditional `x = ""` must not
+      // clobber taint from an unconditional `x = request...` assignment.
+      while (condStack.length && indent <= condStack[condStack.length - 1]) condStack.pop();
+      if (ext === '.py' && /^(?:if|elif|else|for|while|with|try|except|match|case)\b[^;]*:\s*$/.test(trimmed)) {
+        condStack.push(indent);
+      }
+      const inConditional = ext === '.py' && condStack.length > 0 && indent > condStack[condStack.length - 1];
+      const setJoined = (name, st) => {
+        const prev = env.get(name);
+        if (!inConditional || !prev) {
+          env.set(name, st);
+          if (st.hasConst) constMap.set(name, st.constVal); else constMap.delete(name);
+          return;
+        }
+        if (prev.hasConst && st.hasConst && prev.constVal === st.constVal) { env.set(name, st); return; }
+        env.set(name, mergeStates(prev, st));
+        constMap.delete(name);
+      };
 
       // Simple dead constant branch tracking (`if (7 * 42) - num > 200:` and `match guess: case 'A':`)
       const pyIf = trimmed.match(/^if\s+(.+?)\s*:$/);
@@ -795,7 +892,11 @@ export class DataflowAnalyzer {
         const cond = evalConstExpr(pyIf[1], constMap);
         if (cond.known && cond.val === false) {
           skipDepth = indent;
+          skipKind = 'dead-if';
           continue;
+        }
+        if (cond.known && cond.val === true) {
+          elseDeadStack.push(indent);
         }
       }
       const pyMatch = trimmed.match(/^match\s+([A-Za-z_]\w*)\s*:$/);
@@ -838,12 +939,26 @@ export class DataflowAnalyzer {
         }
       }
 
+      // ConfigParser-style store `conf.set('section', 'key', expr)` — tracked
+      // in the same container-key space as dict assignments so a later
+      // `conf.get('section', 'key')` resolves to the stored value's state.
+      const configSet = trimmed.match(/^([A-Za-z_]\w*)\.set\(\s*['"][^'"]*['"]\s*,\s*['"]([^'"]+)['"]\s*,\s*(.+)\);?$/);
+      if (configSet) {
+        const [, cName, cKey, cValue] = configSet;
+        if (!containers.has(cName)) containers.set(cName, { keys: new Map(), items: [] });
+        const cPrev = containers.get(cName).keys.get(cKey);
+        const cState = evalExpr(cValue);
+        containers.get(cName).keys.set(cKey, inConditional && cPrev ? mergeStates(cPrev, cState) : cState);
+      }
+
       // Dict key assignment `d['k'] = expr`
       const dictAssign = trimmed.match(/^([A-Za-z_]\w*)\[\s*['"]([^'"]+)['"]\s*\]\s*=\s*(.+)$/);
       if (dictAssign) {
         const [, dName, kName, rhs] = dictAssign;
         if (!containers.has(dName)) containers.set(dName, { keys: new Map(), items: [] });
-        containers.get(dName).keys.set(kName, evalExpr(rhs));
+        const dPrev = containers.get(dName).keys.get(kName);
+        const dState = evalExpr(rhs);
+        containers.get(dName).keys.set(kName, inConditional && dPrev ? mergeStates(dPrev, dState) : dState);
       }
 
       // List append `lst.append(expr)` / `lst.push(expr)`
@@ -860,7 +975,7 @@ export class DataflowAnalyzer {
         const items = containers.get(listPop[2]).items;
         const idx = listPop[3] ? Number(listPop[3]) : 0;
         const popped = items.splice(idx, 1)[0] || makeState();
-        env.set(listPop[1], popped);
+        setJoined(listPop[1], popped);
       }
 
       // Accumulative string append (`RESPONSE += expr` -> Flask route HTML XSS)
@@ -916,9 +1031,7 @@ export class DataflowAnalyzer {
             if (cont && cont.items[idx]) slotState = cont.items[idx];
           }
           if (!local) return;
-          env.set(local, slotState);
-          if (slotState.hasConst) constMap.set(local, slotState.constVal);
-          else constMap.delete(local);
+          setJoined(local, slotState);
         });
       }
 
@@ -926,9 +1039,7 @@ export class DataflowAnalyzer {
       else if (assignM && !trimmed.startsWith('if ') && !trimmed.startsWith('elif ') && !trimmed.startsWith('return ')) {
         const [, lhs, rhs] = assignM;
         const st = evalExpr(rhs);
-        env.set(lhs, st);
-        if (st.hasConst) constMap.set(lhs, st.constVal);
-        else constMap.delete(lhs);
+        setJoined(lhs, st);
 
         // Weak PRNG assigned to security/cookie/token variable (or in non-ML web handler)
         if (!isMlContext && RANDOM_CALL_RE.test(rhs) && (SECURITY_RANDOM_NAME_RE.test(lhs) || inWebHandler)) {
@@ -986,7 +1097,7 @@ export class DataflowAnalyzer {
           // Track provably constant/sanitized sink lines so coarse regex rules don't FP on them
           const firstArg = splitCallArgs(sm[1])[0] || '';
           const argState = evalExpr(firstArg);
-          if (argState.hasConst || argState.sanitized) {
+          if (argState.hasConst || argState.sanitized || spec.guardSafe?.(sm[1], codeAround)) {
             safeCallLines.add(lineNo);
           }
         }

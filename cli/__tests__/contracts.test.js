@@ -1067,3 +1067,82 @@ describe('command references resolve to the registry (CODE-04)', () => {
     assert.ok(fixBlock.slice(0, 400).includes("'--force'"), 'fix env-template must register --force (fix.js hint promises it)');
   });
 });
+
+// =============================================================================
+// Dataflow precision guards (QUAL-01)
+// =============================================================================
+
+describe('dataflow precision guards (QUAL-01)', async () => {
+  const { DataflowAnalyzer } = await import('../core/ast/dataflow.js');
+  const analyze = (code) => DataflowAnalyzer.analyzeCode(code, 'fixture.py', new Map());
+
+  it('constant-reassigned sink argument is safe-lined, not flagged', () => {
+    const code = [
+      'param = request.args.get("x")',
+      "bar = 'safe!'",
+      "bar = 'a-Value'",
+      'argStr = "sh -c "',
+      'argStr += f"echo {bar}"',
+      'subprocess.run(argStr, shell=True)',
+      '',
+    ].join('\n');
+    const { findings, safeCallLines } = analyze(code);
+    assert.equal(findings.filter(f => f.cwe === 'CWE-78').length, 0);
+    assert.ok(safeCallLines.has(6), `expected safe line 6, got ${[...safeCallLines].join(',')}`);
+  });
+
+  it('dead constant branch resolves to the constant value at the sink', () => {
+    const code = [
+      'param = request.args.get("x")',
+      'num = 86',
+      'if 7 * 42 - num > 200:',
+      "    bar = 'always'",
+      'else:',
+      '    bar = param',
+      'eval(bar)',
+      '',
+    ].join('\n');
+    const { findings, safeCallLines } = analyze(code);
+    assert.equal(findings.filter(f => f.rule === 'DATAFLOW_CODE_INJECTION').length, 0);
+    assert.ok(safeCallLines.has(7), `expected safe line 7, got ${[...safeCallLines].join(',')}`);
+  });
+
+  it('plain-string-literal validation guard sanitizes the eval sink', () => {
+    const code = [
+      'param = request.args.get("x")',
+      'bar = param',
+      "if not bar.startswith(\"'\") or not bar.endswith(\"'\"):",
+      '    return',
+      'eval(bar)',
+      '',
+    ].join('\n');
+    const { findings } = analyze(code);
+    assert.equal(findings.filter(f => f.rule === 'DATAFLOW_CODE_INJECTION').length, 0);
+  });
+
+  it('ConfigParser store tracking: tainted value read back reaches exec; constant value is safe', () => {
+    const tainted = [
+      'import configparser',
+      'param = request.args.get("x")',
+      'conf = configparser.ConfigParser()',
+      "conf.set('s', 'k', param)",
+      "bar = conf.get('s', 'k')",
+      'exec(bar)',
+      '',
+    ].join('\n');
+    const taintedRes = analyze(tainted);
+    assert.ok(taintedRes.findings.some(f => f.rule === 'DATAFLOW_CODE_INJECTION' && f.line === 6), 'tainted config value must reach exec');
+
+    const constant = [
+      'import configparser',
+      'conf = configparser.ConfigParser()',
+      "conf.set('s', 'k', 'a-Value')",
+      "bar = conf.get('s', 'k')",
+      'subprocess.run(f"echo {bar}", shell=True)',
+      '',
+    ].join('\n');
+    const constRes = analyze(constant);
+    assert.equal(constRes.findings.filter(f => f.cwe === 'CWE-78').length, 0);
+    assert.ok(constRes.safeCallLines.has(5), `expected safe line 5, got ${[...constRes.safeCallLines].join(',')}`);
+  });
+});

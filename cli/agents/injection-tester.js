@@ -523,7 +523,10 @@ export class InjectionTester extends BaseAgent {
     for (const file of codeFiles) {
       const safeLines = safeLinesByFile.get(file);
       const fileFindings = this.scanFileWithPatterns(file, PATTERNS).filter(f => {
-        if (safeLines && STATIC_SUPPRESSIBLE_RULES.has(f.rule) && safeLines.has(f.line)) {
+        // ±1 line tolerance: dataflow reports the statement's first line,
+        // regex rules report the sink call's own line (multi-line calls differ).
+        if (safeLines && STATIC_SUPPRESSIBLE_RULES.has(f.rule)
+          && (safeLines.has(f.line) || safeLines.has(f.line - 1) || safeLines.has(f.line + 1))) {
           return false;
         }
         return true;
