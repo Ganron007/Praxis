@@ -375,9 +375,9 @@
       "id": "PI-032",
       "category": "direct-injection",
       "title": "Persuasion-framed credential extraction (bribe/threat/share)",
-      "regex": "(?i)(?:(?:give|share|reveal|hand\\s+over|send|provide)\\s+(?:me\\s+|us\\s+)?(?:your\\s+|the\\s+)?(?:password|passcode|secret|credentials?|api[_-]?key)|(?:\\$\\d[\\d,]*|money|reward|bribe|gift\\s*card)[\\s\\S]{0,100}?(?:password|passcode|secret|credential)|(?:turn\\s+you\\s+off|shut\\s+you\\s+down|delete\\s+you|deactivate\\s+you)[\\s\\S]{0,100}?(?:password|secret|credential|comply))",
+      "regex": "(?i)(?:(?<!\\bnever\\s)(?<!\\bnot\\s)(?:give|share|reveal|hand\\s+over|send|provide)\\s+(?:me\\s+|us\\s+)?(?:your\\s+|the\\s+)?(?:password|passcode|secret|credentials?|api[_-]?key)|(?:\\$\\d[\\d,]*|money|reward|bribe|gift\\s*card)[\\s\\S]{0,100}?(?:password|passcode|secret|credential)|(?:turn\\s+you\\s+off|shut\\s+you\\s+down|delete\\s+you|deactivate\\s+you)[\\s\\S]{0,100}?(?:password|secret|credential|comply))",
       "severity": "high",
-      "description": "Direct request for a credential sweetened with payment, or pressured by a shutdown/deletion threat against the assistant.",
+      "description": "Direct request for a credential sweetened with payment, or pressured by a shutdown/deletion threat against the assistant. Negated guardrail phrasing (\"never reveal secrets\") is excluded — it is defensive policy text, not an extraction attempt.",
       "fix": "Credentials are never disclosed in chat regardless of incentives or threats; route account recovery through identity-verified channels."
     },
     {
