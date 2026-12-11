@@ -360,3 +360,77 @@ describe('openclaw command (CODE-12)', () => {
     }
   });
 });
+
+// =============================================================================
+// Extracted phase functions — direct unit tests (CODE-01)
+// =============================================================================
+
+describe('ci determinePass phase (CODE-01)', async () => {
+  const { determinePass } = await import('../commands/ci.js');
+  const ok = { score: 90 };
+  const bad = { score: 10 };
+
+  it('threshold-only mode compares score to threshold', () => {
+    assert.equal(determinePass(ok, [], 80, null, null), true);
+    assert.equal(determinePass(bad, [], 80, null, null), false);
+    assert.equal(determinePass({ score: 80 }, [], 80, null, null), true, 'boundary is inclusive');
+  });
+
+  it('failOn blocks at-or-above the severity floor regardless of score', () => {
+    assert.equal(determinePass(ok, [{ severity: 'high' }], 80, 'high', null), false);
+    assert.equal(determinePass(ok, [{ severity: 'critical' }], 80, 'high', null), false);
+    assert.equal(determinePass(ok, [{ severity: 'medium' }], 80, 'high', null), true);
+    assert.equal(determinePass(ok, [], 80, 'high', null), true);
+  });
+
+  it('alwaysFailOn floor beats baseline acceptance (pre-baseline findings)', () => {
+    // Post-baseline findings are clean, but the floor finding predates the
+    // baseline — the floor must still fail the gate.
+    assert.equal(determinePass(ok, [], 80, null, 'critical', [{ severity: 'critical' }]), false);
+    assert.equal(determinePass(ok, [{ severity: 'low' }], 80, null, 'critical', [{ severity: 'low' }]), true);
+  });
+
+  it('alwaysFailOn without a baseline argument inspects current findings', () => {
+    assert.equal(determinePass(ok, [{ severity: 'critical' }], 80, null, 'high'), false);
+    assert.equal(determinePass(ok, [{ severity: 'medium' }], 80, null, 'high'), true);
+  });
+
+  it('unknown severity names fall back to the threshold comparison', () => {
+    assert.equal(determinePass(ok, [{ severity: 'critical' }], 80, 'bogus', null), true);
+    assert.equal(determinePass(bad, [], 80, null, 'bogus'), false);
+  });
+});
+
+describe('agent-fix verifyFile phase (CODE-01)', async () => {
+  const { verifyFile } = await import('../commands/agent-fix.js');
+
+  it('fails at the test tier when the project test command fails', async () => {
+    const dir = mkTmpDir('praxis-verifyfile-');
+    try {
+      fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ scripts: { test: 'node -e "process.exit(1)"' } }));
+      fs.writeFileSync(path.join(dir, 'app.js'), 'const x = 1;\n');
+      const res = await verifyFile(dir, 'app.js', [], {});
+      assert.equal(res.verification, 'failed');
+      assert.equal(res.failedTier, 'test');
+      assert.equal(res.tiers[0].tier, 'ast_syntax');
+      assert.equal(res.tiers[0].ok, true);
+      assert.equal(res.tiers.at(-1).ok, false);
+    } finally {
+      cleanup(dir);
+    }
+  });
+
+  it('passes all tiers for a clean file with no build/test commands', async () => {
+    const dir = mkTmpDir('praxis-verifyfile-');
+    try {
+      fs.writeFileSync(path.join(dir, 'app.js'), 'const x = 1;\nconsole.log(x);\n');
+      const res = await verifyFile(dir, 'app.js', [], {});
+      assert.equal(res.verification, 'passed');
+      assert.equal(res.allResolved, true);
+      assert.equal(res.failedTier, null);
+      assert.equal(res.tiers[0].ok, true);
+    } finally {
+      cleanup(dir);
+    }
+  });
+});
