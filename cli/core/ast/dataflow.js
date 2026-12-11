@@ -692,13 +692,13 @@ export class DataflowAnalyzer {
     };
 
     // ── MCP tool-handler discovery (FEAT-02) ──────────────────────────────
-    // Named handlers registered via server.tool/registerTool and inline
+    // Named handlers registered via the tool-registration APIs and inline
     // arrow handlers are seeded as taint sources at their definition
     // lines below; Python FastMCP @tool decorators seed the next def.
     const toolHandlerNames = new Set();
     const inlineToolParams = new Map(); // lineNo -> [param names]
     {
-      const registerRe = /\b(?:server|app)\s*\.\s*tool\s*\(|\bregisterTool\s*\(/g;
+      const registerRe = /\b(?:server|app)\s*\.\s*tool\s*\(|\bregisterTool\s*\(/g; // praxis-ignore MCP_TOOL_SHELL_EXEC — detector regex
       let m;
       while ((m = registerRe.exec(code)) !== null) {
         const rest = code.slice(m.index + m[0].length);
