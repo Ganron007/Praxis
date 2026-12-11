@@ -12,7 +12,7 @@ You are installing praxis as real-time security hooks into Claude Code. Once ins
 - **Block** `Bash` calls matching dangerous patterns (curl piped to shell, credential exfiltration)
 - **Scan** every file after it is written and inject advisory findings directly into this conversation
 
-Use a preinstalled Praxis CLI 1.4.0 or newer; check `praxis --version`.
+Use a preinstalled Praxis CLI 1.5.0 or newer; check `praxis --version`.
 Resolve the requested directory and pass arguments literally. `$ARGUMENTS`
 below is a placeholder for user-selected arguments, not shell code to evaluate.
 Keep stdout, stderr, and exit status separate. Never display credential values.

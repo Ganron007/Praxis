@@ -23,7 +23,7 @@ the VS Code extension.
 1. Commit the complete release and push it. Wait for CI to pass on that exact
    commit, including all four Node versions, determinism, package/editor checks,
    and the local Action smoke test.
-2. Create an annotated immutable version tag, such as `v1.4.0`, on that commit.
+2. Create an annotated immutable version tag, such as `v1.5.0`, on that commit.
    Never replace a previously published version tag with different source.
 3. Pack the committed source with `npm pack`. Attach the tarball and its SHA-256
    checksum to the GitHub release, using the reviewed release notes.
@@ -38,7 +38,7 @@ the VS Code extension.
 The maintainer publishes npm separately from the same clean, committed checkout:
 
 ```bash
-git checkout v1.4.0
+git checkout v1.5.0
 npm ci
 npm publish
 ```
