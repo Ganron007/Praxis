@@ -132,7 +132,7 @@
     <g transform="translate(24, 60)">
       <text x="0" y="16" font-family="sans-serif" font-size="14.5" font-weight="600" fill="#f3e8ff">• <tspan font-weight="700">28 Concurrent Agents:</tspan> Prompt Injection · MCP Abuse · Memory Poisoning · RAG · Pickles · Auth</text>
       <text x="0" y="42" font-family="sans-serif" font-size="14.5" font-weight="600" fill="#f3e8ff">• <tspan font-weight="700">AST &amp; Taint Engine:</tspan> Custom Pure-ESM AST (JS/TS) &amp; Python CST with ScopeTree &amp; Source-to-Sink Taint</text>
-      <text x="0" y="68" font-family="sans-serif" font-size="14.5" font-weight="700" fill="#34d399">• <tspan font-weight="700">Offline-First Core:</tspan> 125 secret &amp; code patterns, 7 cached Threat Intel feeds</text>
+      <text x="0" y="68" font-family="sans-serif" font-size="14.5" font-weight="700" fill="#34d399">• <tspan font-weight="700">Offline-First Core:</tspan> 107 secret patterns, 7 cached Threat Intel feeds</text>
     </g>
   </g>
 

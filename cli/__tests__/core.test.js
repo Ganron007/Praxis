@@ -721,8 +721,8 @@ describe('architecture diagram', async () => {
 
   it('states the real rule and feed counts', async () => {
     const patterns = await import('../utils/patterns.js');
-    const shared = patterns.SECRET_PATTERNS.length + patterns.SECURITY_PATTERNS.length;
-    assert.ok(visible.some(t => t.includes(`${shared} secret & code patterns`)),
+    const shared = patterns.SECRET_PATTERNS.length + (patterns.SECURITY_PATTERNS?.length || 0);
+    assert.ok(visible.some(t => t.includes(`${shared} secret patterns`)),
       `diagram must state the real shared-pattern count (${shared})`);
 
     // svgPath is <repo>/assets/..., so one `..` reaches the repo root.
@@ -775,7 +775,7 @@ describe('architecture diagram', async () => {
     // Absolute width estimation is unreliable; compare against known-good lines.
     const bullets = visible.filter(t => t.startsWith('•'));
     const longestKnown = bullets
-      .filter(t => !/praxis web|rules export|security-severity|fingerprint|125 secret/.test(t))
+      .filter(t => !/praxis web|rules export|security-severity|fingerprint|secret patterns/.test(t))
       .reduce((a, b) => Math.max(a, b.length), 0);
     for (const b of bullets) {
       assert.ok(b.length <= longestKnown,
