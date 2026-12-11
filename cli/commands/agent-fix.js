@@ -53,6 +53,180 @@ const FIX_LOG_FILE = 'fixes.jsonl';
 // MAIN
 // =============================================================================
 
+// ── Extracted per-file fix phase (CODE-01 decomposition; verbatim move) ─────
+async function processFileFix({ provider, root, filePath, fileFindings, idx, options, branchCreated }) {
+
+    console.log();
+    console.log(chalk.bold(`  ${idx} ${chalk.cyan(filePath)} ${chalk.gray(`— ${fileFindings.length} finding(s)`)}`));
+    for (const f of fileFindings) {
+      console.log(`      ${severityLabel(f.severity)} ${f.title}${f.line ? chalk.gray(` (line ${f.line})`) : ''}`);
+    }
+
+    // ── Plan → apply → verify ladder, with one evidence-fed retry ──────────
+    const maxAttempts = options.maxAttempts || 2;
+    let retryEvidence = '';
+    let decision = null;
+    let finalPlan = null;
+    let finalVerified = null;
+    let snapshots = []; // files touched by the currently applied attempt
+    let ladderFailed = false; // verification failed with nothing resolved
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      if (retryEvidence) {
+        console.log(chalk.yellow(`      Verification failed — retrying plan with failure evidence (attempt ${attempt}/${maxAttempts})`));
+      }
+
+      // Generate plan
+      const planSpinner = ora({ text: retryEvidence ? 'Regenerating fix plan...' : 'Generating fix plan...', color: 'cyan', indent: 6 }).start();
+      const planResult = await generateBatchPlan(provider, root, filePath, fileFindings, retryEvidence);
+      planSpinner.stop();
+
+      if (!planResult.ok) {
+        const detail = describePlanFailure(planResult);
+        console.log(chalk.yellow(`      ${detail.message}`));
+        logFailure(root, { timestamp: new Date().toISOString(), file: filePath, findings: fileFindings.map(f => ({ title: f.title, line: f.line, rule: f.rule })), ...planResult });
+        return { skippedEntry: { file: filePath, findings: fileFindings, reason: detail.reason } };
+      }
+      const plan = planResult.plan;
+
+      // Validate (allows new safe files like .env.example)
+      const validation = validatePlan(root, plan);
+      if (!validation.ok) {
+        console.log(chalk.yellow(`      Plan invalid: ${validation.reason}`));
+        logFailure(root, { timestamp: new Date().toISOString(), file: filePath, findings: fileFindings.map(f => ({ title: f.title, line: f.line, rule: f.rule })), reason: 'validation-rejected', detail: validation.reason, plan });
+        return { skippedEntry: { file: filePath, findings: fileFindings, reason: `plan-invalid: ${validation.reason}` } };
+      }
+
+      // Show plan
+      printPlan(plan, root);
+
+      if (options.planOnly) {
+        console.log(chalk.gray('      (plan-only mode — not applying)'));
+        finalPlan = null;
+        break;
+      }
+
+      // Each distinct plan needs approval, unless an explicit auto mode is enabled.
+      if (decision === null) {
+        const risk = (plan.risk || 'medium').toLowerCase();
+        const policy = evaluateAutoAccept(options, risk);
+        if (policy.accept) {
+          decision = 'a';
+          console.log(chalk.gray(`      (${policy.label}: auto-accepting)`));
+        } else if (policy.skipInCi) {
+          console.log(chalk.yellow(`      (ci: skipping ${risk}-risk plan — use --yolo to auto-accept)`));
+          return { skippedEntry: { file: filePath, findings: fileFindings, reason: `ci-risk-too-high:${risk}` } };
+        } else {
+          decision = await promptDecision(plan, root);
+        }
+      }
+
+      if (decision === 'q' || decision === 'quit') {
+        console.log(chalk.gray('      Stopping.'));
+        return { stop: true };
+      }
+      if (!['a', 'accept', 'y', 'yes'].includes(decision)) {
+        return { skippedEntry: { file: filePath, findings: fileFindings, reason: 'user-skipped' } };
+      }
+
+      // Revalidate after approval and roll back a partially applied plan on error.
+      let applyErr = null;
+      try {
+        snapshots = applyPlan(root, plan);
+      } catch (err) {
+        applyErr = err.message;
+      }
+
+      if (applyErr) {
+        console.log(chalk.red(`      Apply failed: ${applyErr}`));
+        return { skippedEntry: { file: filePath, findings: fileFindings, reason: `apply-failed: ${applyErr}` } };
+      }
+
+      // Verify — tiered ladder (build → tests → re-scan)
+      const verifySpinner = ora({ text: 'Verifying (build → tests → re-scan)...', color: 'cyan', indent: 6 }).start();
+      const verified = await verifyFile(root, filePath, fileFindings, options);
+      finalPlan = plan;
+      finalVerified = verified;
+
+      if (verified.allResolved) {
+        const ranTiers = (verified.tiers || []).map(t => t.tier);
+        verifySpinner.succeed(chalk.green(`Fix verified — ${fileFindings.length} finding(s) resolved (${[...ranTiers, 're-scan'].join(' → ')})`));
+        ladderFailed = false;
+        break;
+      }
+
+      if (verified.someResolved) {
+        verifySpinner.warn(chalk.yellow(`Partial: ${verified.resolvedCount}/${fileFindings.length} resolved`));
+        ladderFailed = false;
+      } else {
+        verifySpinner.warn(chalk.yellow(`Verification failed at tier "${verified.failedTier}"`));
+        ladderFailed = true;
+      }
+
+      // Evidence-fed retry
+      if (attempt < maxAttempts && verified.evidence) {
+        restoreSnapshots(snapshots);
+        snapshots = [];
+        finalPlan = null;
+        finalVerified = null;
+        ladderFailed = false;
+        decision = null; // a regenerated plan needs its own approval
+        retryEvidence = verified.evidence;
+        continue;
+      }
+      break;
+    }
+
+    // Revert failed fixes (nothing resolved) so the repo stays consistent —
+    // even when the retry plan itself failed to generate.
+    if (ladderFailed && snapshots.length > 0) {
+      restoreSnapshots(snapshots);
+      console.log(chalk.yellow('      Reverted failed fix — file(s) restored to pre-fix state.'));
+      logFailure(root, {
+        timestamp: new Date().toISOString(),
+        file: filePath,
+        findings: fileFindings.map(f => ({ title: f.title, line: f.line, rule: f.rule })),
+        reason: 'verification-failed',
+        detail: finalVerified?.evidence || 'verification failed',
+        plan: finalPlan,
+      });
+      return { skippedEntry: { file: filePath, findings: fileFindings, reason: `verification-failed: ${finalVerified?.failedTier || 'unknown'}` } };
+    }
+
+    if (!finalPlan || !finalVerified) return {};
+
+    // Per-fix commit (if branch isolation in use)
+    const written = finalPlan.files.map(fc => path.resolve(root, fc.path));
+    let commitHash = null;
+    if (branchCreated) {
+      try {
+        execFileSync('git', ['add', '--', ...written], { cwd: root, stdio: 'pipe' });
+        const titles = fileFindings.slice(0, 3).map(f => f.title).join(', ');
+        const more   = fileFindings.length > 3 ? ` (+${fileFindings.length - 3} more)` : '';
+        const msg    = `fix(security): ${filePath} — ${titles}${more}`;
+        execFileSync('git', ['commit', '-m', msg], { cwd: root, stdio: 'pipe' });
+        commitHash = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf-8' }).trim();
+      } catch {
+        // commit failed — most likely nothing staged because edits were no-ops
+      }
+    }
+
+    // Log
+    logFix(root, {
+      timestamp: new Date().toISOString(),
+      file:      filePath,
+      findings:  fileFindings.map(f => ({ title: f.title, line: f.line, severity: f.severity, rule: f.rule })),
+      plan:      finalPlan,
+      verified:  finalVerified.allResolved,
+      verificationClass: finalVerified.verification,
+      verificationTiers: (finalVerified.tiers || []).map(t => ({ tier: t.tier, command: t.command, ok: t.ok })),
+      branch:    branchCreated,
+      commitHash,
+    });
+
+    return { appliedEntry: { file: filePath, plan: finalPlan, verified: finalVerified } };
+}
+
 export async function agentFixCommand(targetPath = '.', options = {}) {
   const root = path.resolve(targetPath);
 
@@ -188,190 +362,10 @@ export async function agentFixCommand(targetPath = '.', options = {}) {
   for (const [filePath, fileFindings] of byFile) {
     i++;
     if (stopped) break;
-
-    const idx = `[${i}/${byFile.size}]`;
-    console.log();
-    console.log(chalk.bold(`  ${idx} ${chalk.cyan(filePath)} ${chalk.gray(`— ${fileFindings.length} finding(s)`)}`));
-    for (const f of fileFindings) {
-      console.log(`      ${severityLabel(f.severity)} ${f.title}${f.line ? chalk.gray(` (line ${f.line})`) : ''}`);
-    }
-
-    // ── Plan → apply → verify ladder, with one evidence-fed retry ──────────
-    const maxAttempts = options.maxAttempts || 2;
-    let retryEvidence = '';
-    let decision = null;
-    let finalPlan = null;
-    let finalVerified = null;
-    let snapshots = []; // files touched by the currently applied attempt
-    let ladderFailed = false; // verification failed with nothing resolved
-
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      if (retryEvidence) {
-        console.log(chalk.yellow(`      Verification failed — retrying plan with failure evidence (attempt ${attempt}/${maxAttempts})`));
-      }
-
-      // Generate plan
-      const planSpinner = ora({ text: retryEvidence ? 'Regenerating fix plan...' : 'Generating fix plan...', color: 'cyan', indent: 6 }).start();
-      const planResult = await generateBatchPlan(provider, root, filePath, fileFindings, retryEvidence);
-      planSpinner.stop();
-
-      if (!planResult.ok) {
-        const detail = describePlanFailure(planResult);
-        console.log(chalk.yellow(`      ${detail.message}`));
-        logFailure(root, { timestamp: new Date().toISOString(), file: filePath, findings: fileFindings.map(f => ({ title: f.title, line: f.line, rule: f.rule })), ...planResult });
-        skipped.push({ file: filePath, findings: fileFindings, reason: detail.reason });
-        finalPlan = null;
-        break;
-      }
-      const plan = planResult.plan;
-
-      // Validate (allows new safe files like .env.example)
-      const validation = validatePlan(root, plan);
-      if (!validation.ok) {
-        console.log(chalk.yellow(`      Plan invalid: ${validation.reason}`));
-        logFailure(root, { timestamp: new Date().toISOString(), file: filePath, findings: fileFindings.map(f => ({ title: f.title, line: f.line, rule: f.rule })), reason: 'validation-rejected', detail: validation.reason, plan });
-        skipped.push({ file: filePath, findings: fileFindings, reason: `plan-invalid: ${validation.reason}` });
-        finalPlan = null;
-        break;
-      }
-
-      // Show plan
-      printPlan(plan, root);
-
-      if (options.planOnly) {
-        console.log(chalk.gray('      (plan-only mode — not applying)'));
-        finalPlan = null;
-        break;
-      }
-
-      // Each distinct plan needs approval, unless an explicit auto mode is enabled.
-      if (decision === null) {
-        const risk = (plan.risk || 'medium').toLowerCase();
-        const policy = evaluateAutoAccept(options, risk);
-        if (policy.accept) {
-          decision = 'a';
-          console.log(chalk.gray(`      (${policy.label}: auto-accepting)`));
-        } else if (policy.skipInCi) {
-          console.log(chalk.yellow(`      (ci: skipping ${risk}-risk plan — use --yolo to auto-accept)`));
-          skipped.push({ file: filePath, findings: fileFindings, reason: `ci-risk-too-high:${risk}` });
-          finalPlan = null;
-          break;
-        } else {
-          decision = await promptDecision(plan, root);
-        }
-      }
-
-      if (decision === 'q' || decision === 'quit') {
-        console.log(chalk.gray('      Stopping.'));
-        stopped = true;
-        finalPlan = null;
-        break;
-      }
-      if (!['a', 'accept', 'y', 'yes'].includes(decision)) {
-        skipped.push({ file: filePath, findings: fileFindings, reason: 'user-skipped' });
-        finalPlan = null;
-        break;
-      }
-
-      // Revalidate after approval and roll back a partially applied plan on error.
-      let applyErr = null;
-      try {
-        snapshots = applyPlan(root, plan);
-      } catch (err) {
-        applyErr = err.message;
-      }
-
-      if (applyErr) {
-        console.log(chalk.red(`      Apply failed: ${applyErr}`));
-        skipped.push({ file: filePath, findings: fileFindings, reason: `apply-failed: ${applyErr}` });
-        finalPlan = null;
-        break;
-      }
-
-      // Verify — tiered ladder (build → tests → re-scan)
-      const verifySpinner = ora({ text: 'Verifying (build → tests → re-scan)...', color: 'cyan', indent: 6 }).start();
-      const verified = await verifyFile(root, filePath, fileFindings, options);
-      finalPlan = plan;
-      finalVerified = verified;
-
-      if (verified.allResolved) {
-        const ranTiers = (verified.tiers || []).map(t => t.tier);
-        verifySpinner.succeed(chalk.green(`Fix verified — ${fileFindings.length} finding(s) resolved (${[...ranTiers, 're-scan'].join(' → ')})`));
-        ladderFailed = false;
-        break;
-      }
-
-      if (verified.someResolved) {
-        verifySpinner.warn(chalk.yellow(`Partial: ${verified.resolvedCount}/${fileFindings.length} resolved`));
-        ladderFailed = false;
-      } else {
-        verifySpinner.warn(chalk.yellow(`Verification failed at tier "${verified.failedTier}"`));
-        ladderFailed = true;
-      }
-
-      // Evidence-fed retry
-      if (attempt < maxAttempts && verified.evidence) {
-        restoreSnapshots(snapshots);
-        snapshots = [];
-        finalPlan = null;
-        finalVerified = null;
-        ladderFailed = false;
-        decision = null; // a regenerated plan needs its own approval
-        retryEvidence = verified.evidence;
-        continue;
-      }
-      break;
-    }
-
-    // Revert failed fixes (nothing resolved) so the repo stays consistent —
-    // even when the retry plan itself failed to generate.
-    if (ladderFailed && snapshots.length > 0) {
-      restoreSnapshots(snapshots);
-      console.log(chalk.yellow('      Reverted failed fix — file(s) restored to pre-fix state.'));
-      logFailure(root, {
-        timestamp: new Date().toISOString(),
-        file: filePath,
-        findings: fileFindings.map(f => ({ title: f.title, line: f.line, rule: f.rule })),
-        reason: 'verification-failed',
-        detail: finalVerified?.evidence || 'verification failed',
-        plan: finalPlan,
-      });
-      skipped.push({ file: filePath, findings: fileFindings, reason: `verification-failed: ${finalVerified?.failedTier || 'unknown'}` });
-      continue;
-    }
-
-    if (!finalPlan || !finalVerified) continue;
-
-    // Per-fix commit (if branch isolation in use)
-    const written = finalPlan.files.map(fc => path.resolve(root, fc.path));
-    let commitHash = null;
-    if (branchCreated) {
-      try {
-        execFileSync('git', ['add', '--', ...written], { cwd: root, stdio: 'pipe' });
-        const titles = fileFindings.slice(0, 3).map(f => f.title).join(', ');
-        const more   = fileFindings.length > 3 ? ` (+${fileFindings.length - 3} more)` : '';
-        const msg    = `fix(security): ${filePath} — ${titles}${more}`;
-        execFileSync('git', ['commit', '-m', msg], { cwd: root, stdio: 'pipe' });
-        commitHash = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf-8' }).trim();
-      } catch {
-        // commit failed — most likely nothing staged because edits were no-ops
-      }
-    }
-
-    // Log
-    logFix(root, {
-      timestamp: new Date().toISOString(),
-      file:      filePath,
-      findings:  fileFindings.map(f => ({ title: f.title, line: f.line, severity: f.severity, rule: f.rule })),
-      plan:      finalPlan,
-      verified:  finalVerified.allResolved,
-      verificationClass: finalVerified.verification,
-      verificationTiers: (finalVerified.tiers || []).map(t => ({ tier: t.tier, command: t.command, ok: t.ok })),
-      branch:    branchCreated,
-      commitHash,
-    });
-
-    applied.push({ file: filePath, plan: finalPlan, verified: finalVerified });
+    const outcome = await processFileFix({ provider, root, filePath, fileFindings, idx: `[${i}/${byFile.size}]`, options, branchCreated });
+    if (outcome.skippedEntry) skipped.push(outcome.skippedEntry);
+    if (outcome.appliedEntry) applied.push(outcome.appliedEntry);
+    if (outcome.stop) stopped = true;
   }
 
   // ── Final report ─────────────────────────────────────────────────────────

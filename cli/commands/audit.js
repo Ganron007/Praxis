@@ -77,67 +77,10 @@ const EFFORT_MAP = {
 // MAIN COMMAND
 // =============================================================================
 
-export async function auditCommand(targetPath = '.', options = {}) {
-  const machineOutput = options.json || options.sarif || options.csv || options.md;
-  let gitClone = null;
-  let effectivePath = targetPath;
-
-  // ── Remote Git Repository Support ─────────────────────────────────────────
-  if (isGitUrl(targetPath)) {
-    if (!machineOutput) printBanner();
-    const gitSpinner = machineOutput ? null : ora({ text: chalk.cyan(`Cloning remote Git repository: ${redactGitUrl(targetPath)}...`), color: 'cyan' }).start();
-    try {
-      gitClone = cloneGitRepo(targetPath, {
-        branch: options.branch,
-        depth: options.depth,
-        gitToken: options.gitToken,
-        submodules: options.submodules,
-        gitHistory: options.gitHistory,
-      });
-      effectivePath = gitClone.tempDir;
-      if (gitSpinner) gitSpinner.succeed(chalk.green(`Cloned ${gitClone.repoName} (${gitClone.displayUrl}) to temporary workspace`));
-    } catch (err) {
-      if (gitSpinner) gitSpinner.fail(chalk.red(err.message));
-      else console.error(chalk.red(err.message));
-      process.exitCode = 1;
-      return;
-    }
-  }
-
-  try {
-    const absolutePath = validateDir(effectivePath, { exitOnMissing: false });
-
-    if (!absolutePath) {
-      console.error(chalk.red('  Full scans require an existing directory.'));
-      process.exitCode = 1;
-      return;
-    }
-
-    let scanDirs;
-    try {
-      const explicitOutDir = options.outDir || options.resultsDir || null;
-      scanDirs = resolveScanDirs(gitClone ? redactGitUrl(targetPath) : absolutePath, explicitOutDir);
-    } catch (err) {
-      console.error(chalk.red(`  Invalid report output directory: ${err.message}`));
-      process.exitCode = 1;
-      return;
-    }
-    const { stateDir, reportsDir } = scanDirs;
-
-    if (!machineOutput && !gitClone) {
-      printBanner();
-    }
-
-  // ── Cache Layer ──────────────────────────────────────────────────────────
-  // --deep forces a fresh scan so taint analysis covers every finding,
-  // not just the ones from files changed since the last cached run.
-  const useCache = options.cache !== false && !options.deep;
-  const cache = new CacheManager(absolutePath, { stateDir });
-  let cacheData = useCache ? cache.load() : null;
-  let cacheDiff = null;
+// ── Extracted audit phases (CODE-01 decomposition; verbatim moves) ──────────
+async function runSecretPhase({ absolutePath, cache, cacheData, options, machineOutput, scanErrors }) {
   let allFiles = [];
-  const scanErrors = [];
-
+  let cacheDiff = null;
   // ── Phase 1: Secret Scan ──────────────────────────────────────────────────
   const secretSpinner = machineOutput ? null : ora({ text: chalk.white('[Phase 1/4] Scanning for secrets...'), color: 'cyan' }).start();
   let secretFindings = [];
@@ -229,6 +172,216 @@ export async function auditCommand(targetPath = '.', options = {}) {
     scanErrors.push({ phase: 'secrets', message: err.message });
     if (secretSpinner) secretSpinner.fail(chalk.red(`[Phase 1/4] Secret scan failed: ${err.message}`));
   }
+  return { secretFindings, allFiles, filesScanned, cacheDiff };
+}
+
+async function runDependencyPhase({ absolutePath, options, machineOutput, scanErrors }) {
+  // ── Phase 3: Dependency Audit ─────────────────────────────────────────────
+  let depVulns = [];
+  let dependencyAudit = options.deps === false ? 'skipped' : 'not-applicable';
+  if (options.deps !== false) {
+    const depSpinner = machineOutput ? null : ora({ text: chalk.white('[Phase 3/4] Auditing dependencies...'), color: 'cyan' }).start();
+    try {
+      const depResult = await runDepsAudit(absolutePath);
+      depVulns = depResult.vulns || [];
+      dependencyAudit = depResult.error ? 'failed' : (depResult.pm ? 'complete' : 'not-applicable');
+      if (depResult.error) {
+        scanErrors.push({ phase: 'dependencies', message: depResult.error });
+        if (depSpinner) depSpinner.fail(chalk.red('[Phase 3/4] Dependency audit incomplete'));
+      } else if (depSpinner) depSpinner.succeed(
+        depVulns.length === 0
+          ? chalk.green('[Phase 3/4] Dependencies: clean')
+          : chalk.red(`[Phase 3/4] Dependencies: ${depVulns.length} CVE(s)`)
+      );
+    } catch (err) {
+      dependencyAudit = 'failed';
+      scanErrors.push({ phase: 'dependencies', message: err.message });
+      if (depSpinner) depSpinner.fail(chalk.red('[Phase 3/4] Dependency audit incomplete'));
+    }
+  } else if (!machineOutput) {
+    console.log(chalk.gray('  [Phase 3/4] Dependencies: skipped (--no-deps)'));
+  }
+  return { depVulns, dependencyAudit };
+}
+
+async function runLegalPhase({ absolutePath, allFiles, options, machineOutput, scanErrors }) {
+  // ── Phase 3b: Legal Risk Scan (opt-in) ───────────────────────────────────
+  let legalFindings = [];
+  if (options.includeLegal) {
+    const legalSpinner = machineOutput ? null : ora({ text: chalk.white('[Phase 3b] Legal risk scan…'), color: 'cyan' }).start();
+    try {
+      const legalAgent = new LegalRiskAgent();
+      legalFindings = await legalAgent.analyze({ rootPath: absolutePath, files: allFiles });
+      if (legalSpinner) legalSpinner.succeed(
+        legalFindings.length === 0
+          ? chalk.green('[Phase 3b] Legal: clean')
+          : chalk.yellow(`[Phase 3b] Legal: ${legalFindings.length} finding(s)`)
+      );
+    } catch (err) {
+      scanErrors.push({ phase: 'legal', message: err.message });
+      if (legalSpinner) legalSpinner.fail(chalk.red('[Phase 3b] Legal scan incomplete'));
+    }
+  }
+  return { legalFindings };
+}
+
+function emitAuditOutputs({ options, machineOutput, filteredFindings, depVulns, scoreResult, recon, remediationPlan, absolutePath, filesScanned, jsonPayloadString, reportsDir, gitClone, agentResults }) {
+  if (options.csv) {
+    outputCSV(filteredFindings, depVulns, scoreResult, absolutePath);
+  } else if (options.md) {
+    outputMarkdown(scoreResult, filteredFindings, depVulns, remediationPlan, absolutePath);
+  } else if (options.json) {
+    console.log(jsonPayloadString);
+  } else if (options.sarif) {
+    outputSARIF(filteredFindings, absolutePath);
+  } else {
+    printReport(scoreResult, filteredFindings, depVulns, recon, remediationPlan, absolutePath, filesScanned);
+  }
+
+  // ── HTML Report — always on for human output, or when --html / --out-dir is explicit ──
+  const explicitHtml = typeof options.html === 'string' || options.html === true;
+  const explicitOutDir = Boolean(options.outDir || options.resultsDir);
+  if (explicitHtml || explicitOutDir || (!options.json && !options.sarif && !options.csv && !options.md)) {
+    const rawHtmlOpt = typeof options.html === 'string' ? options.html : null;
+    const htmlPath = rawHtmlOpt
+      ? (explicitOutDir ? resolveReportFilePath(reportsDir, rawHtmlOpt) : rawHtmlOpt)
+      : path.join(reportsDir, 'praxis-report.html');
+    fs.mkdirSync(path.dirname(path.resolve(htmlPath)), { recursive: true });
+    const reporter = new HTMLReporter();
+    if (gitClone) scoreResult.displayName = gitClone.repoName;
+    reporter.generateToFile(scoreResult, filteredFindings, recon, absolutePath, htmlPath, agentResults, filesScanned);
+
+    // If --html-dir or --suite specified, also generate granular multi-page report suite
+    if (options.htmlDir || options['html-dir'] || options.suite) {
+      const rawSuite = options.htmlDir || options['html-dir'] || options.suite;
+      const suiteDir = typeof rawSuite === 'string'
+        ? (explicitOutDir ? resolveReportFilePath(reportsDir, rawSuite) : rawSuite)
+        : path.join(reportsDir, 'report');
+      fs.mkdirSync(path.resolve(suiteDir), { recursive: true });
+      reporter.generateReportSuite(scoreResult, filteredFindings, depVulns, recon, remediationPlan, absolutePath, suiteDir, agentResults, filesScanned);
+    }
+
+    // Keep stdout pure JSON/SARIF when combined with machine output
+    const note = machineOutput ? console.error : console.log;
+    note();
+    note(chalk.cyan(`  Full report: ${chalk.white.bold(htmlPath)}`));
+    note(chalk.gray(`  Results dir: ${reportsDir}`));
+
+    // PDF export
+    if (options.pdf) {
+      const rawPdfOpt = typeof options.pdf === 'string' ? options.pdf : null;
+      const pdfPath = rawPdfOpt
+        ? (explicitOutDir ? resolveReportFilePath(reportsDir, rawPdfOpt) : rawPdfOpt)
+        : path.join(reportsDir, 'praxis-report.pdf');
+      const result = generatePDF(path.resolve(htmlPath), path.resolve(pdfPath));
+      if (result) {
+        note(chalk.cyan(`  PDF report:  ${chalk.white.bold(pdfPath)}`));
+      } else {
+        // Fallback: print-optimized HTML
+        const fallbackPath = pdfPath.replace(/\.pdf$/, '.print.html');
+        generatePrintHTML(path.resolve(htmlPath), path.resolve(fallbackPath));
+        note(chalk.yellow(`  Chrome not found — saved print-optimized HTML: ${fallbackPath}`));
+        note(chalk.gray('  Open in a browser and Print → Save as PDF'));
+      }
+    }
+  }
+}
+
+function resolveExitCode({ scanComplete, verificationComplete, options, machineOutput, scoreResult, absolutePath }) {
+  if (!scanComplete || !verificationComplete) return 1;
+  if (scanComplete && verificationComplete && options.failBelow !== undefined) {
+    let threshold = 75;
+    if (options.failBelow === 'baseline') {
+      // Read baseline score from .praxis/hermes-baseline.json
+      const baselinePath = path.join(absolutePath, '.praxis', 'hermes-baseline.json');
+      try {
+        const baseline = JSON.parse(fs.readFileSync(baselinePath, 'utf-8'));
+        threshold = baseline.score || 0;
+        if (!machineOutput) {
+          console.log(chalk.gray(`  Baseline threshold: ${threshold}/100 (from ${baselinePath})`));
+        }
+      } catch {
+        if (!machineOutput) {
+          console.log(chalk.yellow(`  Warning: could not read baseline — using score 0 as threshold`));
+        }
+        threshold = 0;
+      }
+    } else {
+      const parsed = parseInt(options.failBelow, 10);
+      threshold = Number.isNaN(parsed) ? 75 : parsed;
+    }
+    return scoreResult.score >= threshold ? 0 : 1;
+  }
+  return undefined;
+}
+
+
+export async function auditCommand(targetPath = '.', options = {}) {
+  const machineOutput = options.json || options.sarif || options.csv || options.md;
+  let gitClone = null;
+  let effectivePath = targetPath;
+
+  // ── Remote Git Repository Support ─────────────────────────────────────────
+  if (isGitUrl(targetPath)) {
+    if (!machineOutput) printBanner();
+    const gitSpinner = machineOutput ? null : ora({ text: chalk.cyan(`Cloning remote Git repository: ${redactGitUrl(targetPath)}...`), color: 'cyan' }).start();
+    try {
+      gitClone = cloneGitRepo(targetPath, {
+        branch: options.branch,
+        depth: options.depth,
+        gitToken: options.gitToken,
+        submodules: options.submodules,
+        gitHistory: options.gitHistory,
+      });
+      effectivePath = gitClone.tempDir;
+      if (gitSpinner) gitSpinner.succeed(chalk.green(`Cloned ${gitClone.repoName} (${gitClone.displayUrl}) to temporary workspace`));
+    } catch (err) {
+      if (gitSpinner) gitSpinner.fail(chalk.red(err.message));
+      else console.error(chalk.red(err.message));
+      process.exitCode = 1;
+      return;
+    }
+  }
+
+  try {
+    const absolutePath = validateDir(effectivePath, { exitOnMissing: false });
+
+    if (!absolutePath) {
+      console.error(chalk.red('  Full scans require an existing directory.'));
+      process.exitCode = 1;
+      return;
+    }
+
+    let scanDirs;
+    try {
+      const explicitOutDir = options.outDir || options.resultsDir || null;
+      scanDirs = resolveScanDirs(gitClone ? redactGitUrl(targetPath) : absolutePath, explicitOutDir);
+    } catch (err) {
+      console.error(chalk.red(`  Invalid report output directory: ${err.message}`));
+      process.exitCode = 1;
+      return;
+    }
+    const { stateDir, reportsDir } = scanDirs;
+
+    if (!machineOutput && !gitClone) {
+      printBanner();
+    }
+
+  // ── Cache Layer ──────────────────────────────────────────────────────────
+  // --deep forces a fresh scan so taint analysis covers every finding,
+  // not just the ones from files changed since the last cached run.
+  const useCache = options.cache !== false && !options.deep;
+  const cache = new CacheManager(absolutePath, { stateDir });
+  let cacheData = useCache ? cache.load() : null;
+  let cacheDiff = null;
+  let allFiles = [];
+  const scanErrors = [];
+
+  const phase1 = await runSecretPhase({ absolutePath, cache, cacheData, options, machineOutput, scanErrors });
+  const secretFindings = phase1.secretFindings;
+  const filesScanned = phase1.filesScanned;
+  allFiles = phase1.allFiles;
+  cacheDiff = phase1.cacheDiff;
 
   // ── Phase 2: Agent Scan ───────────────────────────────────────────────────
   const orchestrator = await buildOrchestratorAsync(absolutePath, { quiet: true, trustPlugins: !gitClone && options.trustPlugins === true });
@@ -302,49 +455,12 @@ export async function auditCommand(targetPath = '.', options = {}) {
     if (agentSpinner) agentSpinner.fail(chalk.red(`[Phase 2/4] Agent scan failed: ${err.message}`));
   }
 
-  // ── Phase 3: Dependency Audit ─────────────────────────────────────────────
-  let depVulns = [];
-  let dependencyAudit = options.deps === false ? 'skipped' : 'not-applicable';
-  if (options.deps !== false) {
-    const depSpinner = machineOutput ? null : ora({ text: chalk.white('[Phase 3/4] Auditing dependencies...'), color: 'cyan' }).start();
-    try {
-      const depResult = await runDepsAudit(absolutePath);
-      depVulns = depResult.vulns || [];
-      dependencyAudit = depResult.error ? 'failed' : (depResult.pm ? 'complete' : 'not-applicable');
-      if (depResult.error) {
-        scanErrors.push({ phase: 'dependencies', message: depResult.error });
-        if (depSpinner) depSpinner.fail(chalk.red('[Phase 3/4] Dependency audit incomplete'));
-      } else if (depSpinner) depSpinner.succeed(
-        depVulns.length === 0
-          ? chalk.green('[Phase 3/4] Dependencies: clean')
-          : chalk.red(`[Phase 3/4] Dependencies: ${depVulns.length} CVE(s)`)
-      );
-    } catch (err) {
-      dependencyAudit = 'failed';
-      scanErrors.push({ phase: 'dependencies', message: err.message });
-      if (depSpinner) depSpinner.fail(chalk.red('[Phase 3/4] Dependency audit incomplete'));
-    }
-  } else if (!machineOutput) {
-    console.log(chalk.gray('  [Phase 3/4] Dependencies: skipped (--no-deps)'));
-  }
+  let depVulns;
+  let dependencyAudit;
+  ({ depVulns, dependencyAudit } = await runDependencyPhase({ absolutePath, options, machineOutput, scanErrors }));
 
-  // ── Phase 3b: Legal Risk Scan (opt-in) ───────────────────────────────────
-  let legalFindings = [];
-  if (options.includeLegal) {
-    const legalSpinner = machineOutput ? null : ora({ text: chalk.white('[Phase 3b] Legal risk scan…'), color: 'cyan' }).start();
-    try {
-      const legalAgent = new LegalRiskAgent();
-      legalFindings = await legalAgent.analyze({ rootPath: absolutePath, files: allFiles });
-      if (legalSpinner) legalSpinner.succeed(
-        legalFindings.length === 0
-          ? chalk.green('[Phase 3b] Legal: clean')
-          : chalk.yellow(`[Phase 3b] Legal: ${legalFindings.length} finding(s)`)
-      );
-    } catch (err) {
-      scanErrors.push({ phase: 'legal', message: err.message });
-      if (legalSpinner) legalSpinner.fail(chalk.red('[Phase 3b] Legal scan incomplete'));
-    }
-  }
+  let legalFindings;
+  ({ legalFindings } = await runLegalPhase({ absolutePath, allFiles, options, machineOutput, scanErrors }));
 
   // ── Phase 4: Merge, Score, and Build Plan ─────────────────────────────────
   const scoreSpinner = machineOutput ? null : ora({ text: chalk.white('[Phase 4/4] Computing security score...'), color: 'cyan' }).start();
@@ -734,65 +850,7 @@ export async function auditCommand(targetPath = '.', options = {}) {
     } catch { /* non-fatal */ }
   }
 
-  if (options.csv) {
-    outputCSV(filteredFindings, depVulns, scoreResult, absolutePath);
-  } else if (options.md) {
-    outputMarkdown(scoreResult, filteredFindings, depVulns, remediationPlan, absolutePath);
-  } else if (options.json) {
-    console.log(jsonPayloadString);
-  } else if (options.sarif) {
-    outputSARIF(filteredFindings, absolutePath);
-  } else {
-    printReport(scoreResult, filteredFindings, depVulns, recon, remediationPlan, absolutePath, filesScanned);
-  }
-
-  // ── HTML Report — always on for human output, or when --html / --out-dir is explicit ──
-  const explicitHtml = typeof options.html === 'string' || options.html === true;
-  const explicitOutDir = Boolean(options.outDir || options.resultsDir);
-  if (explicitHtml || explicitOutDir || (!options.json && !options.sarif && !options.csv && !options.md)) {
-    const rawHtmlOpt = typeof options.html === 'string' ? options.html : null;
-    const htmlPath = rawHtmlOpt
-      ? (explicitOutDir ? resolveReportFilePath(reportsDir, rawHtmlOpt) : rawHtmlOpt)
-      : path.join(reportsDir, 'praxis-report.html');
-    fs.mkdirSync(path.dirname(path.resolve(htmlPath)), { recursive: true });
-    const reporter = new HTMLReporter();
-    if (gitClone) scoreResult.displayName = gitClone.repoName;
-    reporter.generateToFile(scoreResult, filteredFindings, recon, absolutePath, htmlPath, agentResults, filesScanned);
-
-    // If --html-dir or --suite specified, also generate granular multi-page report suite
-    if (options.htmlDir || options['html-dir'] || options.suite) {
-      const rawSuite = options.htmlDir || options['html-dir'] || options.suite;
-      const suiteDir = typeof rawSuite === 'string'
-        ? (explicitOutDir ? resolveReportFilePath(reportsDir, rawSuite) : rawSuite)
-        : path.join(reportsDir, 'report');
-      fs.mkdirSync(path.resolve(suiteDir), { recursive: true });
-      reporter.generateReportSuite(scoreResult, filteredFindings, depVulns, recon, remediationPlan, absolutePath, suiteDir, agentResults, filesScanned);
-    }
-
-    // Keep stdout pure JSON/SARIF when combined with machine output
-    const note = machineOutput ? console.error : console.log;
-    note();
-    note(chalk.cyan(`  Full report: ${chalk.white.bold(htmlPath)}`));
-    note(chalk.gray(`  Results dir: ${reportsDir}`));
-
-    // PDF export
-    if (options.pdf) {
-      const rawPdfOpt = typeof options.pdf === 'string' ? options.pdf : null;
-      const pdfPath = rawPdfOpt
-        ? (explicitOutDir ? resolveReportFilePath(reportsDir, rawPdfOpt) : rawPdfOpt)
-        : path.join(reportsDir, 'praxis-report.pdf');
-      const result = generatePDF(path.resolve(htmlPath), path.resolve(pdfPath));
-      if (result) {
-        note(chalk.cyan(`  PDF report:  ${chalk.white.bold(pdfPath)}`));
-      } else {
-        // Fallback: print-optimized HTML
-        const fallbackPath = pdfPath.replace(/\.pdf$/, '.print.html');
-        generatePrintHTML(path.resolve(htmlPath), path.resolve(fallbackPath));
-        note(chalk.yellow(`  Chrome not found — saved print-optimized HTML: ${fallbackPath}`));
-        note(chalk.gray('  Open in a browser and Print → Save as PDF'));
-      }
-    }
-  }
+  emitAuditOutputs({ options, machineOutput, filteredFindings, depVulns, scoreResult, recon, remediationPlan, absolutePath, filesScanned, jsonPayloadString, reportsDir, gitClone, agentResults });
 
   if (!machineOutput && !options.csv && !options.md) {
     // ── Policy Violations ──────────────────────────────────────────────────
@@ -834,30 +892,8 @@ export async function auditCommand(targetPath = '.', options = {}) {
   // a plain scan reports findings and exits 0 (CI gating belongs to `scan ci`).
   // Use process.exitCode (natural event-loop drain) instead of process.exit()
   // so in-flight libuv handles (plugin dynamic imports, etc.) close cleanly.
-  if (!scanComplete || !verificationComplete) process.exitCode = 1;
-  if (scanComplete && verificationComplete && options.failBelow !== undefined) {
-    let threshold = 75;
-    if (options.failBelow === 'baseline') {
-      // Read baseline score from .praxis/hermes-baseline.json
-      const baselinePath = path.join(absolutePath, '.praxis', 'hermes-baseline.json');
-      try {
-        const baseline = JSON.parse(fs.readFileSync(baselinePath, 'utf-8'));
-        threshold = baseline.score || 0;
-        if (!machineOutput) {
-          console.log(chalk.gray(`  Baseline threshold: ${threshold}/100 (from ${baselinePath})`));
-        }
-      } catch {
-        if (!machineOutput) {
-          console.log(chalk.yellow(`  Warning: could not read baseline — using score 0 as threshold`));
-        }
-        threshold = 0;
-      }
-    } else {
-      const parsed = parseInt(options.failBelow, 10);
-      threshold = Number.isNaN(parsed) ? 75 : parsed;
-    }
-    process.exitCode = scoreResult.score >= threshold ? 0 : 1;
-  }
+  const exitCode = resolveExitCode({ scanComplete, verificationComplete, options, machineOutput, scoreResult, absolutePath });
+  if (exitCode !== undefined) process.exitCode = exitCode;
   } finally {
     if (gitClone) {
       if (!options.keepClone) {

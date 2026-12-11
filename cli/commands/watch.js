@@ -460,51 +460,10 @@ async function watchStateful(absolutePath, options = {}) {
   }
 }
 
-async function watchDeep(absolutePath, options = {}) {
+// ── Extracted deep-scan phase (CODE-01 decomposition; verbatim move) ──────────
+async function runDeepScan({ absolutePath, files, scanCount, scoringEngine, dbDir, threshold, slackWebhook, prComments, timestamp }) {
   const { buildOrchestratorAsync } = await import('../agents/index.js');
-  const { ReconAgent } = await import('../agents/recon-agent.js');
-
-  const debounceMs    = Number(options.debounce) > 0 ? Number(options.debounce) : 1500;
-  const threshold     = Number(options.threshold) > 0 ? Number(options.threshold) : null;
-  const slackWebhook  = (typeof options.slack === 'string' ? options.slack : null) || process.env.PRAXIS_SLACK_WEBHOOK || null;
-  const prComments    = Boolean(options.prComment);
-  const scoringEngine = new ScoringEngine();
-
-  console.log();
-  output.header('Praxis — Deep Watch Mode');
-  console.log();
-  console.log(chalk.cyan('  Running full agent scans on file changes'));
-  console.log(chalk.gray(`  Debounce: ${debounceMs}ms`));
-  if (threshold)   console.log(chalk.gray(`  Threshold: ${threshold}/100`));
-  if (slackWebhook) console.log(chalk.gray('  Slack:     notifications enabled'));
-  if (prComments)  console.log(chalk.gray('  PR:        inline comments enabled (requires gh CLI)'));
-  console.log(chalk.gray('  Press Ctrl+C to stop'));
-  console.log();
-
-  // Initial recon
-  const reconAgent = new ReconAgent();
-  console.log(chalk.gray('  Running initial recon...'));
-  try {
-    await reconAgent.analyze({ rootPath: absolutePath });
-  } catch { /* ignore */ }
-  console.log(chalk.gray('  Recon complete. Watching...\n'));
-
-  let pendingFiles = new Set();
-  let debounceTimer = null;
-  let scanCount = 0;
-
-  const dbDir = path.join(absolutePath, WATCH_DB_DIR);
   const dbFile = path.join(dbDir, WATCH_DB_FILE);
-
-  const processChanges = async () => {
-    const files = [...pendingFiles];
-    pendingFiles.clear();
-    if (files.length === 0) return;
-
-    scanCount++;
-    const timestamp = new Date().toLocaleTimeString();
-    console.log(chalk.gray(`  [${timestamp}] ${files.length} file(s) changed — deep scanning...`));
-
     try {
       const orchestrator = await buildOrchestratorAsync(absolutePath, { quiet: true });
       const { findings } = await orchestrator.runAll(absolutePath, {
@@ -574,6 +533,52 @@ async function watchDeep(absolutePath, options = {}) {
     } catch (err) {
       console.log(chalk.red(`  [${timestamp}] Scan error: ${err.message}\n`));
     }
+}
+
+async function watchDeep(absolutePath, options = {}) {
+  const { ReconAgent } = await import('../agents/recon-agent.js');
+
+  const debounceMs    = Number(options.debounce) > 0 ? Number(options.debounce) : 1500;
+  const threshold     = Number(options.threshold) > 0 ? Number(options.threshold) : null;
+  const slackWebhook  = (typeof options.slack === 'string' ? options.slack : null) || process.env.PRAXIS_SLACK_WEBHOOK || null;
+  const prComments    = Boolean(options.prComment);
+  const scoringEngine = new ScoringEngine();
+
+  console.log();
+  output.header('Praxis — Deep Watch Mode');
+  console.log();
+  console.log(chalk.cyan('  Running full agent scans on file changes'));
+  console.log(chalk.gray(`  Debounce: ${debounceMs}ms`));
+  if (threshold)   console.log(chalk.gray(`  Threshold: ${threshold}/100`));
+  if (slackWebhook) console.log(chalk.gray('  Slack:     notifications enabled'));
+  if (prComments)  console.log(chalk.gray('  PR:        inline comments enabled (requires gh CLI)'));
+  console.log(chalk.gray('  Press Ctrl+C to stop'));
+  console.log();
+
+  // Initial recon
+  const reconAgent = new ReconAgent();
+  console.log(chalk.gray('  Running initial recon...'));
+  try {
+    await reconAgent.analyze({ rootPath: absolutePath });
+  } catch { /* ignore */ }
+  console.log(chalk.gray('  Recon complete. Watching...\n'));
+
+  let pendingFiles = new Set();
+  let debounceTimer = null;
+  let scanCount = 0;
+
+  const dbDir = path.join(absolutePath, WATCH_DB_DIR);
+
+  const processChanges = async () => {
+    const files = [...pendingFiles];
+    pendingFiles.clear();
+    if (files.length === 0) return;
+
+    scanCount++;
+    const timestamp = new Date().toLocaleTimeString();
+    console.log(chalk.gray(`  [${timestamp}] ${files.length} file(s) changed — deep scanning...`));
+
+    await runDeepScan({ absolutePath, files, scanCount, scoringEngine, dbDir, threshold, slackWebhook, prComments, timestamp });
   };
 
   try {

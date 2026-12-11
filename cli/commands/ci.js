@@ -17,6 +17,7 @@
  *   npx praxis-sec ci . --baseline              Only check new findings
  */
 
+import { deduplicateFindings } from '../agents/base-agent.js';
 import fs from 'fs';
 import path from 'path';
 import { displayPath } from '../core/paths.js';
@@ -38,49 +39,8 @@ import * as intelOrchestrator from '../utils/intel/index.js';
 // =============================================================================
 // MAIN COMMAND
 // =============================================================================
-
-export async function ciCommand(targetPath = '.', options = {}) {
-  const absolutePath = validateDir(targetPath, { exitOnMissing: false });
-  const threshold = options.threshold ?? 75;
-  const failOn = options.failOn || null;
-  const alwaysFailOn = options.alwaysFailOn || null;
-  const sarifPath = options.sarif || null;
-
-  if (!Number.isFinite(threshold) || threshold < 0 || threshold > 100 ||
-      [failOn, alwaysFailOn].some(value => value && !['critical', 'high', 'medium', 'low'].includes(value))) {
-    console.error('[praxis] Invalid CI gate: threshold must be 0-100 and severity must be critical, high, medium, or low.');
-    process.exitCode = 2;
-    return;
-  }
-
-  if (!absolutePath) {
-    console.error('[praxis] CI scans require an existing directory.');
-    process.exitCode = 1;
-    return;
-  }
-
-  let scanDirs;
-  try {
-    scanDirs = resolveScanDirs(absolutePath, options.outDir || options.resultsDir || null);
-  } catch (err) {
-    console.error(`[praxis] Invalid report output directory: ${err.message}`);
-    process.exitCode = 2;
-    return;
-  }
-  const { stateDir, reportsDir } = scanDirs;
-
-  if (options.strictIntel) {
-    const intelCheck = checkIntelFreshness(options.maxIntelAge || '7d');
-    if (!intelCheck.ok) {
-      console.error(`[praxis] STRICT-INTEL FAIL: ${intelCheck.reason}`);
-      console.error(`[praxis] Run 'praxis update-intel' or remove --strict-intel.`);
-      process.exitCode = 1;
-      return;
-    }
-  }
-
-  const startTime = Date.now();
-
+// ── Extracted CI phases (CODE-01 decomposition; verbatim moves) ──────────
+async function collectCiFindings(absolutePath, options, stateDir) {
   // ── Secret Scan ──────────────────────────────────────────────────────────
   const allFiles = await findFiles(absolutePath);
   const secretFindings = [];
@@ -104,32 +64,12 @@ export async function ciCommand(targetPath = '.', options = {}) {
   const scanErrors = (results.agentResults || []).filter(a => !a.success).map(a => ({ stage: 'agent', agent: a.agent, message: a.error || 'Agent failed' }));
   let scanComplete = results.agentResults.every(agent => agent.success);
   if (!scanComplete) console.error('[praxis] Scan incomplete: one or more agents failed.');
+  return { secretFindings, agentFindings, skippedAgents, scanErrors, scanComplete };
+}
 
-  // ── Dependency Audit ─────────────────────────────────────────────────────
-  let depVulns = [];
-  let dependencyAudit = options.deps === false ? 'skipped' : 'not-applicable';
-  if (options.deps !== false) {
-    try {
-      const depResult = await runDepsAudit(absolutePath);
-      depVulns = depResult.vulns || [];
-      dependencyAudit = depResult.error ? 'failed' : (depResult.pm ? 'complete' : 'not-applicable');
-    } catch {
-      dependencyAudit = 'failed';
-    }
-    if (dependencyAudit === 'failed') {
-      scanComplete = false;
-      console.error('[praxis] Dependency audit incomplete. Install the package manager audit tool and check registry access, or explicitly use --no-deps.');
-    }
-  }
-
-  // ── Merge & Deduplicate ──────────────────────────────────────────────────
-  const seen = new Set();
-  let allFindings = [...secretFindings, ...agentFindings].filter(f => {
-    const key = `${f.file}:${f.line}:${f.rule}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+function mergeCiFindings(secretFindings, agentFindings, absolutePath, options) {
+  // ── Merge & Deduplicate (shared location+CWE dedupe, DES-06) ─────────────
+  let allFindings = deduplicateFindings([...secretFindings, ...agentFindings]);
 
   // Apply policy
   const policy = PolicyEngine.load(absolutePath);
@@ -143,17 +83,10 @@ export async function ciCommand(targetPath = '.', options = {}) {
   if (options.baseline) {
     allFindings = filterBaseline(allFindings, absolutePath);
   }
+  return { allFindings, preBaselineFindings };
+}
 
-  // ── Score ────────────────────────────────────────────────────────────────
-  const scoringEngine = new ScoringEngine();
-  const scoreResult = scoringEngine.compute(allFindings, depVulns);
-  scoreResult.score = Math.round(scoreResult.score * 10) / 10;
-  scoringEngine.saveToHistory(absolutePath, scoreResult, null, { stateDir });
-
-  const duration = ((Date.now() - startTime) / 1000).toFixed(1);
-  const gateFindings = [...allFindings, ...depVulns];
-  const floorFindings = [...preBaselineFindings, ...depVulns];
-
+function emitCiOutputs({ sarifPath, options, reportsDir, allFindings, absolutePath, scoreResult, depVulns, threshold, failOn, alwaysFailOn, scanComplete, scanErrors, skippedAgents, dependencyAudit, gateFindings, floorFindings, duration }) {
   // ── SARIF Output ─────────────────────────────────────────────────────────
   if (sarifPath) {
     const resolvedSarif = (options.outDir || options.resultsDir)
@@ -227,6 +160,86 @@ export async function ciCommand(targetPath = '.', options = {}) {
       console.error(`[praxis] Warning: Could not post PR comment: ${err.message}`);
     }
   }
+}
+
+
+
+export async function ciCommand(targetPath = '.', options = {}) {
+  const absolutePath = validateDir(targetPath, { exitOnMissing: false });
+  const threshold = options.threshold ?? 75;
+  const failOn = options.failOn || null;
+  const alwaysFailOn = options.alwaysFailOn || null;
+  const sarifPath = options.sarif || null;
+
+  if (!Number.isFinite(threshold) || threshold < 0 || threshold > 100 ||
+      [failOn, alwaysFailOn].some(value => value && !['critical', 'high', 'medium', 'low'].includes(value))) {
+    console.error('[praxis] Invalid CI gate: threshold must be 0-100 and severity must be critical, high, medium, or low.');
+    process.exitCode = 2;
+    return;
+  }
+
+  if (!absolutePath) {
+    console.error('[praxis] CI scans require an existing directory.');
+    process.exitCode = 1;
+    return;
+  }
+
+  let scanDirs;
+  try {
+    scanDirs = resolveScanDirs(absolutePath, options.outDir || options.resultsDir || null);
+  } catch (err) {
+    console.error(`[praxis] Invalid report output directory: ${err.message}`);
+    process.exitCode = 2;
+    return;
+  }
+  const { stateDir, reportsDir } = scanDirs;
+
+  if (options.strictIntel) {
+    const intelCheck = checkIntelFreshness(options.maxIntelAge || '7d');
+    if (!intelCheck.ok) {
+      console.error(`[praxis] STRICT-INTEL FAIL: ${intelCheck.reason}`);
+      console.error(`[praxis] Run 'praxis update-intel' or remove --strict-intel.`);
+      process.exitCode = 1;
+      return;
+    }
+  }
+
+  const startTime = Date.now();
+
+  const collected = await collectCiFindings(absolutePath, options, stateDir);
+  const { secretFindings, agentFindings, skippedAgents, scanErrors } = collected;
+  let { scanComplete } = collected;
+
+  // ── Dependency Audit ─────────────────────────────────────────────────────
+  let depVulns = [];
+  let dependencyAudit = options.deps === false ? 'skipped' : 'not-applicable';
+  if (options.deps !== false) {
+    try {
+      const depResult = await runDepsAudit(absolutePath);
+      depVulns = depResult.vulns || [];
+      dependencyAudit = depResult.error ? 'failed' : (depResult.pm ? 'complete' : 'not-applicable');
+    } catch {
+      dependencyAudit = 'failed';
+    }
+    if (dependencyAudit === 'failed') {
+      scanComplete = false;
+      console.error('[praxis] Dependency audit incomplete. Install the package manager audit tool and check registry access, or explicitly use --no-deps.');
+    }
+  }
+
+  const { allFindings, preBaselineFindings } = mergeCiFindings(secretFindings, agentFindings, absolutePath, options);
+
+  // ── Score ────────────────────────────────────────────────────────────────
+  const scoringEngine = new ScoringEngine();
+  const scoreResult = scoringEngine.compute(allFindings, depVulns);
+  scoreResult.score = Math.round(scoreResult.score * 10) / 10;
+  scoringEngine.saveToHistory(absolutePath, scoreResult, null, { stateDir });
+
+  const duration = ((Date.now() - startTime) / 1000).toFixed(1);
+  const gateFindings = [...allFindings, ...depVulns];
+  const floorFindings = [...preBaselineFindings, ...depVulns];
+
+  emitCiOutputs({ sarifPath, options, reportsDir, allFindings, absolutePath, scoreResult, depVulns, threshold, failOn, alwaysFailOn, scanComplete, scanErrors, skippedAgents, dependencyAudit, gateFindings, floorFindings, duration });
 
   // ── Exit Code ────────────────────────────────────────────────────────────
   const pass = scanComplete && determinePass(scoreResult, gateFindings, threshold, failOn, alwaysFailOn, floorFindings);
