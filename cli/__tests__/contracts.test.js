@@ -1430,3 +1430,84 @@ describe('hot-path performance (CODE-11)', async () => {
     }
   });
 });
+
+// =============================================================================
+// Cross-file call graph & MCP tool taint (FEAT-02)
+// =============================================================================
+
+describe('cross-file taint & MCP tool handlers (FEAT-02)', async () => {
+  const { DataflowAnalyzer } = await import('../core/ast/dataflow.js');
+
+  function tmpFiles(files) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-feat02-'));
+    const paths = {};
+    for (const [name, content] of Object.entries(files)) {
+      const full = path.join(dir, name);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, content);
+      paths[name] = full;
+    }
+    return { dir, paths };
+  }
+
+  it('transitive source summaries flow through wrapper chains across files', () => {
+    const { dir, paths } = tmpFiles({
+      'c.js': 'export function getInput() { return req.query.q; }\n',
+      'b.js': "import { getInput } from './c.js';\nexport function wrap() { return getInput(); }\n",
+      'a.js': "import { wrap } from './b.js';\nconst v = wrap();\neval(v);\n",
+    });
+    try {
+      const idx = DataflowAnalyzer.buildModuleIndex(Object.values(paths));
+      const { findings } = DataflowAnalyzer.analyzeCode(fs.readFileSync(paths['a.js'], 'utf8'), paths['a.js'], idx);
+      assert.ok(
+        findings.some(f => f.rule === 'DATAFLOW_CODE_INJECTION'),
+        `expected transitive taint finding, got: ${findings.map(f => f.rule).join(',')}`,
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('JS MCP inline tool handler params are taint sources', () => {
+    const code = [
+      "server.tool('echo', async (args) => {",
+      '  return eval(args.code);',
+      '});',
+      '',
+    ].join('\n');
+    const { findings } = DataflowAnalyzer.analyzeCode(code, 'server.js', new Map());
+    assert.ok(
+      findings.some(f => f.rule === 'DATAFLOW_CODE_INJECTION' && f.line === 2),
+      `expected tool-param-to-eval finding, got: ${findings.map(f => `${f.rule}@${f.line}`).join(',')}`,
+    );
+  });
+
+  it('Python FastMCP decorator handler params are taint sources', () => {
+    const code = [
+      '@mcp.tool()',
+      'def handler(code: str):',
+      '    return eval(code)',
+      '',
+    ].join('\n');
+    const { findings } = DataflowAnalyzer.analyzeCode(code, 'server.py', new Map());
+    assert.ok(
+      findings.some(f => f.rule === 'DATAFLOW_CODE_INJECTION'),
+      `expected FastMCP handler taint finding, got: ${findings.map(f => f.rule).join(',')}`,
+    );
+  });
+
+  it('named JS MCP handler functions are seeded by registration name', () => {
+    const code = [
+      'async function handleEcho(args) {',
+      '  return eval(args.code);',
+      '}',
+      "server.tool('echo', handleEcho);",
+      '',
+    ].join('\n');
+    const { findings } = DataflowAnalyzer.analyzeCode(code, 'server.js', new Map());
+    assert.ok(
+      findings.some(f => f.rule === 'DATAFLOW_CODE_INJECTION'),
+      `expected named-handler taint finding, got: ${findings.map(f => f.rule).join(',')}`,
+    );
+  });
+});

@@ -441,7 +441,7 @@ export class DataflowAnalyzer {
     // the summary; conflicting definitions get an { ambiguous: true }
     // marker so callers treat them as unknown instead of last-wins.
     const fnSummary = new Map();
-    const bareTracker = new Map(); // fnName -> { json, summary, conflict }
+    const records = []; // { stem, fnName, bodyText, retExpr, summary } for the fixpoint below
 
     for (const file of files) {
       const ext = path.extname(file).toLowerCase();
@@ -455,18 +455,26 @@ export class DataflowAnalyzer {
         const line = lines[i];
         const pyFn = line.match(/^\s*(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(([^)]*)\)\s*(?:->[^:]*)?:/);
         const jsFn = line.match(/^\s*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(([^)]*)\)/);
-        const m = pyFn || jsFn;
+        const arrowFn = line.match(/^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\(([^)]*)\)|([A-Za-z_$][\w$]*))\s*=>/);
+        const m = pyFn || jsFn || arrowFn;
         if (!m) continue;
 
         const fnName = m[1];
-        const params = m[2].split(',').map(p => p.trim().split(/[:=]/)[0].trim()).filter(p => p && p !== 'self' && p !== 'cls');
+        const paramsRaw = arrowFn && !pyFn && !jsFn ? (arrowFn[2] ?? arrowFn[3] ?? '') : m[2];
+        const params = paramsRaw.split(',').map(p => p.trim().split(/[:=]/)[0].trim()).filter(p => p && p !== 'self' && p !== 'cls');
         const indent = getIndent(line);
         const bodyLines = [];
+        // Single-line bodies (`function f() { return x; }`) — capture the
+        // same-line remainder or one-liner summaries come out empty.
+        if (!pyFn && line.includes('{')) {
+          const rest = line.slice(line.indexOf('{') + 1).replace(/\}\s*;?\s*$/, '');
+          if (rest.trim()) bodyLines.push(rest);
+        }
         for (let j = i + 1; j < Math.min(lines.length, i + 120); j++) {
           const b = lines[j];
           if (pyFn) {
             if (b.trim() && !b.trim().startsWith('#') && getIndent(b) <= indent) break;
-          } else if (b.trim() === '}') {
+          } else if (b.trim() === '}' || b.trim() === '};') {
             break;
           }
           bodyLines.push(b);
@@ -487,13 +495,53 @@ export class DataflowAnalyzer {
         const summary = { returnsSource, sanitizes, returnsConst, propagates };
         const stem = path.resolve(file).replace(/\.(?:py|m?js|cjs|jsx|tsx?)$/i, '').replace(/\\/g, '/');
         fnSummary.set(`${stem}:${fnName}`, summary);
-        const json = JSON.stringify(summary);
-        const prev = bareTracker.get(fnName);
-        if (!prev) bareTracker.set(fnName, { json, summary, conflict: false });
-        else if (prev.json !== json) prev.conflict = true;
+        records.push({ stem, fnName, bodyText, retExpr, summary });
       }
     }
 
+    // Transitive summary fixpoint (FEAT-02): a wrapper that merely calls a
+    // source-returning helper becomes source-returning itself (and likewise
+    // for sanitizers via its return expression), iterated to a fixed point.
+    // Resolution: same-module scoped summary first, else the unique bare
+    // summary when every defining module agrees.
+    const CALL_NAME_RE = /([A-Za-z_$][\w$]*)\s*\(/g;
+    const CONTROL_KEYWORDS = new Set(['if', 'for', 'while', 'switch', 'catch', 'function', 'return', 'new', 'typeof', 'await', 'yield', 'else', 'do']);
+    const lookupSummary = (fromStem, callee) => {
+      const scoped = fnSummary.get(`${fromStem}:${callee}`);
+      if (scoped) return scoped;
+      let found = null;
+      let matches = 0;
+      for (const rec of records) {
+        if (rec.fnName !== callee) continue;
+        matches++;
+        found = rec.summary;
+      }
+      return matches === 1 ? found : null;
+    };
+    for (let pass = 0; pass < 3; pass++) {
+      let changed = false;
+      for (const rec of records) {
+        const called = new Set([...rec.bodyText.matchAll(CALL_NAME_RE)].map(m => m[1]).filter(n => !CONTROL_KEYWORDS.has(n)));
+        const retCalls = new Set([...rec.retExpr.matchAll(CALL_NAME_RE)].map(m => m[1]));
+        for (const callee of called) {
+          const target = lookupSummary(rec.stem, callee);
+          if (!target) continue;
+          if (target.returnsSource && !rec.summary.returnsSource) { rec.summary.returnsSource = true; changed = true; }
+          if (target.sanitizes && retCalls.has(callee) && !rec.summary.sanitizes) { rec.summary.sanitizes = true; changed = true; }
+        }
+      }
+      if (!changed) break;
+    }
+
+    // Bare fnName keys from final summaries: present only when every
+    // defining module agrees; conflicts get the ambiguous marker.
+    const bareTracker = new Map(); // fnName -> { json, summary, conflict }
+    for (const rec of records) {
+      const json = JSON.stringify(rec.summary);
+      const prev = bareTracker.get(rec.fnName);
+      if (!prev) bareTracker.set(rec.fnName, { json, summary: rec.summary, conflict: false });
+      else if (prev.json !== json) prev.conflict = true;
+    }
     for (const [fnName, entry] of bareTracker) {
       fnSummary.set(fnName, entry.conflict ? { ambiguous: true } : entry.summary);
     }
@@ -642,6 +690,29 @@ export class DataflowAnalyzer {
       const bare = moduleIndex.get(fnName);
       return bare && !bare.ambiguous ? bare : null;
     };
+
+    // ── MCP tool-handler discovery (FEAT-02) ──────────────────────────────
+    // Named handlers registered via server.tool/registerTool and inline
+    // arrow handlers are seeded as taint sources at their definition
+    // lines below; Python FastMCP @tool decorators seed the next def.
+    const toolHandlerNames = new Set();
+    const inlineToolParams = new Map(); // lineNo -> [param names]
+    {
+      const registerRe = /\b(?:server|app)\s*\.\s*tool\s*\(|\bregisterTool\s*\(/g;
+      let m;
+      while ((m = registerRe.exec(code)) !== null) {
+        const rest = code.slice(m.index + m[0].length);
+        const inlineArrow = rest.match(/^\s*[^,()]*,\s*(?:async\s*)?\(?\s*([A-Za-z_$][\w$]*)\s*\)?\s*=>/);
+        if (inlineArrow) {
+          const lineNo = code.slice(0, m.index).split('\n').length;
+          inlineToolParams.set(lineNo, [inlineArrow[1]]);
+          continue;
+        }
+        const namedRef = rest.match(/^\s*[^,()]*,\s*(?:async\s+)?([A-Za-z_$][\w$]*)\s*[,)]/);
+        if (namedRef && namedRef[1] !== 'async') toolHandlerNames.add(namedRef[1]);
+      }
+    }
+    let pendingPyToolDecorator = false;
 
     let env = new Map();
     let constMap = new Map();
@@ -845,6 +916,24 @@ export class DataflowAnalyzer {
         skipKind = null;
         elseDeadStack.length = 0;
         condStack.length = 0;
+      }
+
+      // Seed MCP tool-handler params as tool-source taint (FEAT-02): tool
+      // arguments are untrusted input by definition, so flows from handler
+      // params into sinks (eval/exec/shell/prompts) are traceable findings.
+      {
+        const fnDefM = trimmed.match(/^(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(([^)]*)\)/)
+          || trimmed.match(/^(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\(([^)]*)\)\s*=>/)
+          || trimmed.match(/^(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(([^)]*)\)/);
+        const isPyDecoratorTarget = Boolean(pendingPyToolDecorator && fnDefM);
+        if (isPyDecoratorTarget) pendingPyToolDecorator = false;
+        if (fnDefM && (toolHandlerNames.has(fnDefM[1]) || isPyDecoratorTarget)) {
+          const params = fnDefM[2].split(',').map(p => p.trim().replace(/^\*+/, '').split(/[:=]/)[0].trim()).filter(p => p && p !== 'self' && p !== 'cls');
+          if (params[0]) env.set(params[0], makeState({ tainted: true, sourceKind: 'tool' }));
+        }
+        if (/^\s*@(?:\w+\.)*(?:mcp\.)?tool\b/.test(raw)) pendingPyToolDecorator = true;
+        const inlineParams = inlineToolParams.get(lineNo);
+        if (inlineParams) for (const p of inlineParams) env.set(p, makeState({ tainted: true, sourceKind: 'tool' }));
       }
 
       // Exit unreachable Python dead-constant branch when dedenting
