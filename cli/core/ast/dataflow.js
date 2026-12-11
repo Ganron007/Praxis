@@ -736,14 +736,13 @@ export class DataflowAnalyzer {
       // Explicit sanitizer call clears taint
       if (SANITIZER_CALL_RE.test(s)) return makeState({ tainted: false, sanitized: true });
 
-      // Direct source checks
-      if (HTTP_SOURCE_RE.test(s)) return makeState({ tainted: true, sourceKind: 'http' });
-      if (AI_LLM_SOURCE_RE.test(s)) return makeState({ tainted: true, sourceKind: 'llm' });
-      if (AI_RAG_SOURCE_RE.test(s)) return makeState({ tainted: true, sourceKind: 'rag' });
-      if (AI_TOOL_SOURCE_RE.test(s)) return makeState({ tainted: true, sourceKind: 'tool' });
-
       // Cross-module / helper function call `fn(arg)` or `obj.fn(arg)` —
-      // resolved through this file's imports when possible (CORE-11).
+      // resolved through this file's imports when possible (CORE-11). This
+      // must run BEFORE the textual source checks below: when the whole
+      // expression is one call, a sanitizing/constant summary nets the
+      // value safe even though the argument text mentions a source
+      // (`wrapClean(req.query.q)`), and a source-returning summary taints
+      // even when no source text appears. Unknown summaries fall through.
       const callM = s.match(/^(?:[A-Za-z_]\w*\.)*([A-Za-z_]\w*)\s*\((.*)\)$/);
       if (callM) {
         const summary = resolveCallSummary(s);
@@ -760,6 +759,12 @@ export class DataflowAnalyzer {
           }
         }
       }
+
+      // Direct source checks
+      if (HTTP_SOURCE_RE.test(s)) return makeState({ tainted: true, sourceKind: 'http' });
+      if (AI_LLM_SOURCE_RE.test(s)) return makeState({ tainted: true, sourceKind: 'llm' });
+      if (AI_RAG_SOURCE_RE.test(s)) return makeState({ tainted: true, sourceKind: 'rag' });
+      if (AI_TOOL_SOURCE_RE.test(s)) return makeState({ tainted: true, sourceKind: 'tool' });
 
       // ConfigParser-style two-arg lookup `conf.get('section', 'key')`
       const configGet = s.match(/^([A-Za-z_]\w*)\.get\s*\(\s*['"][^'"]*['"]\s*,\s*['"]([^'"]+)['"]\s*\)$/);

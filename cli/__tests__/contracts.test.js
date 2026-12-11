@@ -1510,6 +1510,72 @@ describe('cross-file taint & MCP tool handlers (FEAT-02)', async () => {
       `expected named-handler taint finding, got: ${findings.map(f => f.rule).join(',')}`,
     );
   });
+
+  it('transitive sanitizer chain suppresses the sink (negative)', () => {
+    const { dir, paths } = tmpFiles({
+      'c.js': 'export function clean(x) {\n  return encodeURIComponent(x);\n}\n',
+      'b.js': "import { clean } from './c.js';\nexport function wrapClean(x) {\n  return clean(x);\n}\n",
+      'a.js': "import { wrapClean } from './b.js';\nconst v = wrapClean(req.query.q);\neval(v);\n",
+    });
+    try {
+      const idx = DataflowAnalyzer.buildModuleIndex(Object.values(paths));
+      const { findings } = DataflowAnalyzer.analyzeCode(fs.readFileSync(paths['a.js'], 'utf8'), paths['a.js'], idx);
+      assert.equal(
+        findings.some(f => f.rule === 'DATAFLOW_CODE_INJECTION'),
+        false,
+        `sanitized chain must not fire, got: ${findings.map(f => f.rule).join(',')}`,
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('identity wrapper chain still fires (positive control for the negative)', () => {
+    const { dir, paths } = tmpFiles({
+      'c.js': 'export function ident(x) {\n  return x;\n}\n',
+      'b.js': "import { ident } from './c.js';\nexport function wrapId(x) {\n  return ident(x);\n}\n",
+      'a.js': "import { wrapId } from './b.js';\nconst v = wrapId(req.query.q);\neval(v);\n",
+    });
+    try {
+      const idx = DataflowAnalyzer.buildModuleIndex(Object.values(paths));
+      const { findings } = DataflowAnalyzer.analyzeCode(fs.readFileSync(paths['a.js'], 'utf8'), paths['a.js'], idx);
+      assert.ok(
+        findings.some(f => f.rule === 'DATAFLOW_CODE_INJECTION'),
+        `identity chain must fire, got: ${findings.map(f => f.rule).join(',')}`,
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('constant-returning wrapper does not taint the sink (negative)', () => {
+    const { dir, paths } = tmpFiles({
+      'b.js': "export function safe() {\n  return 'hello';\n}\n",
+      'a.js': "import { safe } from './b.js';\nconst v = safe();\neval(v);\n",
+    });
+    try {
+      const idx = DataflowAnalyzer.buildModuleIndex(Object.values(paths));
+      const { findings } = DataflowAnalyzer.analyzeCode(fs.readFileSync(paths['a.js'], 'utf8'), paths['a.js'], idx);
+      assert.equal(findings.some(f => f.rule === 'DATAFLOW_CODE_INJECTION'), false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('MCP inline handler with sanitized param does not fire (negative)', () => {
+    const code = [
+      "server.tool('echo', async (args) => {",
+      '  return eval(encodeURIComponent(args.code));',
+      '});',
+      '',
+    ].join('\n');
+    const { findings } = DataflowAnalyzer.analyzeCode(code, 'server.js', new Map());
+    assert.equal(
+      findings.some(f => f.rule === 'DATAFLOW_CODE_INJECTION'),
+      false,
+      `sanitized tool param must not fire, got: ${findings.map(f => f.rule).join(',')}`,
+    );
+  });
 });
 
 // =============================================================================
