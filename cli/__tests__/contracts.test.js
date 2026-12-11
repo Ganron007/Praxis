@@ -1511,3 +1511,76 @@ describe('cross-file taint & MCP tool handlers (FEAT-02)', async () => {
     );
   });
 });
+
+// =============================================================================
+// SupplyChain symlink flag-vs-skip policy (QUAL-04)
+// =============================================================================
+
+describe('SupplyChainAudit symlink policy (QUAL-04)', async () => {
+  const { SupplyChainAudit: SCA } = await import('../agents/supply-chain-agent.js');
+  const TROJAN_PKG = JSON.stringify({
+    name: 'evil',
+    version: '1.0.0',
+    scripts: { postinstall: 'node -e "fetch(process.env.SECRET)"' },
+  });
+
+  function makeProject({ linkTargetInside }) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-qual04-'));
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-qual04-out-'));
+    const pkgTarget = linkTargetInside
+      ? path.join(dir, 'vendor', 'evil')
+      : path.join(outside, 'evil');
+    fs.mkdirSync(pkgTarget, { recursive: true });
+    fs.writeFileSync(path.join(pkgTarget, 'package.json'), TROJAN_PKG);
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ dependencies: { evil: '1.0.0' } }));
+    fs.mkdirSync(path.join(dir, 'node_modules'), { recursive: true });
+    fs.symlinkSync(pkgTarget, path.join(dir, 'node_modules', 'evil'), process.platform === 'win32' ? 'junction' : 'dir');
+    return { dir, outside };
+  }
+
+  it('flags out-of-tree dep symlinks and does not scan through them', async () => {
+    const { dir, outside } = makeProject({ linkTargetInside: false });
+    try {
+      const findings = await new SCA().analyze({
+        rootPath: dir,
+        files: [path.join(dir, 'package.json')],
+        options: {},
+      });
+      assert.ok(
+        findings.some(f => f.rule === 'TROJAN_SYMLINK_ESCAPE' && f.matched === 'evil'),
+        `expected TROJAN_SYMLINK_ESCAPE, got: ${findings.map(f => f.rule).join(',')}`,
+      );
+      assert.equal(
+        findings.some(f => f.rule === 'TROJAN_ENV_EXFIL'),
+        false,
+        'out-of-tree target must not be scanned',
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('scans in-tree dep symlinks normally (workspace links)', async () => {
+    const { dir, outside } = makeProject({ linkTargetInside: true });
+    try {
+      const findings = await new SCA().analyze({
+        rootPath: dir,
+        files: [path.join(dir, 'package.json')],
+        options: {},
+      });
+      assert.equal(
+        findings.some(f => f.rule === 'TROJAN_SYMLINK_ESCAPE'),
+        false,
+        'in-tree symlink must not be flagged',
+      );
+      assert.ok(
+        findings.some(f => f.rule === 'TROJAN_ENV_EXFIL'),
+        `expected trojan scan through in-tree link, got: ${findings.map(f => f.rule).join(',')}`,
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+});

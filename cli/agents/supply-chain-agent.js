@@ -722,12 +722,43 @@ export class SupplyChainAudit extends BaseAgent {
           ...(pkg.devDependencies || {}),
         };
 
+        // Symlink policy (QUAL-04 flag-vs-skip decision): a symlinked dep dir
+        // resolving INSIDE the project tree is scanned normally (workspace
+        // links are legitimate); one resolving outside the tree — or dangling
+        // — is flagged TROJAN_SYMLINK_ESCAPE and NOT followed. The previous
+        // silent `continue` left an unverifiable blind spot; following it
+        // would read outside the scan boundary (DES-01).
+        let rootReal = path.resolve(rootPath);
+        try { rootReal = fs.realpathSync(rootReal); } catch { /* keep resolved path */ }
+        if (process.platform === 'win32') rootReal = rootReal.toLowerCase();
+
         for (const depName of Object.keys(allDeps).slice(0, 80)) {
           const depDir = path.join(rootPath, 'node_modules', depName);
+          let depStat;
           try {
-            if (fs.lstatSync(depDir).isSymbolicLink()) continue;
+            depStat = fs.lstatSync(depDir);
           } catch {
-            continue;
+            continue; // dep not installed — nothing to scan
+          }
+          if (depStat.isSymbolicLink()) {
+            let resolved = null;
+            try { resolved = fs.realpathSync(depDir); } catch { resolved = null; }
+            const cmp = resolved && process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+            const insideTree = Boolean(cmp && (cmp === rootReal || cmp.startsWith(rootReal + path.sep)));
+            if (!insideTree) {
+              findings.push(createFinding({
+                file: depDir,
+                line: 0,
+                severity: 'medium',
+                category: 'supply-chain',
+                rule: 'TROJAN_SYMLINK_ESCAPE',
+                title: `Dependency Symlink Escapes Project Tree: ${depName}`,
+                description: `"${depName}" in node_modules is a symlink${resolved ? ` resolving to ${resolved}, outside the scanned project root` : ' whose target cannot be resolved'}. Its install hooks and transitive dependencies cannot be verified without leaving the scan boundary, so they are not scanned.`,
+                matched: depName,
+                fix: 'Replace the symlink with a real copy of the dependency, or move the target inside the project tree so it can be audited.',
+              }));
+              continue;
+            }
           }
           const depPkgPath = path.join(depDir, 'package.json');
           if (!fs.existsSync(depPkgPath)) continue;
