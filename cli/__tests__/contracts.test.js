@@ -1305,10 +1305,17 @@ describe('single checklist source (DES-09)', async () => {
     }
   });
 
-  it('shipped markdown core headings match canonical titles in order', () => {
+  it('shipped markdown covers every canonical launch item in order (DES-09)', () => {
     const md = fs.readFileSync(path.join(ROOT, 'checklists', 'launch-day.md'), 'utf8');
     const headings = [...md.matchAll(/^### \d+\. \[ \] (.+)$/gm)].map(m => m[1].trim());
-    assert.deepEqual(headings, COMMAND_CHECKLIST.map(i => i.title));
+    const bonus = [...md.matchAll(/^- \[ \] \*\*(.+?):\*\*/gm)].map(m => m[1].trim());
+    // Detailed sections = canonical items 1-19; Bonus bullets = items 20-24.
+    // Full coverage: a canonical addition without markdown prose fails here.
+    assert.deepEqual(headings, LAUNCH_DAY_CHECKLIST.slice(0, 19).map(i => i.title));
+    assert.deepEqual(bonus, LAUNCH_DAY_CHECKLIST.slice(19).map(i => i.title));
+    for (const item of LAUNCH_DAY_CHECKLIST) {
+      assert.ok(md.includes(item.title), `markdown missing canonical item: ${item.id}`);
+    }
   });
 
   it('checklist command prints every canonical core item', async () => {
