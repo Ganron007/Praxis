@@ -49,7 +49,7 @@ export { AuthBypassAgent } from './agents/auth-bypass-agent.js';
 export { SSRFProber } from './agents/ssrf-prober.js';
 export { SupplyChainAudit } from './agents/supply-chain-agent.js';
 export { ConfigAuditor } from './agents/config-auditor.js';
-export { LLMRedTeam } from './agents/llm-redteam.js';
+export { LLMIntegrationScanner } from './agents/llm-redteam.js';
 export { MobileScanner } from './agents/mobile-scanner.js';
 export { GitHistoryScanner } from './agents/git-history-scanner.js';
 export { CICDScanner } from './agents/cicd-scanner.js';

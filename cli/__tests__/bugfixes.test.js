@@ -287,7 +287,7 @@ describe('Bugfix Regressions', () => {
     assert.equal(lowRes.detected, true);
   });
 
-  it('BUG-12 & BUG-14: MCP server suppresses notification stdout and scan redteam --no-deps --json emits clean JSON', () => {
+  it('BUG-12 & BUG-14: MCP server suppresses notification stdout and scan ai --no-deps --json emits clean JSON', () => {
     const dir = mkTmpDir();
     try {
       fs.writeFileSync(path.join(dir, 'index.js'), 'export const x = 1;\n');
@@ -309,7 +309,7 @@ describe('Bugfix Regressions', () => {
 
       const rt = spawnSync(
         process.execPath,
-        [path.resolve('cli/bin/praxis.js'), 'scan', 'redteam', dir, '--no-deps', '--no-ai', '--json'],
+        [path.resolve('cli/bin/praxis.js'), 'scan', 'ai', dir, '--no-deps', '--no-ai', '--json'],
         { encoding: 'utf-8' }
       );
       const rtJson = JSON.parse(rt.stdout);

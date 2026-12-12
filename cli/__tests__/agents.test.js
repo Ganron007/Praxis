@@ -221,9 +221,9 @@ describe('SSRFProber', async () => {
 // LLM RED TEAM
 // =============================================================================
 
-describe('LLMRedTeam', async () => {
-  const { LLMRedTeam } = await import('../agents/llm-redteam.js');
-  const agent = new LLMRedTeam();
+describe('LLMIntegrationScanner', async () => {
+  const { LLMIntegrationScanner } = await import('../agents/llm-redteam.js');
+  const agent = new LLMIntegrationScanner();
 
   it('detects LLM output to eval', async () => {
     const { dir, file } = writeTempFile('eval(completion.content);');
@@ -450,7 +450,7 @@ describe('ReDoS Safety', async () => {
   const { default: InjectionTester } = await import('../agents/injection-tester.js');
   const { default: AuthBypassAgent } = await import('../agents/auth-bypass-agent.js');
   const { default: APIFuzzer } = await import('../agents/api-fuzzer.js');
-  const { default: LLMRedTeam } = await import('../agents/llm-redteam.js');
+  const { default: LLMIntegrationScanner } = await import('../agents/llm-redteam.js');
   const { default: SSRFProber } = await import('../agents/ssrf-prober.js');
   const { default: ConfigAuditor } = await import('../agents/config-auditor.js');
 
@@ -470,7 +470,7 @@ describe('ReDoS Safety', async () => {
       new InjectionTester(),
       new AuthBypassAgent(),
       new APIFuzzer(),
-      new LLMRedTeam(),
+      new LLMIntegrationScanner(),
       new SSRFProber(),
       new ConfigAuditor(),
     ];

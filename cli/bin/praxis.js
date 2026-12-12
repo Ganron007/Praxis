@@ -6,10 +6,9 @@
  *
  * Canonical entry point. Commands are organized into eight verb-led groups
  * (`scan`, `fix`, `agents`, `intel`, `report`, `project`, `rules`, `web`)
- * plus top-level shortcuts (`vibe`, `score`, `hooks`, and no-arg REPL;
- * `redteam <endpoint>` is a deprecated hidden compatibility shim — live
- * runtime testing belongs in RedStrike), with legacy flat aliases kept for
- * backward compatibility:
+ * plus top-level shortcuts (`vibe`, `score`, `hooks`, and no-arg REPL),
+ * with legacy flat aliases kept for backward compatibility. Live runtime
+ * testing belongs in RedStrike (`praxis redteam` was removed in v2.0.0):
  *
  *   praxis scan       run security scans
  *   praxis fix        apply remediations
@@ -81,7 +80,6 @@ import { runLiveAdvisories } from '../commands/live-advisories.js';
 import { envAuditCommand } from '../commands/env-audit.js';
 import { autofixCommand } from '../commands/autofix.js';
 import { teamReportCommand } from '../commands/team-report.js';
-import { redteamCommand } from '../commands/redteam.js';
 import { memoryCommand } from '../utils/security-memory.js';
 import { playbookCommand } from '../utils/scan-playbook.js';
 import { listPluginFiles, scaffoldPlugin } from '../utils/plugin-loader.js';
@@ -104,10 +102,6 @@ function parseIntArg(flagName) {
     }
     return parsed;
   };
-}
-
-function collectHeader(value, previous = []) {
-  return previous.concat([value]);
 }
 
 program
@@ -276,7 +270,6 @@ scan
 
 scan
   .command('ai [path]')
-  .alias('redteam')
   .description('AI/LLM/ML & agentic static risk assessment pack (28 agents)')
   .option('--agents <list>', 'Comma-separated list of agents to run')
   .option('--json', 'Output results as JSON')
@@ -301,6 +294,18 @@ scan
   .option('--budget <cents>', 'Max spend in cents', parseIntArg('--budget'))
   .option('-v, --verbose', 'Verbose output')
   .action(redTeamCommand);
+
+// CORE-10 (v2.0.0): `scan redteam` was removed. Without this hidden stub the
+// default `full` subcommand silently swallows 'redteam' as a path argument;
+// the stub makes the old spelling fail with a clear unknown-command error.
+scan
+  .command('redteam', { hidden: true })
+  .description('Removed in v2.0.0 — use `praxis scan ai`')
+  .action(() => {
+    console.error(`error: unknown command 'scan redteam'`);
+    console.error(`Did you mean 'scan ai'? The deprecated 'scan redteam' alias was removed in v2.0.0 (use RedStrike for active runtime red-team testing).`);
+    process.exitCode = 1;
+  });
 
 scan
   .command('standard [name] [path]')
@@ -441,14 +446,6 @@ agents
   .command('serve')
   .description('Start praxis as an MCP server (Claude Desktop, Cursor, Windsurf)')
   .action(mcpCommand);
-
-program
-  .command('redteam [endpoint]', { hidden: true })
-  .description('[Deprecated — use RedStrike for runtime red-teaming] Minimal endpoint probe')
-  .option('--header <header>', 'Custom HTTP header (can specify multiple)', collectHeader, [])
-  .option('--timeout <ms>', 'Timeout in ms (default: 10000)', parseIntArg('--timeout'))
-  .option('--json', 'Output results as JSON')
-  .action(redteamCommand);
 
 // =============================================================================
 // intel — threat-intelligence operations
@@ -886,29 +883,6 @@ legacy('env-template', 'Generate .env.example from found secrets (alias of `fix 
   ['--dry-run', 'Preview without writing'],
   ['--force', 'Overwrite existing .env.example'],
 ]).action(legacyFixCommand);
-
-legacy('red-team [path]', 'AI/agent risk pack scan (alias of `scan ai`)', [
-  ['--agents <list>', 'Comma-separated list of agents to run'],
-  ['--json', 'Output results as JSON'],
-  ['--sarif', 'Output results in SARIF format'],
-  ['--html [file]', 'Generate HTML security report'],
-  ['--sbom [file]', 'Generate CycloneDX SBOM'],
-  ['--no-deps', 'Skip dependency audit'],
-  ['--no-ai', 'Skip AI classification'],
-  ['--ai-limit <n>', 'Max findings to send to AI classification, severity-prioritized (default: 100)', parseIntArg('--ai-limit')],
-  ['--keep-ai-fp', 'Keep findings marked FALSE_POSITIVE by AI in scored output'],
-  ['--deep', 'LLM-powered taint analysis'],
-  ['--review', 'LLM whole-file review for AI orchestration, RAG, MCP, and authz modules'],
-  ['--review-limit <n>', 'Max files sent to whole-file LLM review (default: 6)', parseIntArg('--review-limit')],
-  ['--swarm', 'AI swarm mode via DeepSeek/Kimi'],
-  ['--think', 'Enable extended thinking mode'],
-  ['--local', 'Use local Ollama model'],
-  ['--model <model>', 'LLM model'],
-  ['--provider <name>', 'LLM provider'],
-  ['--base-url <url>', 'Custom OpenAI-compatible endpoint'],
-  ['--budget <cents>', 'Max spend in cents', parseIntArg('--budget')],
-  ['-v, --verbose', 'Verbose output'],
-]).action(redTeamCommand);
 
 legacy('abom [path]', 'Generate Agent Bill of Materials (alias of `agents bom`)', [
   ['-o, --output <file>', 'Output file path', undefined],

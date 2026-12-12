@@ -13,7 +13,7 @@ export { AuthBypassAgent } from './auth-bypass-agent.js';
 export { SSRFProber } from './ssrf-prober.js';
 export { SupplyChainAudit } from './supply-chain-agent.js';
 export { ConfigAuditor } from './config-auditor.js';
-export { LLMIntegrationScanner, LLMRedTeam } from './llm-redteam.js';
+export { LLMIntegrationScanner } from './llm-redteam.js';
 export { MobileScanner } from './mobile-scanner.js';
 export { GitHistoryScanner } from './git-history-scanner.js';
 export { CICDScanner } from './cicd-scanner.js';

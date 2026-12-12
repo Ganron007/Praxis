@@ -73,7 +73,7 @@ describe('Track 2 — JSON Output Purity Contracts', () => {
         ['scan', 'secrets', dir, '--json', '--no-cache'],
         ['scan', 'env', dir, '--json'],
         ['scan', 'ci', dir, '--json', '--no-deps'],
-        ['scan', 'redteam', dir, '--json', '--no-deps', '--no-ai'],
+        ['scan', 'ai', dir, '--json', '--no-deps', '--no-ai'],
         ['scan', 'standard', 'owasp-llm', dir, '--json'],
         ['agents', 'audit', dir, '--json'],
         ['agents', 'bom', dir, '--json'],
@@ -1133,6 +1133,19 @@ describe('command references resolve to the registry (CODE-04)', () => {
     const binSource = fs.readFileSync(CLI_ENTRY, 'utf8');
     const fixBlock = binSource.slice(binSource.indexOf(".command('env-template')"));
     assert.ok(fixBlock.slice(0, 400).includes("'--force'"), 'fix env-template must register --force (fix.js hint promises it)');
+  });
+
+  it('removed redteam surfaces fail with clean unknown-command errors (CORE-10)', () => {
+    for (const args of [['redteam', 'http://127.0.0.1:9/x'], ['red-team', '.'], ['scan', 'redteam', '.']]) {
+      const res = spawnSync(process.execPath, [CLI_ENTRY, ...args], { encoding: 'utf8', timeout: 30000 });
+      const out = `${res.stdout || ''}\n${res.stderr || ''}`;
+      assert.notEqual(res.status, 0, `praxis ${args.join(' ')} must exit non-zero`);
+      assert.match(out, /unknown command/i, `praxis ${args.join(' ')} must produce a clear unknown-command error, got: ${out.slice(0, 300)}`);
+      assert.doesNotMatch(out, /\n\s+at\s.*:\d+:\d+/, 'must not print a stack trace');
+    }
+    const help = spawnSync(process.execPath, [CLI_ENTRY, 'scan', 'ai', '--help'], { encoding: 'utf8', timeout: 30000 });
+    assert.equal(help.status, 0);
+    assert.match(help.stdout, /AI\/LLM\/ML & agentic static risk assessment pack/);
   });
 });
 
