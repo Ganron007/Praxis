@@ -78,6 +78,7 @@ export function renderFindingsSARIF(findings, options = {}) {
       owasp: f.owasp,
       standards: f.standards,
       category: f.category,
+      source: f.source,
     })),
   }, options);
 }

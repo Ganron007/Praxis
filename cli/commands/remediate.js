@@ -183,7 +183,18 @@ function buildPlan(scanResults, framework, _rootPath) {
       let lineContent = modifiedLines[lineNum - 1];
       const originalLine = originalLines[lineNum - 1];
 
+      const keptSpans = [];
       for (const f of lineFinders) {
+        const spanStart = f.column - 1;
+        const spanEnd = spanStart + (f.matched?.length || 0);
+        // Overlapping matches on one line (provider-specific + generic secret
+        // patterns hitting the same assignment) must yield ONE edit: applying
+        // both overwrites the first replacement and breaks `fix undo`, which
+        // cannot reverse a span its neighbour already replaced (final-QA defect).
+        // lineFinders is column-descending, so the innermost/rightmost (most
+        // specific) match is kept and wider overlapping matches are skipped.
+        if (keptSpans.some(([s, e]) => spanStart < e && s < spanEnd)) continue;
+        keptSpans.push([spanStart, spanEnd]);
         const baseVarName = patternToEnvVar(f.patternName);
         const varName = uniqueVarName(baseVarName, seenVarNames);
         seenVarNames.add(varName);

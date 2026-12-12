@@ -279,6 +279,21 @@ describe('team-report stdin (CODE-12)', () => {
 // MCP server paths (CODE-12)
 // =============================================================================
 
+describe('report checklist piped input (final-QA)', () => {
+  it('consumes piped y answers for all items and prints the summary', () => {
+    const res = runCli(['report', 'checklist'], { input: 'y\n'.repeat(10) });
+    assert.equal(res.status, 0, `checklist failed: ${res.stderr}`);
+    assert.match(res.stdout, /Summary/, 'piped answers must reach the final summary');
+    assert.match(res.stdout, /ready to launch/i);
+  });
+
+  it('pauses cleanly when piped input ends early', () => {
+    const res = runCli(['report', 'checklist'], { input: 'y\ny\n' });
+    assert.equal(res.status, 0, `checklist failed: ${res.stderr}`);
+    assert.match(res.stdout, /paused|Summary/i);
+  });
+});
+
 describe('MCP server paths (CODE-12)', () => {
   function mcpSession(calls) {
     const lines = [
@@ -464,6 +479,27 @@ describe('fix quick lifecycle: env rewrite + undo ledger (E2E defects)', () => {
       assert.doesNotMatch(after, /"process\.env\./);
       assert.ok(fs.existsSync(path.join(dir, '.env')), '.env should receive the moved secret');
       assert.ok(fs.existsSync(path.join(dir, '.praxis', 'fixes.jsonl')), 'quick fix must write the undo ledger');
+
+      const undone = runCli(['fix', 'undo', dir]);
+      assert.equal(undone.status, 0, `undo failed: ${undone.stdout} ${undone.stderr}`);
+      assert.equal(fs.readFileSync(app, 'utf8'), orig, 'undo must restore the file byte-exactly');
+    } finally {
+      cleanup(dir);
+    }
+  });
+  it('dedupes overlapping provider+generic matches on one line so undo restores (final-QA)', () => {
+    const dir = mkTmpDir('praxis-quickfix-overlap-');
+    try {
+      const orig = 'const apiKey = "sk-qa9f8e7d6c5b4a39281706f5e4d3c2b1a";\nmodule.exports = apiKey;\n';
+      const app = path.join(dir, 'app.js');
+      fs.writeFileSync(app, orig);
+      const applied = runCli(['fix', 'quick', dir, '--yes']);
+      assert.equal(applied.status, 0, `quick fix failed: ${applied.stderr}`);
+      const after = fs.readFileSync(app, 'utf8');
+      assert.match(after, /const apiKey = process\.env\.OPENAI_API_KEY;/, 'specific pattern must win once, semicolon preserved');
+      assert.doesNotMatch(after, /GENERIC_API_KEY_ASSIGNMENT/, 'generic overlapping edit must be deduped away');
+      const ledger = JSON.parse(fs.readFileSync(path.join(dir, '.praxis', 'fixes.jsonl'), 'utf8').trim());
+      assert.equal(ledger.plan.files[0].edits.length, 1, 'ledger must record exactly one edit for the line');
 
       const undone = runCli(['fix', 'undo', dir]);
       assert.equal(undone.status, 0, `undo failed: ${undone.stdout} ${undone.stderr}`);

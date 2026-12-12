@@ -28,6 +28,34 @@ import { redactFinding } from '../core/output/redact.js';
 // under 'unknown' simply never matches, which is the safe direction.
 const PACKAGE_VERSION = toolVersion();
 
+// Data corpora ship inside the tarball and can change without a version bump
+// (documented-secret examples, ThreatPack seed, ATLAS/EAA catalogs, probe
+// corpus). Fold their content hash into the cache version so a corpus update
+// invalidates cached findings instead of silently reusing them (final-QA
+// defect: an updated documented-secret-examples.json still yielded the stale
+// cached AWS-example finding at the same tool version).
+const DATA_CORPUS_FILES = [
+  '../data/documented-secret-examples.json',
+  '../data/threatpacks/latest.json',
+  '../data/eaa-catalog.json',
+  '../data/atlas-knowledge.json',
+  '../data/known-mcps.json',
+  '../data/probes/prompt-injection-corpus.json',
+];
+
+export function dataCorpusHash(files = DATA_CORPUS_FILES) {
+  try {
+    const h = crypto.createHash('sha256');
+    for (const f of files) {
+      h.update(f);
+      h.update(fs.readFileSync(new URL(f, import.meta.url)));
+    }
+    return h.digest('hex').slice(0, 16);
+  } catch { return 'nodata'; }
+}
+
+const CACHE_VERSION = `${PACKAGE_VERSION}+data:${dataCorpusHash()}`;
+
 // Cache TTL: 24 hours
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -57,7 +85,7 @@ export class CacheManager {
       const cache = JSON.parse(raw);
 
       // Version mismatch — patterns may have changed
-      if (cache.version !== PACKAGE_VERSION) return null;
+      if (cache.version !== CACHE_VERSION) return null;
 
       // TTL expired
       const age = Date.now() - new Date(cache.generatedAt).getTime();
@@ -227,7 +255,7 @@ export class CacheManager {
       }
 
       const cache = {
-        version: PACKAGE_VERSION,
+        version: CACHE_VERSION,
         generatedAt: new Date().toISOString(),
         rootPath: this.rootPath,
         recon: recon || null,

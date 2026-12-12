@@ -77,6 +77,27 @@ async function runInteractiveChecklist() {
     output: process.stdout
   });
 
+  // Buffer piped lines ahead of the questions: rl.question() drops any line
+  // that arrives before its question is registered, so scripted/piped input
+  // silently ended the checklist at item 2 with exit 0 (final-QA defect).
+  // A queue preserves arrival order; EOF resolves as 'q' (pause) not a hang.
+  const lineQueue = [];
+  const lineWaiters = [];
+  let inputClosed = false;
+  rl.on('line', (line) => {
+    if (lineWaiters.length > 0) lineWaiters.shift()(line);
+    else lineQueue.push(line);
+  });
+  rl.on('close', () => {
+    inputClosed = true;
+    while (lineWaiters.length > 0) lineWaiters.shift()('q');
+  });
+  const nextAnswer = () => {
+    if (lineQueue.length > 0) return Promise.resolve(lineQueue.shift());
+    if (inputClosed) return Promise.resolve('q');
+    return new Promise((resolve) => lineWaiters.push(resolve));
+  };
+
   const results = [];
 
   console.log(chalk.gray('For each item, press:'));
@@ -95,7 +116,9 @@ async function runInteractiveChecklist() {
     console.log(chalk.gray(`How to check: ${item.check}`));
     console.log();
 
-    const answer = await askQuestion(rl, chalk.white('Status? [y/s/n/q]: '));
+    process.stdout.write(chalk.white('Status? [y/s/n/q]: '));
+    const answer = await nextAnswer();
+    if (!process.stdin.isTTY) console.log(answer);
 
     if (answer.toLowerCase() === 'q') {
       console.log(chalk.yellow('\nChecklist paused. Run again to continue.'));
@@ -122,14 +145,6 @@ async function runInteractiveChecklist() {
 
   // Print summary
   printSummary(results);
-}
-
-function askQuestion(rl, question) {
-  return new Promise((resolve) => {
-    rl.question(question, (answer) => {
-      resolve(answer);
-    });
-  });
 }
 
 function printSummary(results) {

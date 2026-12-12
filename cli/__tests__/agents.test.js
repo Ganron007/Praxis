@@ -473,6 +473,22 @@ describe('CacheManager', async () => {
       assert.equal(loaded[key].classification, 'true_positive');
     } finally { cleanup(dir); }
   });
+
+  it('corpus hash tracks data-file content so cache invalidates on corpus updates (final-QA)', async () => {
+    const { dataCorpusHash } = await import('../utils/cache-manager.js');
+    const { pathToFileURL } = await import('url');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-corpus-'));
+    try {
+      const f = path.join(dir, 'corpus.json');
+      fs.writeFileSync(f, '{"examples":1}');
+      const asUrl = [pathToFileURL(f).href];
+      const h1 = dataCorpusHash(asUrl);
+      assert.notEqual(h1, 'nodata');
+      fs.writeFileSync(f, '{"examples":2}');
+      const h2 = dataCorpusHash(asUrl);
+      assert.notEqual(h1, h2, 'corpus content change must change the hash (cache version)');
+    } finally { cleanup(dir); }
+  });
 });
 
 // =============================================================================

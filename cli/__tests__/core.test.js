@@ -507,6 +507,14 @@ describe('sarif consolidation', async () => {
     assert.equal(uriOf(out) , 'src/a.js');
   });
 
+  it('preserves the producing-agent source in result properties (final-QA)', () => {
+    const out = parse(renderFindingsSARIF(
+      [{ rule: 'R1', file: '/proj/src/a.js', line: 3, severity: 'high', source: 'InjectionTester', description: 'd' }],
+      { rootPath: '/proj' },
+    ));
+    assert.equal(out.runs[0].results[0].properties.source, 'InjectionTester');
+  });
+
   it('renders the nested orchestrator shape used by scan.js', () => {
     const out = parse(renderFindingsSARIF(
       [{ file: '/proj/src/b.js', findings: [{ patternName: 'Nested', severity: 'low', description: 'n', line: 9 }] }],
