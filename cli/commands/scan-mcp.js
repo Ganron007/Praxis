@@ -247,12 +247,36 @@ export async function scanMcpCommand(target, options = {}) {
       return;
     }
   } else {
-    const filePath = path.resolve(target);
+    let filePath = path.resolve(target);
     if (!fs.existsSync(filePath)) {
       if (options.quiet) throw new Error(`File not found: ${filePath}`);
       output.error(`File not found: ${filePath}`);
       process.exitCode = 1;
       return;
+    }
+    if (fs.statSync(filePath).isDirectory()) {
+      // Directory target: vet the first MCP config found beneath it instead
+      // of failing on readFileSync(dir) (EISDIR — E2E defect). Names mirror
+      // the config filenames the MCP security agent recognizes.
+      const candidates = [
+        path.join(filePath, '.mcp.json'),
+        path.join(filePath, 'mcp.json'),
+        path.join(filePath, 'claude_desktop_config.json'),
+        path.join(filePath, '.cursor', 'mcp.json'),
+        path.join(filePath, '.vscode', 'mcp.json'),
+      ];
+      const found = candidates.find(p => {
+        try { return fs.statSync(p).isFile(); } catch { return false; }
+      });
+      if (!found) {
+        const looked = candidates.map(p => path.relative(filePath, p)).join(', ');
+        if (options.quiet) throw new Error(`No MCP config (${looked}) found under: ${filePath}`);
+        output.error(`No MCP config found under: ${filePath} (looked for: ${looked})`);
+        process.exitCode = 1;
+        return;
+      }
+      if (!machineOutput) console.log(chalk.gray(`  Found MCP config: ${found}`));
+      filePath = found;
     }
     try {
       manifest = JSON.parse(fs.readFileSync(filePath, 'utf-8'));

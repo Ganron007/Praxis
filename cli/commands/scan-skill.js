@@ -165,6 +165,46 @@ export async function scanSkillCommand(target, options = {}) {
       process.exitCode = 1;
       return;
     }
+    if (fs.statSync(filePath).isDirectory()) {
+      // Directory target: analyze every skill file beneath it instead of
+      // crashing on readFileSync(dir) (EISDIR stack dump — E2E defect).
+      const skillFiles = [];
+      const walk = (dir, depth) => {
+        if (depth > 4 || skillFiles.length >= 20) return;
+        let entries = [];
+        try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+        for (const e of entries) {
+          if (skillFiles.length >= 20) break;
+          const full = path.join(dir, e.name);
+          if (e.isDirectory()) {
+            if (e.name !== 'node_modules' && !e.name.startsWith('.')) walk(full, depth + 1);
+          } else if (e.name === 'SKILL.md' || e.name.endsWith('.skill.md')) {
+            skillFiles.push(full);
+          }
+        }
+      };
+      walk(filePath, 0);
+      if (!skillFiles.length) {
+        output.error(`No skill files (SKILL.md / *.skill.md) found under: ${filePath}`);
+        process.exitCode = 1;
+        return;
+      }
+      const reports = [];
+      for (const f of skillFiles) {
+        const rel = path.relative(filePath, f);
+        const c = fs.readFileSync(f, 'utf-8');
+        const findings = await analyzeSkill(c, rel, f);
+        reports.push({ name: rel, source: f, status: 'scanned', findings, summary: getSummary(findings) });
+        if (!machineOutput) printSkillFindings(findings, rel);
+      }
+      if (options.json) {
+        console.log(JSON.stringify({
+          skills: reports,
+          summary: { totalSkills: reports.length, totalFindings: reports.reduce((n, r) => n + r.findings.length, 0) },
+        }, null, 2));
+      }
+      return;
+    }
     content = fs.readFileSync(filePath, 'utf-8');
     skillName = path.basename(filePath);
     source = filePath;
