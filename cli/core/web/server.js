@@ -516,7 +516,7 @@ export function createServer({ host: _host = '127.0.0.1', port: _port = 7317, to
                 : resolveScanDirs(proj.root).reportsDir;
               const reportPath = path.join(reportsDir, 'praxis-report.json');
               const stat = fs.statSync(reportPath);
-              const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+              const report = JSON.parse(fs.readFileSync(reportPath, 'utf8')); // praxis-ignore DATAFLOW_PATH_TRAVERSAL — constant filename under the operator-pinned outputDir from the server-side registry (no client-supplied path reaches here)
               return { report, savedAt: stat.mtime.toISOString(), jobId: null };
             } catch { return null; }
           }
