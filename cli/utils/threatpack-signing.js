@@ -32,7 +32,8 @@ export const TRUSTED_KEYS_PATH = path.join(__dirname, '..', 'data', 'trusted-sig
 // changes (a signing key is provisioned/rotated), update this constant together.
 export const EXPECTED_KEYS_SHA256 = '5CFF4FB016C787CC89814C735CA9BD93EBA3882A8C25AF9040122EABF1F9B93D';
 
-const SIGNATURE_FIELDS = new Set(['signature', 'signedBy', 'algorithm']);
+// Signature envelope fields are excluded from signing by construction:
+// canonicalThreatPackBytes projects only the four content fields.
 
 /** Deterministic JSON: object keys sorted recursively, arrays preserved. */
 export function canonicalJson(value) {
@@ -42,12 +43,21 @@ export function canonicalJson(value) {
   return `{${keys.map(k => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(',')}}`;
 }
 
-/** Canonical bytes that signatures cover: the pack minus signature fields. */
+/**
+ * Canonical bytes that signatures cover: exactly the four content
+ * fields the loader consumes {version, probes, eaa, gateways}. Transport
+ * metadata added downstream (fetchedRemote, sourceUrl) and the signature
+ * envelope itself are excluded by construction — a signer signs content,
+ * the pipeline may annotate around it, and the loader ignores everything
+ * outside these fields, so no smuggling surface exists (audit fix).
+ */
 export function canonicalThreatPackBytes(pack) {
-  const body = {};
-  for (const [k, v] of Object.entries(pack || {})) {
-    if (!SIGNATURE_FIELDS.has(k)) body[k] = v;
-  }
+  const body = {
+    version: pack?.version ?? null,
+    probes: pack?.probes ?? [],
+    eaa: pack?.eaa ?? [],
+    gateways: pack?.gateways ?? [],
+  };
   return Buffer.from(canonicalJson(body), 'utf8');
 }
 

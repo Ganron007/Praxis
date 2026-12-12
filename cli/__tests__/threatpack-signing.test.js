@@ -21,6 +21,7 @@ import {
   canonicalThreatPackBytes,
 } from '../utils/threatpack-signing.js';
 import { loadThreatPackState } from '../utils/threatpack-loader.js';
+import { mergeIntel } from '../utils/intel/merge.js';
 
 function makeKey(id) {
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
@@ -137,6 +138,30 @@ describe('threatpack signing (FEAT-03)', () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('algorithm downgrade and 1-char signature tamper are rejected; extra metadata fields are ignored', () => {
+    const signed = signThreatPack(basePack(), keyA.privPem, keyA.id);
+    // Algorithm confusion: relabeling to a non-ed25519 algorithm.
+    const downgraded = { ...signed, algorithm: 'none' };
+    assert.equal(verifyThreatPackSignature(downgraded, [keyA.trusted]).status, 'invalid');
+    // Single-character signature mutilation.
+    const mut = signed.signature.split('');
+    mut[10] = mut[10] === 'A' ? 'B' : 'A';
+    assert.equal(verifyThreatPackSignature({ ...signed, signature: mut.join('') }, [keyA.trusted]).ok, false);
+    // Transport metadata added downstream does not invalidate (not covered,
+    // and the loader ignores it — content fields are what's signed).
+    const annotated = { ...signed, fetchedRemote: true, sourceUrl: 'https://example.invalid/pack.json', extra: 'ignored' };
+    assert.equal(verifyThreatPackSignature(annotated, [keyA.trusted]).ok, true);
+  });
+
+  it('signature envelope survives the intel merge/update chain (audit defect)', () => {
+    const signed = signThreatPack(basePack(), keyA.privPem, keyA.id);
+    const payload = { ...signed, fetchedRemote: true, sourceUrl: 'https://example.invalid/pack.json' };
+    const merged = mergeIntel({}, [{ name: 'threatpack', ok: true, payload }]);
+    assert.ok(merged.threatPack.signature, 'merge must preserve the signature envelope');
+    const verdict = verifyThreatPackSignature(merged.threatPack, [keyA.trusted]);
+    assert.equal(verdict.ok, true, `signed pack must verify after intel merge, got: ${verdict.reason}`);
   });
 
   it('embedded keys file integrity pin fails closed on tamper; env keys load', () => {

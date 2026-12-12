@@ -150,6 +150,8 @@ function mergeGitleaks(merged, payload) {
 function mergeThreatpack(merged, payload) {
   // Threat-pack overlay: probe signatures + EAA additions + gateway allowlists.
   // The corpus loader and agents read this section when it exists.
+  // FEAT-03: the signature envelope MUST survive the merge or no signed
+  // remote pack can ever verify after `intel update` (audit defect).
   merged.threatPack = {
     version: payload.version || '0.0.0',
     fetchedRemote: Boolean(payload.fetchedRemote),
@@ -157,6 +159,9 @@ function mergeThreatpack(merged, payload) {
     probes: payload.probes || [],
     eaa: payload.eaa || [],
     gateways: payload.gateways || [],
+    ...(payload.signature ? { signature: payload.signature } : {}),
+    ...(payload.signedBy ? { signedBy: payload.signedBy } : {}),
+    ...(payload.algorithm ? { algorithm: payload.algorithm } : {}),
   };
 }
 
