@@ -299,8 +299,11 @@ export class CacheManager {
   /**
    * Generate a cache key for an LLM classification.
    */
-  getLLMCacheKey(finding) {
-    const data = `${finding.file}:${finding.line}:${finding.rule}:${finding.matched || ''}`;
+  getLLMCacheKey(finding, sourceTag = '') {
+    // sourceTag partitions verdicts by producing model: without it, a verdict
+    // from one model (e.g. a hosted gateway) is silently reused for another
+    // (e.g. a local 1B model) for the full 7-day TTL (final-QA defect).
+    const data = `${sourceTag}|${finding.file}:${finding.line}:${finding.rule}:${finding.matched || ''}`;
     return crypto.createHash('sha256').update(data).digest('hex').slice(0, 16);
   }
 

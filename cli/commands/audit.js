@@ -536,12 +536,13 @@ export async function auditCommand(targetPath = '.', options = {}) {
       aiStats.provider = provider.name;
       const aiSpinner = machineOutput ? null : ora({ text: `Classifying with ${provider.name}...`, color: 'cyan' }).start();
       try {
-        const llmCache = cache.loadLLMClassifications();
+        const llmTag = `${provider.name}:${provider.model || ''}`;
+        const llmCache = options.cache === false ? {} : cache.loadLLMClassifications();
         const uncachedFindings = [];
         let cachedCount = 0;
 
         for (const finding of filteredFindings) {
-          const key = cache.getLLMCacheKey(finding);
+          const key = cache.getLLMCacheKey(finding, llmTag);
           const cached = llmCache[key];
           if (cached) {
             finding.aiClassification = cached.classification;
@@ -576,7 +577,7 @@ export async function auditCommand(targetPath = '.', options = {}) {
               finding.aiClassification = cl.classification;
               finding.aiReason = cl.reason;
               finding.aiFix = cl.fix;
-              const key = cache.getLLMCacheKey(finding);
+              const key = cache.getLLMCacheKey(finding, llmTag);
               newCacheEntries[key] = {
                 classification: cl.classification,
                 reason: cl.reason,
@@ -586,7 +587,7 @@ export async function auditCommand(targetPath = '.', options = {}) {
             }
           }
         }
-        if (Object.keys(newCacheEntries).length > 0) {
+        if (options.cache !== false && Object.keys(newCacheEntries).length > 0) {
           cache.saveLLMClassifications(newCacheEntries);
         }
 

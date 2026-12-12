@@ -283,6 +283,7 @@ export async function agentFixCommand(targetPath = '.', options = {}) {
   const provider = autoDetectProvider(root, {
     provider: options.provider,
     model:    options.model,
+    baseUrl:  options.baseUrl,
     think:    options.think || false,
   });
   if (!provider) {

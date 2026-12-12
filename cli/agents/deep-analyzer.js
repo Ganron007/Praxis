@@ -839,7 +839,7 @@ export class DeepAnalyzer {
     const base = this._cache && typeof this._cache.getLLMCacheKey === 'function'
       ? this._cache.getLLMCacheKey(finding)
       : this._findingId(finding);
-    return `deep:${base}:${this._isAnthropic ? 'tiered' : (this.provider?.name || 'llm')}`;
+    return `deep:${base}:${this._isAnthropic ? 'tiered' : `${this.provider?.name || 'llm'}:${this.provider?.model || ''}`}`;
   }
 
   getStats() {

@@ -463,6 +463,8 @@ describe('CacheManager', async () => {
       const cache = new CacheManager(dir);
       const finding = { file: '/test.js', line: 1, rule: 'TEST', matched: 'x' };
       const key = cache.getLLMCacheKey(finding);
+      assert.equal(cache.getLLMCacheKey(finding, 'OpenAI:gpt-x'), cache.getLLMCacheKey(finding, 'OpenAI:gpt-x'), 'same model tag must produce the same key');
+      assert.notEqual(cache.getLLMCacheKey(finding, 'OpenAI:gpt-x'), cache.getLLMCacheKey(finding, 'Ollama:llama3.2:1b'), 'different models must not share verdict cache entries (final-QA)');
 
       cache.saveLLMClassifications({
         [key]: { classification: 'true_positive', reason: 'test', fix: 'fix it', cachedAt: new Date().toISOString() },

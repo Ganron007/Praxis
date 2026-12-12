@@ -226,6 +226,7 @@ export async function redTeamCommand(targetPath = '.', options = {}) {
       // silently skipping classification above 50. Findings without
       // file/line (possible swarm records) cannot be matched back by id and
       // are excluded from classification rather than colliding.
+      const llmTag = `${provider.name}:${provider.model || ''}`;
       let cachedCount = 0;
       let uncachedFindings = filteredFindings;
       if (options.cache !== false) {
@@ -233,7 +234,7 @@ export async function redTeamCommand(targetPath = '.', options = {}) {
           const llmCache = cache.loadLLMClassifications();
           uncachedFindings = [];
           for (const finding of filteredFindings) {
-            const cached = llmCache[cache.getLLMCacheKey(finding)];
+            const cached = llmCache[cache.getLLMCacheKey(finding, llmTag)];
             if (cached) {
               finding.aiClassification = cached.classification;
               finding.aiReason = cached.reason;
@@ -265,7 +266,7 @@ export async function redTeamCommand(targetPath = '.', options = {}) {
             finding.aiReason = cl.reason;
             finding.aiFix = cl.fix;
             if (options.cache !== false) {
-              newCacheEntries[cache.getLLMCacheKey(finding)] = {
+              newCacheEntries[cache.getLLMCacheKey(finding, llmTag)] = {
                 classification: cl.classification,
                 reason: cl.reason,
                 fix: cl.fix,

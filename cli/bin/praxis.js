@@ -351,6 +351,7 @@ fix
   .option('--severity <level>', 'Minimum severity to fix', 'low')
   .option('--provider <name>', 'LLM provider')
   .option('--model <model>', 'Specific model name')
+  .option('--base-url <url>', 'Custom base URL for the LLM provider (e.g. local Ollama endpoint)')
   .option('--think', 'Enable extended thinking')
   .option('--allow-dirty', 'Allow running with uncommitted changes')
   .option('--branch [name]', 'Create a branch and commit one fix per file')
