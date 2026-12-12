@@ -84,7 +84,7 @@ praxis score      numeric 0–100 score
 praxis hooks      install | remove | status for Claude Code hooks
 ```
 
-`praxis scan ai <directory>` runs the full 28-agent static AI/LLM/ML and supporting code risk assessment pack (legacy `praxis scan redteam` and deprecated `praxis redteam` remain compatibility aliases; use RedStrike for active runtime red-teaming).
+`praxis scan ai <directory>` runs the full 28-agent static AI/LLM/ML and supporting code risk assessment pack (the deprecated `praxis redteam` endpoint prober was removed in v2.0.0; use RedStrike for active runtime red-teaming).
 
 ## Scan status and interpretation
 

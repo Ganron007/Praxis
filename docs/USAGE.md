@@ -87,7 +87,7 @@ Running `praxis` with no args on a TTY drops into the interactive REPL.
 | `rules` | Inspect and export the detection rules (portable Semgrep-compatible bundle) |
 | `web` | Local web UI for running scans and managing scan projects |
 
-Plus top-level shortcuts: `praxis vibe`, `praxis score`, `praxis hooks`, and `praxis` alone (REPL on a TTY), plus [legacy flat aliases](#legacy-top-level-aliases) for compatibility. Live runtime LLM endpoint red-teaming/pentesting belongs in RedStrike (`praxis redteam` is deprecated).
+Plus top-level shortcuts: `praxis vibe`, `praxis score`, `praxis hooks`, and `praxis` alone (REPL on a TTY), plus [legacy flat aliases](#legacy-top-level-aliases) for compatibility. Live runtime LLM endpoint red-teaming/pentesting belongs in RedStrike (the deprecated `praxis redteam` endpoint prober was removed in v2.0.0).
 
 ---
 
@@ -218,9 +218,9 @@ Credential health check: `.env` coverage, source cross-ref, git history.
 | --- | --- |
 | `--json` | JSON output |
 
-### `scan ai [path]` (alias `scan redteam [path]`)
+### `scan ai [path]`
 
-`scan ai <directory>` runs the static 28-agent AI/LLM/ML & supporting code risk assessment pack (`scan redteam` remains a compatibility alias). Live runtime DAST/pentesting belongs in **RedStrike** (`praxis redteam <endpoint>` is deprecated). Consult `praxis scan ai --help` for full flags.
+`scan ai <directory>` runs the static 28-agent AI/LLM/ML & supporting code risk assessment pack. (Removed in v2.0.0: the `scan redteam` alias and the deprecated `praxis redteam` endpoint prober — live runtime DAST/pentesting belongs in **RedStrike**.) Consult `praxis scan ai --help` for full flags.
 
 | Flag | Description |
 | --- | --- |
@@ -242,8 +242,6 @@ Credential health check: `.env` coverage, source cross-ref, git history.
 | `--swarm` | Send selected source context and role instructions to a configured swarm provider; provider execution is separate from the 28 local scanners |
 | `--think`, `--local`, `--model`, `--provider`, `--base-url`, `--budget` | LLM controls |
 | `-v, --verbose` | Verbose output |
-
-*(Deprecated: `praxis redteam <endpoint>` runs 4 legacy endpoint probes; use RedStrike for active runtime red-teaming.)*
 
 ### `scan standard [name] [path]`
 
@@ -766,7 +764,6 @@ new work — the aliases are maintained for compatibility, not as the primary in
 | `praxis abom` | `praxis agents bom` |
 | `praxis mcp` | `praxis agents serve` |
 | `praxis scan-standard` | `praxis scan standard` |
-| `praxis red-team` | `praxis scan ai` (compat `scan redteam`) |
 | `praxis update-intel` | `praxis intel update` |
 | `praxis deps` | `praxis intel deps` |
 | `praxis advisories` | `praxis intel advisories` |
@@ -785,7 +782,7 @@ new work — the aliases are maintained for compatibility, not as the primary in
 | `praxis watch` | `praxis project watch` |
 | `praxis shell` | `praxis` (no args, on a TTY) |
 
-Note: `vibe`, `score`, `hooks`, `rules`, `web` and the no-argument REPL are top-level commands, not aliases (`redteam` is a deprecated compatibility shortcut).
+Note: `vibe`, `score`, `hooks`, `rules`, `web` and the no-argument REPL are top-level commands, not aliases.
 
 ---
 
