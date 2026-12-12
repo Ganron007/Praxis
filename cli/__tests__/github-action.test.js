@@ -52,6 +52,13 @@ describe('FEAT-04 parseDiffAddedLines', () => {
     assert.deepEqual([...(map.get('new.js') || [])].sort((a, b) => a - b), [1, 2]);
   });
 
+  it('handles CRLF diffs without phantom lines', () => {
+    const crlf = DIFF.replace(/\n/g, '\r\n');
+    const map = parseDiffAddedLines(crlf);
+    assert.deepEqual([...(map.get('app.js') || [])].sort((a, b) => a - b), [1, 2, 3, 4, 11, 12]);
+    assert.deepEqual([...(map.get('new.js') || [])].sort((a, b) => a - b), [1, 2]);
+  });
+
   it('tolerates empty/garbage diffs', () => {
     assert.equal(parseDiffAddedLines('').size, 0);
     assert.equal(parseDiffAddedLines('not a diff').size, 0);

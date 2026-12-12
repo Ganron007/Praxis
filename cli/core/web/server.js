@@ -247,10 +247,17 @@ export function createServer({ host: _host = '127.0.0.1', port: _port = 7317, to
     try {
       realRoot = fs.realpathSync(root);
       realAbs = fs.realpathSync(abs);
+      if (!fs.statSync(realAbs).isFile()) return null; // directories are not fix targets
     } catch { return null; }
     const norm = p => (process.platform === 'win32' ? p.toLowerCase() : p);
     if (norm(realAbs) !== norm(realRoot) && !norm(realAbs).startsWith(norm(realRoot) + path.sep)) return null;
     return { abs, rel: path.relative(realRoot, realAbs) };
+  };
+  const sweepExpiredPreviews = () => {
+    const now = Date.now();
+    for (const [nonce, entry] of pendingPreviews) {
+      if (now > entry.expiresAt) pendingPreviews.delete(nonce);
+    }
   };
 
   const server = http.createServer(async (req, res) => {
@@ -397,6 +404,7 @@ export function createServer({ host: _host = '127.0.0.1', port: _port = 7317, to
             if (!validation.ok) {
               return sendJSON(res, 422, { error: `plan invalid: ${validation.reason}` });
             }
+            sweepExpiredPreviews();
             const nonce = crypto.randomUUID();
             const expiresAt = Date.now() + fixNonceTtlMs;
             pendingPreviews.set(nonce, {

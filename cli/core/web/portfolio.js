@@ -14,12 +14,14 @@
 export const PORTFOLIO_STALE_MS = 7 * 24 * 60 * 60 * 1000;
 
 function countBy(findings, keyOf) {
-  const out = {};
+  // Map-backed: hand-written disk reports could carry adversarial keys
+  // ('__proto__') that a plain object would mishandle.
+  const counts = new Map();
   for (const f of findings) {
-    const k = keyOf(f) || 'unknown';
-    out[k] = (out[k] || 0) + 1;
+    const k = String(keyOf(f) || 'unknown');
+    counts.set(k, (counts.get(k) || 0) + 1);
   }
-  return out;
+  return Object.fromEntries(counts);
 }
 
 export function buildPortfolio(projects, loadLatest, { now = Date.now(), staleMs = PORTFOLIO_STALE_MS, maxCols = 8 } = {}) {

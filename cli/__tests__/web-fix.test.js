@@ -158,6 +158,19 @@ describe('web fix approval (FEAT-01)', () => {
     assert.match(applied.json.error, /changed since preview/);
   });
 
+  it('rejects a nonce presented against a different project', async () => {
+    const otherDir = mkTmp();
+    fs.writeFileSync(path.join(otherDir, 'app.js'), 'const x = evil();\n');
+    const otherId = await setupProject(base, otherDir);
+    // Restore target line in main project (earlier tests mutated it).
+    fs.writeFileSync(appFile, 'const x = evil();\n');
+    const preview = await call(base, 'POST', `/api/projects/${projectId}/fix-preview`, { file: 'app.js', line: 1, rule: 'TEST_RULE' });
+    assert.equal(preview.status, 200, preview.text);
+    const cross = await call(base, 'POST', `/api/projects/${otherId}/fix`, { nonce: preview.json.nonce });
+    assert.equal(cross.status, 403);
+    assert.match(cross.json.error, /different project/);
+  });
+
   it('404s previews for findings absent from the stored report, and 403s escapes', async () => {
     const ghost = await call(base, 'POST', `/api/projects/${projectId}/fix-preview`, { file: 'app.js', line: 99, rule: 'TEST_RULE' });
     assert.equal(ghost.status, 404);
@@ -295,6 +308,19 @@ describe('web portfolio (FEAT-05)', async () => {
       assert.equal(pf.totals.stale, 1);
       assert.ok(pf.heatmap.categories.includes('config'));
       assert.equal(pf.heatmap.cells[diskId].config, 1);
+
+      // Corrupted on-disk report must degrade to no-baseline, never a 500.
+      const corruptOut = path.join(mkTmp(), 'reports');
+      fs.mkdirSync(corruptOut, { recursive: true });
+      fs.writeFileSync(path.join(corruptOut, 'praxis-report.json'), '{not json!!');
+      const corruptDir = mkTmp();
+      const corruptReg = await call(base, 'POST', '/api/projects', { path: corruptDir, outputDir: corruptOut });
+      assert.ok(corruptReg.status === 200 || corruptReg.status === 201, corruptReg.text);
+      const corruptId = corruptReg.json.project.id;
+      const pf2Res = await call(base, 'GET', '/api/portfolio');
+      assert.equal(pf2Res.status, 200);
+      const corruptRow = pf2Res.json.projects.find(p => p.id === corruptId);
+      assert.equal(corruptRow.status, 'no-baseline');
     } finally {
       server.close();
     }
