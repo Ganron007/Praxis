@@ -94,6 +94,12 @@ async function processFileFix({ provider, root, filePath, fileFindings, idx, opt
       if (!validation.ok) {
         console.log(chalk.yellow(`      Plan invalid: ${validation.reason}`));
         logFailure(root, { timestamp: new Date().toISOString(), file: filePath, findings: fileFindings.map(f => ({ title: f.title, line: f.line, rule: f.rule })), reason: 'validation-rejected', detail: validation.reason, plan });
+        // Feed the rejection back as retry evidence instead of giving up on
+        // the first malformed plan — the ladder already supports evidence.
+        if (attempt < maxAttempts) {
+          retryEvidence = `Your previous plan was rejected by validation: ${validation.reason}. Return a corrected plan in the exact JSON shape requested (every file entry needs a "path"; every edit needs verbatim "find" and "replace" strings).`;
+          continue;
+        }
         return { skippedEntry: { file: filePath, findings: fileFindings, reason: `plan-invalid: ${validation.reason}` } };
       }
 
@@ -529,32 +535,106 @@ ${retryEvidence}
 Produce a corrected plan against the CURRENT file content below. Diagnose the root cause of the
 verification failure (build break, failing test, or finding still present) and fix it.` : ''}`;
 
-  let response;
+  // Structured first (DES-04 contract): native providers enforce the plan
+  // shape; the fallback completion is normalized below. Free-form-only
+  // planning let weak models return file entries without `path`, which
+  // validatePlan rejects outright (E2E defect, 2026-12-12).
+  const PLAN_SCHEMA = {
+    type: 'object',
+    required: ['files', 'summary'],
+    properties: {
+      summary: { type: 'string' },
+      risk: { type: 'string' },
+      files: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['path'],
+          properties: {
+            path: { type: 'string' },
+            create: { type: 'boolean' },
+            content: { type: 'string' },
+            append: { type: 'string' },
+            edits: {
+              type: 'array',
+              items: {
+                type: 'object',
+                required: ['find', 'replace'],
+                properties: {
+                  find: { type: 'string' },
+                  replace: { type: 'string' },
+                  reason: { type: 'string' },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  };
+  let plan = null;
+  let rawResponse = '';
   try {
-    response = await provider.complete(systemPrompt, userPrompt, {
-      maxTokens: 8192,
-      jsonMode:  true,
-    });
-  } catch (err) {
-    return { ok: false, reason: 'provider-error', error: err.message };
+    plan = await provider.completeStructured(systemPrompt, userPrompt, PLAN_SCHEMA, { maxTokens: 8192, toolName: 'fix_plan' });
+    if (plan) rawResponse = JSON.stringify(plan);
+  } catch { plan = null; }
+  if (!plan || !Array.isArray(plan.files)) {
+    let response;
+    try {
+      response = await provider.complete(systemPrompt, userPrompt, {
+        maxTokens: 8192,
+        jsonMode:  true,
+      });
+    } catch (err) {
+      return { ok: false, reason: 'provider-error', error: err.message };
+    }
+    if (!response || !response.trim()) {
+      return { ok: false, reason: 'empty-response', raw: response ?? '' };
+    }
+    rawResponse = response;
+    plan = parseJsonLoose(response);
+    if (!plan) {
+      return { ok: false, reason: 'parse-error', raw: response };
+    }
   }
-
-  if (!response || !response.trim()) {
-    return { ok: false, reason: 'empty-response', raw: response ?? '' };
-  }
-
-  const plan = parseJsonLoose(response);
-  if (!plan) {
-    return { ok: false, reason: 'parse-error', raw: response };
-  }
+  plan = normalizePlan(plan, filePath);
   if (!Array.isArray(plan.files) || plan.files.length === 0) {
     // The LLM returned valid JSON but explicitly declined to produce edits
     // (typically with summary like "requires manual review"). This is a
     // legitimate "I don't know" — not a bug.
-    return { ok: false, reason: 'llm-declined', raw: response, plan };
+    return { ok: false, reason: 'llm-declined', raw: rawResponse, plan };
   }
 
   return { ok: true, plan };
+}
+
+/**
+ * Coerce common planner-output aliases into the canonical FixPlan shape
+ * ({files:[{path, edits:[{find, replace}]}]}) before validation. Weak
+ * models emit `file`/`filename` for `path` and `oldText`/`search` for
+ * `find`; an edit-bearing entry with no path names the target file (the
+ * planner is always asked about one file). Entries that still lack a path
+ * after normalization are left for validatePlan to reject with a reason.
+ */
+export function normalizePlan(plan, filePath) {
+  if (!plan || !Array.isArray(plan.files)) return plan;
+  for (const f of plan.files) {
+    if (!f || typeof f !== 'object') continue;
+    if (typeof f.path !== 'string' || !f.path) {
+      const alias = f.file || f.filename || f.filepath || f.filePath;
+      if (typeof alias === 'string' && alias) f.path = alias;
+      else if (Array.isArray(f.edits) && f.edits.length > 0) f.path = filePath;
+    }
+    if (Array.isArray(f.edits)) {
+      for (const e of f.edits) {
+        if (e && typeof e.find !== 'string') {
+          const alt = e.oldText ?? e.search ?? e.text;
+          if (typeof alt === 'string') e.find = alt;
+        }
+      }
+    }
+  }
+  return plan;
 }
 
 function parseJsonLoose(response) {

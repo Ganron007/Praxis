@@ -32,7 +32,7 @@ const { SecurityMemory } = await import('../utils/security-memory.js');
 const threatpack = await import('../utils/intel/sources/threatpack.js');
 const { toolVersion } = await import('../core/version.js');
 const { mcpSuppressFinding, explainAndFix } = await import('../commands/mcp.js');
-const { evaluateAutoAccept, countResidualCriticals } = await import('../commands/agent-fix.js');
+const { evaluateAutoAccept, countResidualCriticals, normalizePlan } = await import('../commands/agent-fix.js');
 const { runRedTeam } = await import('../commands/openclaw.js');
 const { scanMcpCommand } = await import('../commands/scan-mcp.js');
 const { loadThreatPackState } = await import('../utils/threatpack-loader.js');
@@ -335,6 +335,32 @@ describe('Bugfix Regressions', () => {
       countResidualCriticals([{ verified: { allResolved: false }, findings: [{ severity: 'critical' }] }], []),
       1
     );
+  });
+
+  it('E2E: normalizePlan coerces planner aliases into canonical FixPlan shape', () => {
+    // Weak-model shape: `file` instead of `path`, `oldText` instead of `find`
+    const plan = {
+      summary: 'fix it',
+      files: [{
+        file: 'app.js',
+        edits: [{ oldText: 'const k = "x";', replace: 'const k = process.env.X;' }],
+      }],
+    };
+    const out = normalizePlan(plan, 'app.js');
+    assert.equal(out.files[0].path, 'app.js');
+    assert.equal(out.files[0].edits[0].find, 'const k = "x";');
+
+    // Edit-bearing entry with no path at all defaults to the target file
+    const plan2 = { files: [{ edits: [{ find: 'a', replace: 'b' }] }] };
+    assert.equal(normalizePlan(plan2, 'target.js').files[0].path, 'target.js');
+
+    // Canonical shape untouched; companion entries keep their own path
+    const plan3 = { files: [{ path: '.env.example', create: true, content: 'X=1' }] };
+    assert.equal(normalizePlan(plan3, 'app.js').files[0].path, '.env.example');
+
+    // Non-plan shapes pass through untouched for the validator to reject
+    assert.equal(normalizePlan(null, 'app.js'), null);
+    assert.deepEqual(normalizePlan({ files: 'nope' }, 'app.js'), { files: 'nope' });
   });
 
   it('PEND-02: openclaw runRedTeam executes real scanners on synthetic probes and live configs', async () => {

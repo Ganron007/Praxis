@@ -132,8 +132,16 @@ function computeReplacement(matched, envRef) {
  * Uses column index to avoid regex issues with special characters.
  */
 function replaceInLine(line, matched, colIndex, replacement) {
-  const before = line.substring(0, colIndex);
-  const after = line.substring(colIndex + matched.length);
+  let before = line.substring(0, colIndex);
+  let after = line.substring(colIndex + matched.length);
+  // Raw-secret case: the secret sits inside quotes (`k = "AKIA..."`) and the
+  // replacement is a bare env reference — drop the wrapping quotes or the
+  // result is the literal string "process.env.X" (E2E defect, 2026-12-12).
+  const quote = before.slice(-1);
+  if ((quote === '"' || quote === "'") && after.startsWith(quote)) {
+    before = before.slice(0, -1);
+    after = after.slice(1);
+  }
   return before + replacement + after;
 }
 
@@ -699,6 +707,36 @@ export async function remediateCommand(targetPath = '.', options = {}) {
   if (addedVars.length > 0) {
     output.success(`.env updated with ${addedVars.length} variable(s)`);
   }
+
+  // ── 9b. Undo ledger ─────────────────────────────────────────────────────
+  // Record applied edits in .praxis/fixes.jsonl (same FixPlan shape the
+  // interactive fixer writes) so `praxis fix undo` can reverse quick fixes
+  // too. Previously quick fixes left only .praxis-backup/ copies and undo
+  // reported "No fix log found" (E2E defect, 2026-12-12). Best-effort: the
+  // backup directory remains as fallback if the ledger write fails.
+  try {
+    const ledgerDir = path.join(absolutePath, '.praxis');
+    fs.mkdirSync(ledgerDir, { recursive: true });
+    const entries = modifiedFiles.map(f => {
+      const item = plan.find(p => p.file === f);
+      const relPath = path.relative(absolutePath, f);
+      return {
+        timestamp: new Date().toISOString(),
+        file: relPath,
+        findings: item.changes.map(c => ({ title: 'Hardcoded secret removed (fix quick)', line: c.lineNum, severity: 'high', rule: 'SECRET_REMEDIATION' })),
+        plan: {
+          summary: 'fix quick: secrets moved to environment variables',
+          files: [{
+            path: relPath,
+            edits: item.changes.map(c => ({ find: c.originalLine, replace: c.newLine })),
+          }],
+        },
+        verified: true,
+        verificationClass: 'quick',
+      };
+    });
+    fs.appendFileSync(path.join(ledgerDir, 'fixes.jsonl'), entries.map(e => JSON.stringify(e)).join('\n') + '\n', 'utf8');
+  } catch { /* best-effort ledger; .praxis-backup/ remains the fallback */ }
 
   // ── 10. Update .env.example ───────────────────────────────────────────────
   updateEnvExample(absolutePath, allEnvVars);

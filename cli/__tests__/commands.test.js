@@ -420,6 +420,30 @@ describe('scan ai JSON standards enrichment (E2E regression)', () => {
   });
 });
 
+describe('fix quick lifecycle: env rewrite + undo ledger (E2E defects)', () => {
+  it('quick fix writes an unquoted env reference, records the ledger, and undo restores', () => {
+    const dir = mkTmpDir('praxis-quickfix-');
+    try {
+      const orig = 'const k = "AKIAQ7X2M9P4K8Z3R6T1";\nmodule.exports = k;\n';
+      const app = path.join(dir, 'app.js');
+      fs.writeFileSync(app, orig);
+      const applied = runCli(['fix', 'quick', dir, '--yes']);
+      assert.equal(applied.status, 0, `quick fix failed: ${applied.stderr}`);
+      const after = fs.readFileSync(app, 'utf8');
+      assert.match(after, /const k = process\.env\.AWS_ACCESS_KEY_ID;/, 'env reference must be unquoted code, not a string literal');
+      assert.doesNotMatch(after, /"process\.env\./);
+      assert.ok(fs.existsSync(path.join(dir, '.env')), '.env should receive the moved secret');
+      assert.ok(fs.existsSync(path.join(dir, '.praxis', 'fixes.jsonl')), 'quick fix must write the undo ledger');
+
+      const undone = runCli(['fix', 'undo', dir]);
+      assert.equal(undone.status, 0, `undo failed: ${undone.stdout} ${undone.stderr}`);
+      assert.equal(fs.readFileSync(app, 'utf8'), orig, 'undo must restore the file byte-exactly');
+    } finally {
+      cleanup(dir);
+    }
+  });
+});
+
 describe('directory targets for skill/mcp commands (E2E defects)', () => {
   it('agents skill analyzes a SKILL.md directory instead of crashing with EISDIR', () => {
     const dir = mkTmpDir('praxis-skilldir-');
