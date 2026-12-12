@@ -598,6 +598,9 @@ export async function auditCommand(targetPath = '.', options = {}) {
         const cacheNote = cachedCount > 0 ? `, ${cachedCount} cached` : '';
         if (aiSpinner) aiSpinner.succeed(chalk.green(`AI classification complete (${provider.name}: ${toClassify.length} analyzed${cacheNote}${limitNote})`));
       } catch (err) {
+        // Machine-readable scans must not lose this: without a field, JSON
+        // consumers see evaluatedCount=0 with no explanation (final-QA).
+        aiStats.classificationError = err.message;
         if (aiSpinner) aiSpinner.fail(chalk.yellow(`AI classification failed: ${err.message}`));
       }
     } else if (provider) {

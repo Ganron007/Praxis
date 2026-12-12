@@ -251,17 +251,45 @@ function maskLine(line, rawSecret = null) {
 // CONFIRMATION PROMPT
 // =============================================================================
 
-async function confirm(question) {
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  return new Promise((resolve) => {
-    rl.question(chalk.yellow(`\n  ${question} `), (answer) => {
-      rl.close();
-      const a = answer.trim().toLowerCase();
-      if (a === 'y' || a === 'yes') resolve('yes');
-      else if (a === 's' || a === 'skip') resolve('skip');
-      else resolve('no');
+// Command-scoped shared line reader (see agent-fix.js): per-question
+// interfaces drop piped answers arriving between questions.
+let sharedRl = null;
+const confirmLineQueue = [];
+const confirmLineWaiters = [];
+let confirmInputClosed = false;
+
+function ensureConfirmReader() {
+  if (!sharedRl) {
+    sharedRl = createInterface({ input: process.stdin, output: process.stdout });
+    sharedRl.on('line', (line) => {
+      if (confirmLineWaiters.length > 0) confirmLineWaiters.shift()(line);
+      else confirmLineQueue.push(line);
     });
-  });
+    sharedRl.on('close', () => {
+      confirmInputClosed = true;
+      while (confirmLineWaiters.length > 0) confirmLineWaiters.shift()('');
+    });
+  }
+  return sharedRl;
+}
+
+function closeConfirmReader() {
+  if (sharedRl) { sharedRl.close(); sharedRl = null; }
+  confirmLineQueue.length = 0;
+}
+
+async function confirm(question) {
+  ensureConfirmReader();
+  process.stdout.write(chalk.yellow(`\n  ${question} `));
+  let answer;
+  if (confirmLineQueue.length > 0) answer = confirmLineQueue.shift();
+  else if (confirmInputClosed) answer = '';
+  else answer = await new Promise((resolve) => confirmLineWaiters.push(resolve));
+  if (!process.stdin.isTTY) console.log(answer);
+  const a = answer.trim().toLowerCase();
+  if (a === 'y' || a === 'yes') return 'yes';
+  if (a === 's' || a === 'skip') return 'skip';
+  return 'no';
 }
 
 // =============================================================================
@@ -584,6 +612,11 @@ async function autoFixAgentFindings(rootPath, _options) { // praxis-ignore — f
 // =============================================================================
 
 export async function remediateCommand(targetPath = '.', options = {}) {
+  try { return await remediateCommandInner(targetPath, options); }
+  finally { closeConfirmReader(); }
+}
+
+async function remediateCommandInner(targetPath = '.', options = {}) {
   const absolutePath = path.resolve(targetPath);
 
   if (!fs.existsSync(absolutePath)) {

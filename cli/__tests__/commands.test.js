@@ -311,6 +311,34 @@ describe('project doctor spawn hygiene (final-QA)', () => {
   });
 });
 
+describe('prompt line queues + aiStats error surfacing (user-sim)', () => {
+  it('fix quick prompted confirmation consumes piped y (no dropped line)', () => {
+    const dir = mkTmpDir('praxis-quickfix-prompt-');
+    try {
+      const app = path.join(dir, 'app.js');
+      fs.writeFileSync(app, 'const k = "AKIAQ7X2M9P4K8Z3R6T1";\nmodule.exports = k;\n');
+      const applied = runCli(['fix', 'quick', dir], { input: 'y\n' });
+      assert.equal(applied.status, 0, `prompted quick fix failed: ${applied.stdout} ${applied.stderr}`);
+      assert.match(fs.readFileSync(app, 'utf8'), /process\.env\.AWS_ACCESS_KEY_ID/, 'piped y must reach the confirmation prompt');
+    } finally { cleanup(dir); }
+  });
+
+  it('prompt readers are command-scoped queues, not per-question interfaces', () => {
+    const agentFix = fs.readFileSync(path.join(ROOT, 'cli', 'commands', 'agent-fix.js'), 'utf8');
+    const remediate = fs.readFileSync(path.join(ROOT, 'cli', 'commands', 'remediate.js'), 'utf8');
+    const shell = fs.readFileSync(path.join(ROOT, 'cli', 'commands', 'shell.js'), 'utf8');
+    assert.ok(agentFix.includes('closePromptReader'), 'agent-fix must close its shared prompt reader');
+    assert.ok(remediate.includes('closeConfirmReader'), 'remediate must close its shared confirm reader');
+    assert.ok(shell.includes('queuedLines'), 'REPL must buffer lines');
+    assert.ok(!agentFix.includes('rl.question(question, answer => { rl.close(); resolve(answer); })'), 'agent-fix prompt must not recreate interfaces per question');
+  });
+
+  it('audit surfaces classification failures in aiStats for machine consumers', () => {
+    const audit = fs.readFileSync(path.join(ROOT, 'cli', 'commands', 'audit.js'), 'utf8');
+    assert.ok(audit.includes('aiStats.classificationError = err.message'), 'classification catch must record classificationError');
+  });
+});
+
 describe('MCP server paths (CODE-12)', () => {
   function mcpSession(calls) {
     const lines = [

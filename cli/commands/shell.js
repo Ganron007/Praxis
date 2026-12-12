@@ -143,7 +143,19 @@ export async function shellCommand(targetPath = '.', options = {}) {
     terminal: true,
   });
 
-  const ask = (prompt) => new Promise(resolve => rl.question(prompt, resolve));
+  // Buffer lines from creation: input typed/piped while a command runs must
+  // not be dropped waiting for the next question (final-QA user-sim).
+  const queuedLines = [];
+  const queuedWaiters = [];
+  rl.on('line', (line) => {
+    if (queuedWaiters.length > 0) queuedWaiters.shift()(line);
+    else queuedLines.push(line);
+  });
+  const ask = (prompt) => {
+    process.stdout.write(prompt);
+    if (queuedLines.length > 0) return Promise.resolve(queuedLines.shift());
+    return new Promise(resolve => queuedWaiters.push(resolve));
+  };
 
   // Graceful Ctrl-D
   rl.on('close', () => {

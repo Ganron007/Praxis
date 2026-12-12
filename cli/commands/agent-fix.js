@@ -234,6 +234,11 @@ async function processFileFix({ provider, root, filePath, fileFindings, idx, opt
 }
 
 export async function agentFixCommand(targetPath = '.', options = {}) {
+  try { return await agentFixCommandInner(targetPath, options); }
+  finally { closePromptReader(); }
+}
+
+async function agentFixCommandInner(targetPath = '.', options = {}) {
   const root = path.resolve(targetPath);
 
   if (!fs.existsSync(root)) {
@@ -1153,11 +1158,42 @@ function getCurrentBranch(root) {
 // PROMPTS
 // =============================================================================
 
+// Command-scoped shared line reader: recreating a readline interface per
+// question drops piped/scripted answers that arrive while no interface is
+// attached (final-QA: interactive approval silently no-ops on piped input).
+// One interface + FIFO queue preserves order; closePromptReader() runs when
+// the command finishes so TTY sessions still exit cleanly.
+let sharedRl = null;
+const promptLineQueue = [];
+const promptLineWaiters = [];
+let promptInputClosed = false;
+
+function ensurePromptReader() {
+  if (!sharedRl) {
+    sharedRl = createInterface({ input: process.stdin, output: process.stdout });
+    sharedRl.on('line', (line) => {
+      if (promptLineWaiters.length > 0) promptLineWaiters.shift()(line);
+      else promptLineQueue.push(line);
+    });
+    sharedRl.on('close', () => {
+      promptInputClosed = true;
+      while (promptLineWaiters.length > 0) promptLineWaiters.shift()('');
+    });
+  }
+  return sharedRl;
+}
+
+export function closePromptReader() {
+  if (sharedRl) { sharedRl.close(); sharedRl = null; }
+  promptLineQueue.length = 0;
+}
+
 function prompt(question) {
-  return new Promise(resolve => {
-    const rl = createInterface({ input: process.stdin, output: process.stdout });
-    rl.question(question, answer => { rl.close(); resolve(answer); });
-  });
+  ensurePromptReader();
+  process.stdout.write(question);
+  if (promptLineQueue.length > 0) return Promise.resolve(promptLineQueue.shift());
+  if (promptInputClosed) return Promise.resolve('');
+  return new Promise((resolve) => promptLineWaiters.push(resolve));
 }
 
 async function confirm(question) {
