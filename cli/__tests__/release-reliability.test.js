@@ -150,6 +150,10 @@ describe('release scan completeness and write targeting', () => {
       assert.equal(isDocumentedSecretExample('AWS Access Key ID', known), true);
       assert.equal(isDocumentedSecretExample('AWS Access Key ID', unknown), false);
       assert.equal(isDocumentedSecretExample('Other pattern', known), false);
+      const awsSecret = catalog.examples.find(e => e.pattern === 'AWS Secret Access Key')?.value;
+      assert.ok(awsSecret, 'AWS documented secret example must be catalogued');
+      assert.equal(isDocumentedSecretExample('AWS Secret Access Key', awsSecret), true);
+      assert.equal(isDocumentedSecretExample('AWS Secret Access Key', awsSecret.slice(0, -1) + 'F'), false, 'near-miss secret must not be exempted');
       const git = args => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
       git(['init']); git(['config', 'user.name', 'Fixture']); git(['config', 'user.email', 'fixture@example.invalid']);
       const file = path.join(root, 'app.js');

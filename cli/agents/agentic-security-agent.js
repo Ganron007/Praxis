@@ -59,7 +59,9 @@ export const PATTERNS = [
   {
     rule: 'AGENT_TOOL_NO_CONFIRMATION',
     title: 'Agent: Destructive Tools Without Human Confirmation',
-    regex: /(?:auto_approve|auto_execute|requireConfirmation\s*[:=]\s*false|confirm\s*[:=]\s*false|human_in_loop\s*[:=]\s*false|humanInTheLoop\s*[:=]\s*false|approval\s*[:=]\s*false)/gi,
+    // Require an ENABLED auto-approve/auto-execute assignment — a disabled default
+    // (`auto_approve_non_critical: bool = False`, `"auto_approved": 0`) is the fix, not the bug.
+    regex: /(?:auto_approve\w*\s*[:=]\s*["']?(?:true|yes|1\b)|auto_execute\w*\s*[:=]\s*["']?(?:true|yes|1\b)|requireConfirmation\s*[:=]\s*false|confirm\s*[:=]\s*false|human_in_loop\s*[:=]\s*false|humanInTheLoop\s*[:=]\s*false|approval\s*[:=]\s*false)/gi,
     severity: 'high',
     cwe: 'CWE-862',
     owasp: 'A01:2025',

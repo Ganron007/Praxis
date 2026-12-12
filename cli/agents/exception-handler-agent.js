@@ -16,6 +16,7 @@
  * Maps to: OWASP A10:2025, CWE-390, CWE-754, CWE-755
  */
 
+import fs from 'fs';
 import path from 'path';
 import { BaseAgent } from './base-agent.js';
 
@@ -179,7 +180,18 @@ export class ExceptionHandlerAgent extends BaseAgent {
             '.vue', '.svelte'].includes(ext)) continue;
 
       const results = this.scanFileWithPatterns(file, PATTERNS);
-      findings.push(...results);
+      for (const f of results) {
+        // `with open(...) as f:` / `with db.connect() as c:` close deterministically;
+        // the regex anchor (open(/connect() cannot see the `with` heading its own line.
+        if (f.rule === 'EXCEPTION_OPEN_WITHOUT_CLOSE') {
+          let lines = [];
+          try { lines = fs.readFileSync(file, 'utf8').split('\n'); } catch { /* unreadable file: keep finding */ }
+          const here = lines[f.line - 1] || '';
+          const prev = lines[f.line - 2] || '';
+          if (/^\s*with\b/.test(here) || /^\s*with\b/.test(prev)) continue;
+        }
+        findings.push(f);
+      }
     }
 
     return findings;

@@ -128,7 +128,7 @@ regex: /`(?:SELECT\s+[\w*`,\s]{1,80}?\b(?:FROM|INTO|SET|VALUES|WHERE)\b|INSERT\s
   {
     rule: 'CODE_INJECTION_EVAL',
     title: 'Code Injection via eval()',
-    regex: /\beval\s*\(\s*(?:req\.|request\.|ctx\.|params|query|body|input|data|user)/g,
+    regex: /(?<![\w.$])eval\s*\(\s*(?:req\.|request\.|ctx\.|params|query|body|input|data|user)/g,
     severity: 'critical',
     cwe: 'CWE-94',
     owasp: 'A05:2025',
@@ -138,7 +138,8 @@ regex: /`(?:SELECT\s+[\w*`,\s]{1,80}?\b(?:FROM|INTO|SET|VALUES|WHERE)\b|INSERT\s
   {
     rule: 'CODE_INJECTION_EVAL_GENERIC',
     title: 'Code Injection: eval() Usage',
-    regex: /\beval\s*\(/g,
+    // Bare eval() only — `model.eval()` / `obj.eval()` are method calls, not the builtin.
+    regex: /(?<![\w.$])eval\s*\(/g,
     severity: 'high',
     cwe: 'CWE-94',
     owasp: 'A05:2025',
@@ -359,7 +360,8 @@ regex: /`(?:SELECT\s+[\w*`,\s]{1,80}?\b(?:FROM|INTO|SET|VALUES|WHERE)\b|INSERT\s
   {
     rule: 'PYTHON_SQL_FSTRING',
     title: 'SQL Injection via Python f-string',
-    regex: /f["'](?:SELECT|INSERT|UPDATE|DELETE)\s+(?:[^"'\\]|\\.)*\{/gi,
+    // SQL grammar only — bare DELETE/UPDATE also match English prompts ("Delete {n} cases?").
+    regex: /f["'](?:SELECT\s+|INSERT\s+INTO\s+|UPDATE\s+[\w.]+\s+SET\s+|DELETE\s+FROM\s+)(?:[^"'\\]|\\.)*\{/gi,
     languages: ['.py'],
     severity: 'critical',
     cwe: 'CWE-89',

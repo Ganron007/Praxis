@@ -1,6 +1,6 @@
 {
   "name": "praxis",
-  "version": "3.4.0",
+  "version": "3.5.0",
   "description": "Praxis security workflows: 28 local scanners, reviewed fixes, optional LLM analysis, and CI gates. Requires a preinstalled CLI.",
   "homepage": "https://github.com/Ganron007/Praxis",
   "skills": [

@@ -73,6 +73,40 @@ describe('InjectionTester', async () => {
     } finally { cleanup(dir); }
   });
 
+  it('does not flag Python model.eval() method calls as code injection (final-QA FP)', async () => {
+    const { dir, file } = writeTempFile('model.eval()\npolicy.eval()\nreference.eval()\n', '.py');
+    try {
+      const findings = await agent.analyze({ rootPath: dir, files: [file], recon: {}, options: {} });
+      assert.ok(!findings.some(f => f.rule === 'CODE_INJECTION_EVAL_GENERIC'), 'model.eval() is a method call, not builtin eval');
+      assert.ok(!findings.some(f => f.rule === 'CODE_INJECTION_EVAL'));
+    } finally { cleanup(dir); }
+  });
+
+  it('still flags bare Python eval()', async () => {
+    const { dir, file } = writeTempFile('result = eval(user_input)\n', '.py');
+    try {
+      const findings = await agent.analyze({ rootPath: dir, files: [file], recon: {}, options: {} });
+      assert.ok(findings.some(f => f.rule === 'CODE_INJECTION_EVAL_GENERIC'));
+    } finally { cleanup(dir); }
+  });
+
+  it('does not flag English Delete/Update f-string prompts as SQL injection (final-QA FP)', async () => {
+    const code = 'typer.confirm(f"Delete {len(case_dirs)} case folder(s)?")\ntyper.echo(f"Update available: {head[:8]}")\n';
+    const { dir, file } = writeTempFile(code, '.py');
+    try {
+      const findings = await agent.analyze({ rootPath: dir, files: [file], recon: {}, options: {} });
+      assert.ok(!findings.some(f => f.rule === 'PYTHON_SQL_FSTRING'));
+    } finally { cleanup(dir); }
+  });
+
+  it('detects DELETE FROM f-string SQL injection', async () => {
+    const { dir, file } = writeTempFile('cursor.execute(f"DELETE FROM cases WHERE id = {case_id}")', '.py');
+    try {
+      const findings = await agent.analyze({ rootPath: dir, files: [file], recon: {}, options: {} });
+      assert.ok(findings.some(f => f.rule === 'PYTHON_SQL_FSTRING'));
+    } finally { cleanup(dir); }
+  });
+
   it('detects Python subprocess shell=True', async () => {
     const { dir, file } = writeTempFile('subprocess.run(cmd, shell=True)', '.py');
     try {
@@ -903,6 +937,23 @@ describe('AgenticSecurityAgent', async () => {
     try {
       const findings = await agent.analyze({ rootPath: dir, files: [file], recon: {}, options: {} });
       assert.ok(findings.some(f => f.rule === 'AGENT_TOOL_NO_CONFIRMATION'), 'Should detect auto-approve');
+    } finally { cleanup(dir); }
+  });
+
+  it('does not flag disabled auto-approve defaults (final-QA FP)', async () => {
+    const code = 'auto_approve_non_critical: bool = False\n"auto_approved": 0,\nauto_approved_count = 0\n';
+    const { dir, file } = writeTempFile(code, '.py');
+    try {
+      const findings = await agent.analyze({ rootPath: dir, files: [file], recon: {}, options: {} });
+      assert.ok(!findings.some(f => f.rule === 'AGENT_TOOL_NO_CONFIRMATION'), 'False/0 defaults are the remediation, not the bug');
+    } finally { cleanup(dir); }
+  });
+
+  it('detects Python auto_execute=True', async () => {
+    const { dir, file } = writeTempFile('runner = Agent(auto_execute=True)\n', '.py');
+    try {
+      const findings = await agent.analyze({ rootPath: dir, files: [file], recon: {}, options: {} });
+      assert.ok(findings.some(f => f.rule === 'AGENT_TOOL_NO_CONFIRMATION'));
     } finally { cleanup(dir); }
   });
 
@@ -3147,6 +3198,24 @@ describe('ExceptionHandlerAgent (positive detection)', async () => {
     try {
       const findings = await agent.analyze({ rootPath: dir, files: [file], recon: {}, options: {} });
       assert.ok(findings.some(f => f.rule === 'EXCEPTION_EMPTY_CATCH'));
+    } finally { cleanup(dir); }
+  });
+
+  it('does not flag `with open(...)` blocks as unclosed resources (final-QA FP)', async () => {
+    const code = `with open("train_log.json", "w") as f:  # ${'x'.repeat(260)}\n    f.write("{}")\n`;
+    const { dir, file } = writeTempFile(code, '.py');
+    try {
+      const findings = await agent.analyze({ rootPath: dir, files: [file], recon: {}, options: {} });
+      assert.ok(!findings.some(f => f.rule === 'EXCEPTION_OPEN_WITHOUT_CLOSE'), 'with-blocks close deterministically');
+    } finally { cleanup(dir); }
+  });
+
+  it('still flags bare open() with no close/finally in sight', async () => {
+    const code = `data = open("big.txt").read()  # ${'y'.repeat(260)}\n`;
+    const { dir, file } = writeTempFile(code, '.py');
+    try {
+      const findings = await agent.analyze({ rootPath: dir, files: [file], recon: {}, options: {} });
+      assert.ok(findings.some(f => f.rule === 'EXCEPTION_OPEN_WITHOUT_CLOSE'));
     } finally { cleanup(dir); }
   });
 });
