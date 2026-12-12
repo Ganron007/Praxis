@@ -1154,6 +1154,9 @@ tr:hover td {
         <span>📁 Projects</span>
         <span class="nav-counter" id="nav-count-projects">0</span>
       </button>
+      <button class="nav-tab-btn" id="btn-tab-portfolio" onclick="switchTab('portfolio')">
+        <span>🧭 Portfolio</span>
+      </button>
       <button class="nav-tab-btn" id="btn-tab-scans" onclick="switchTab('scans')">
         <span>🔍 Scans</span>
         <span class="nav-counter" id="nav-count-scans">0</span>
@@ -1480,6 +1483,21 @@ ${standardsShells}
     </div>
   </div>
 
+  <!-- TAB 7: PORTFOLIO (multi-repo aggregates + ABOM heatmap) -->
+  <div id="pane-portfolio" class="tab-pane">
+    <div class="praxis-card">
+      <div class="card-header-row">
+        <div>
+          <div class="card-title"><span>Multi-Repo Portfolio</span></div>
+          <div class="card-subtitle">Aggregated baselines across registered projects. Cell intensity = findings in that category; click a cell to drill into its findings.</div>
+        </div>
+      </div>
+      <div id="portfolio-summary"></div>
+      <div id="portfolio-heatmap" style="overflow-x:auto"></div>
+      <div id="portfolio-projects" style="margin-top:1rem"></div>
+    </div>
+  </div>
+
 </main>
 
 <!-- Toast Container -->
@@ -1619,6 +1637,7 @@ function switchTab(tabId) {
 
   if (tabId === 'standards') renderStandardsMatrix();
   if (tabId === 'agents') renderAgentRoster();
+  if (tabId === 'portfolio') renderPortfolio();
 }
 
 // Quick path input helper
@@ -2562,6 +2581,46 @@ async function cancelJobAction(jobId) {
   }
 }
 
+// ── Portfolio (FEAT-05): cross-project aggregates + heatmap ───────────────
+async function renderPortfolio() {
+  const summaryEl = document.getElementById('portfolio-summary');
+  const heatEl = document.getElementById('portfolio-heatmap');
+  const listEl = document.getElementById('portfolio-projects');
+  if (!summaryEl || !heatEl || !listEl) return;
+  let data;
+  try { data = await api('GET', '/api/portfolio'); }
+  catch (err) { summaryEl.innerHTML = '<p style="color:var(--text-dim)">Failed to load portfolio: ' + esc(err.message) + '</p>'; return; }
+  const t = data.totals || { projects: 0, scanned: 0, stale: 0, findings: 0, critical: 0, avgScore: null };
+  summaryEl.innerHTML = '<div style="display:flex;gap:1.4rem;flex-wrap:wrap;margin-bottom:1rem">'
+    + '<div><div style="font-size:1.4rem;font-weight:700">' + t.scanned + '/' + t.projects + '</div><div style="color:var(--text-dim);font-size:.75rem">PROJECTS WITH BASELINES' + (t.stale ? ' (' + t.stale + ' stale)' : '') + '</div></div>'
+    + '<div><div style="font-size:1.4rem;font-weight:700">' + (t.avgScore === null ? '—' : t.avgScore) + '</div><div style="color:var(--text-dim);font-size:.75rem">AVG SCORE</div></div>'
+    + '<div><div style="font-size:1.4rem;font-weight:700">' + t.findings + '</div><div style="color:var(--text-dim);font-size:.75rem">TOTAL FINDINGS</div></div>'
+    + '<div><div style="font-size:1.4rem;font-weight:700;color:#ff5d73">' + t.critical + '</div><div style="color:var(--text-dim);font-size:.75rem">CRITICAL</div></div></div>';
+  const cats = (data.heatmap && data.heatmap.categories) || [];
+  const max = Math.max(1, (data.heatmap && data.heatmap.max) || 0);
+  let heat = '<table style="border-collapse:separate;border-spacing:3px"><thead><tr><th style="text-align:left;color:var(--text-dim);font-size:.75rem;padding-right:.5rem">Project</th>';
+  for (const c of cats) heat += '<th style="color:var(--text-dim);font-size:.72rem;font-weight:600">' + esc(c) + '</th>';
+  heat += '</tr></thead><tbody>';
+  for (const p of data.projects || []) {
+    const badge = p.status === 'no-baseline' ? ' <span class="sev-badge sev-low">no baseline</span>' : p.stale ? ' <span class="sev-badge sev-medium">stale</span>' : '';
+    heat += '<tr><td style="padding-right:.5rem;white-space:nowrap"><strong>' + esc(p.name) + '</strong>' + badge + '</td>';
+    for (const c of cats) {
+      const n = ((data.heatmap.cells || {})[p.id] || {})[c] || 0;
+      const intensity = n / max;
+      const bg = n === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(255,70,90,' + (0.18 + intensity * 0.72).toFixed(2) + ')';
+      heat += '<td><button type="button" class="heatmap-cell" data-action="portfolio-drill" data-project-id="' + esc(p.id) + '" data-job-id="' + esc(p.jobId || '') + '" data-category="' + esc(c) + '" title="' + esc(p.name) + ' · ' + esc(c) + ': ' + n + '" style="min-width:44px;width:100%;height:30px;border:none;border-radius:6px;background:' + bg + ';color:#fff;font-weight:700;cursor:pointer">' + n + '</button></td>';
+    }
+    heat += '</tr>';
+  }
+  heat += '</tbody></table>';
+  heatEl.innerHTML = heat;
+  listEl.innerHTML = '<div style="display:flex;flex-direction:column;gap:.4rem">' + (data.projects || []).map(p => {
+    const meta = p.status === 'no-baseline' ? 'No completed scan yet — run one from Projects'
+      : 'Score ' + (p.score === null ? '—' : p.score) + ' · ' + p.findings + ' findings · ' + Object.keys(p.bySource).length + ' sources · last scan ' + esc(p.lastScanAt || 'unknown') + (p.stale ? ' (stale)' : '');
+    return '<div style="display:flex;justify-content:space-between;gap:1rem;border:1px solid rgba(255,255,255,.06);border-radius:8px;padding:.5rem .8rem"><span><strong>' + esc(p.name) + '</strong> <span style="color:var(--text-dim)">' + esc(meta) + '</span></span>' + (p.jobId ? '<button type="button" class="ghost" data-action="portfolio-drill" data-project-id="' + esc(p.id) + '" data-job-id="' + esc(p.jobId) + '" data-category="">View findings</button>' : '') + '</div>';
+  }).join('') + '</div>';
+}
+
 // ── Fix approval (FEAT-01, only when server started with --enable-fix) ────
 // Preview first (server returns diff + single-use nonce), then a deliberate
 // Approve click applies. The nonce is consumed server-side on use.
@@ -2631,6 +2690,19 @@ document.addEventListener('click', ev => {
     copyText(el.dataset.file || '', 'File path');
   } else if (action === 'toggle-drawer') {
     toggleDrawer(el.dataset.drawerId);
+  } else if (action === 'portfolio-drill') {
+    ev.stopPropagation();
+    const pid = el.dataset.projectId;
+    const jid = el.dataset.jobId || '';
+    const cat = el.dataset.category || '';
+    if (!jid) {
+      toast('This project has no in-memory scan this session — run a scan from Projects to drill down.', 'info');
+    } else {
+      state.filters.category = cat || 'all';
+      const catSel = document.getElementById('category-filter-select');
+      if (catSel) catSel.value = cat || 'all';
+      loadReport(pid, jid);
+    }
   } else if (action === 'fix-preview') {
     ev.stopPropagation();
     requestFixPreview(el);

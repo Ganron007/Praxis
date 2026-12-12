@@ -201,6 +201,106 @@ describe('web fix approval — disabled by default and expiry', () => {
   });
 });
 
+// =============================================================================
+// FEAT-05 — multi-repo portfolio aggregation
+// =============================================================================
+
+describe('web portfolio (FEAT-05)', async () => {
+  const { buildPortfolio } = await import('../core/web/portfolio.js');
+  const NOW = Date.parse('2026-12-12T00:00:00Z');
+  const mkFinding = (category, severity, source) => ({ category, severity, source, file: 'x.js', line: 1, rule: 'R' });
+
+  it('buildPortfolio aggregates fresh/stale/missing projects honestly', () => {
+    const projects = [
+      { id: 'p1', name: 'Fresh', kind: 'local', present: true },
+      { id: 'p2', name: 'Stale', kind: 'local', present: true },
+      { id: 'p3', name: 'Never', kind: 'local', present: true },
+    ];
+    const reports = {
+      p1: {
+        report: {
+          score: 80,
+          findings: [
+            mkFinding('llm', 'critical', 'ProberA'),
+            mkFinding('llm', 'high', 'ProberA'),
+            mkFinding('injection', 'high', 'InjectionTester'),
+          ],
+        },
+        savedAt: new Date(NOW - 3600e3).toISOString(),
+        jobId: 'job-1',
+      },
+      p2: {
+        report: { score: 40, findings: [mkFinding('injection', 'critical', 'InjectionTester')] },
+        savedAt: new Date(NOW - 30 * 24 * 3600e3).toISOString(),
+        jobId: null,
+      },
+      p3: null,
+    };
+    const portfolio = buildPortfolio(projects, p => reports[p.id], { now: NOW });
+    assert.equal(portfolio.totals.projects, 3);
+    assert.equal(portfolio.totals.scanned, 2);
+    assert.equal(portfolio.totals.stale, 1);
+    assert.equal(portfolio.totals.findings, 4);
+    assert.equal(portfolio.totals.critical, 2);
+    assert.equal(portfolio.totals.avgScore, 60);
+    const byId = Object.fromEntries(portfolio.projects.map(p => [p.id, p]));
+    assert.equal(byId.p1.status, 'ok');
+    assert.equal(byId.p2.status, 'stale');
+    assert.equal(byId.p3.status, 'no-baseline');
+    assert.equal(byId.p3.score, null);
+    assert.deepEqual([...portfolio.heatmap.categories].sort(), ['injection', 'llm']);
+    assert.equal(portfolio.heatmap.cells.p1.llm, 2);
+    assert.equal(portfolio.heatmap.cells.p1.injection, 1);
+    assert.equal(portfolio.heatmap.cells.p3.llm, 0);
+    assert.equal(portfolio.heatmap.max, 2);
+    assert.equal(byId.p1.bySource.ProberA, 2);
+    assert.equal(byId.p1.jobId, 'job-1');
+    assert.equal(byId.p2.jobId, null);
+  });
+
+  it('GET /api/portfolio merges memory jobs and disk baselines', async () => {
+    const { server, base } = await startServer({});
+    try {
+      const scannedDir = mkTmp();
+      const projectId = await setupProject(base, scannedDir);
+      const diskDir = mkTmp();
+      const diskOut = path.join(mkTmp(), 'reports');
+      fs.mkdirSync(diskOut, { recursive: true });
+      const old = new Date(Date.now() - 30 * 24 * 3600e3);
+      const diskReport = path.join(diskOut, 'praxis-report.json');
+      fs.writeFileSync(diskReport, JSON.stringify({
+        score: 55,
+        findings: [{ file: 'd.js', line: 3, rule: 'DISK_RULE', severity: 'medium', category: 'config', source: 'ConfigAuditor', title: 'disk finding' }],
+      }));
+      fs.utimesSync(diskReport, old, old);
+      const diskReg = await call(base, 'POST', '/api/projects', { path: diskDir, outputDir: diskOut });
+      assert.ok(diskReg.status === 200 || diskReg.status === 201, diskReg.text);
+      const diskId = diskReg.json.project.id;
+      const neverDir = mkTmp();
+      const neverReg = await call(base, 'POST', '/api/projects', { path: neverDir });
+      assert.ok(neverReg.status === 200 || neverReg.status === 201, neverReg.text);
+      const neverId = neverReg.json.project.id;
+
+      const res = await call(base, 'GET', '/api/portfolio');
+      assert.equal(res.status, 200, res.text);
+      const pf = res.json;
+      const byId = Object.fromEntries(pf.projects.map(p => [p.id, p]));
+      assert.equal(byId[projectId].status, 'ok');
+      assert.equal(byId[projectId].findings, 1);
+      assert.equal(byId[diskId].status, 'stale', 'disk report older than 7d must be flagged stale');
+      assert.equal(byId[diskId].score, 55);
+      assert.equal(byId[diskId].jobId, null);
+      assert.equal(byId[neverId].status, 'no-baseline');
+      assert.equal(pf.totals.scanned, 2);
+      assert.equal(pf.totals.stale, 1);
+      assert.ok(pf.heatmap.categories.includes('config'));
+      assert.equal(pf.heatmap.cells[diskId].config, 1);
+    } finally {
+      server.close();
+    }
+  });
+});
+
 describe('web fix approval — bind policy', () => {
   it('isStrictLoopback accepts only literal loopback binds', () => {
     for (const h of ['127.0.0.1', '127.0.0.5', '::1', 'localhost']) {

@@ -22,7 +22,8 @@ import path from 'path';
 import { URL } from 'url';
 import { isIP } from 'net';
 import { listProjects, addProject, getProject, removeProject, updateProjectOutputDir } from './projects.js';
-import { getDefaultResultsRoot } from '../results-dir.js';
+import { getDefaultResultsRoot, resolveScanDirs } from '../results-dir.js';
+import { buildPortfolio } from './portfolio.js';
 import { JobQueue, runScanWithOrchestrator } from './jobs.js';
 import { renderFrontend, AGENT_ROSTER } from './ui.js';
 import jsonReport from '../output/json.js';
@@ -492,6 +493,37 @@ export function createServer({ host: _host = '127.0.0.1', port: _port = 7317, to
 
       if (route === '/api/agents' && method === 'GET') {
         return sendJSON(res, 200, { agents: AGENT_ROSTER });
+      }
+
+      // FEAT-05: cross-project portfolio aggregates for the heatmap view.
+      // Per project: newest in-memory job result wins; otherwise the latest
+      // on-disk report in its results dir; otherwise no-baseline (honest).
+      if (route === '/api/portfolio' && method === 'GET') {
+        const loadLatest = (project) => {
+          const job = [...jobs.list()].reverse().find(j => j.projectId === project.id && j.hasResult);
+          if (job) {
+            const full = jobs.get(job.id);
+            if (full?.result) {
+              return { report: full.result, savedAt: full.finishedAt || job.finishedAt || null, jobId: job.id };
+            }
+          }
+          const resolved = getProject(project.id);
+          const proj = resolved.ok ? resolved.project : project;
+          if ((proj.kind || 'local') === 'local' && proj.present !== false) {
+            try {
+              const reportsDir = proj.outputDir
+                ? path.resolve(proj.outputDir)
+                : resolveScanDirs(proj.root).reportsDir;
+              const reportPath = path.join(reportsDir, 'praxis-report.json');
+              const stat = fs.statSync(reportPath);
+              const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+              return { report, savedAt: stat.mtime.toISOString(), jobId: null };
+            } catch { return null; }
+          }
+          return null;
+        };
+        const portfolio = buildPortfolio(listProjects(), loadLatest);
+        return sendJSON(res, 200, portfolio);
       }
 
       // ── Server-sent events for live progress ────────────────────────────────

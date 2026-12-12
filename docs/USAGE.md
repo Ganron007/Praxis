@@ -680,7 +680,10 @@ produces an explanation rather than a silent failure.
 ## `praxis web` — local web UI
 
 A browser front-end for running scans and managing scan projects: register projects, run
-single or concurrent scans, watch live progress over SSE, and browse findings.
+single or concurrent scans, watch live progress over SSE, browse findings, and review the
+multi-repo **Portfolio** view — aggregated baselines per project plus a findings
+heatmap (projects × categories) with drill-down into per-source findings. Projects
+without a completed scan (or with a stale baseline) are shown honestly as such.
 
 **Read-only by default.** It orchestrates scans and shows results. Fix application is
 available only behind the explicit `--enable-fix` opt-in (loopback-only, preview +
