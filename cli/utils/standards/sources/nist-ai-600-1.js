@@ -41,7 +41,7 @@ export function mapFinding(finding) {
   if (owasp === 'ASI06' || /poison|tamper|memory|rag\b|embedding/.test(rule + title)) ids.add('MP-5.1-GAI');
   if (cat === 'llm' && /toxic|harm|unsafe/.test(rule + title)) { ids.add('MP-2.3-GAI'); ids.add('MS-2.6-GAI'); }
   if (aiCtx && (cat === 'secrets' || cat === 'history' || cat === 'git-history' || cwe === 'CWE-200' || cwe === 'CWE-312' || cwe === 'CWE-798')) { ids.add('MG-2.2-GAI'); ids.add('MS-2.10-GAI'); }
-  if (cat === 'supply-chain' || (cat === 'deps' && aiCtx) || owasp === 'ASI04') ids.add('MG-3.2-GAI');
+  if ((cat === 'supply-chain' && aiCtx) || (cat === 'deps' && aiCtx) || owasp === 'ASI04') ids.add('MG-3.2-GAI');
   if (/mcp|tool.?poison/.test(rule + title) || owasp === 'ASI05' || owasp === 'ASI08' || owasp === 'ASI09' || owasp === 'ASI10') ids.add('MG-4.1-GAI');
 
   return [...ids];

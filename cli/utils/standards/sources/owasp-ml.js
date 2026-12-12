@@ -39,7 +39,7 @@ export function mapFinding(finding) {
   if (/inversion|extract.?training/.test(rule + title)) ids.add('ML03');
   if (/membership.?inference/.test(rule + title)) ids.add('ML04');
   if (/model.?(?:theft|steal|exfil)|weights.?leak/.test(rule + title)) ids.add('ML05');
-  if (cat === 'supply-chain' || (cat === 'deps' && aiCtx) || owasp === 'ASI04' || /model|dataset|pickle|torch|huggingface|safetensors/.test(rule + title)) ids.add('ML06');
+  if ((cat === 'supply-chain' && aiCtx) || (cat === 'deps' && aiCtx) || owasp === 'ASI04' || /model|dataset|pickle|torch|huggingface|safetensors/.test(rule + title)) ids.add('ML06');
   if (/pretrain|fine.?tune.?backdoor|transfer.?learn/.test(rule + title)) ids.add('ML07');
   if (/feedback.?loop|skew/.test(rule + title)) ids.add('ML08');
   if (/output.?integrity|response.?tamper/.test(rule + title)) ids.add('ML09');

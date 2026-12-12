@@ -85,7 +85,7 @@ export function mapFinding(finding) {
   if (/no.?monitoring|no.?logging|telemetry|no.?observability/.test(text)) ids.add('A.9.5');
 
   // A.10/A.13 — supply chain, third parties
-  if (cat === 'supply-chain' || (cat === 'deps' && aiCtx) || owasp === 'ASI04') {
+  if ((cat === 'supply-chain' && aiCtx) || (cat === 'deps' && aiCtx) || owasp === 'ASI04') {
     ids.add('A.10.3'); ids.add('A.10.2'); ids.add('A.13.2');
   }
   if (/provenance|signature|hash|attestation/.test(text)) ids.add('A.10.4');

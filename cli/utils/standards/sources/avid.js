@@ -36,7 +36,7 @@ export function mapFinding(finding) {
   const aiCtx = isAiContextFinding(finding);
 
   if ((aiCtx && (cat === 'injection' || cat === 'auth' || cat === 'config' || /^CWE-/.test(cwe))) || owasp === 'ASI05') ids.add('S0100');
-  if (cat === 'supply-chain' || (cat === 'deps' && aiCtx) || owasp === 'ASI04') ids.add('S0200');
+  if ((cat === 'supply-chain' && aiCtx) || (cat === 'deps' && aiCtx) || owasp === 'ASI04') ids.add('S0200');
   if (aiCtx && (cat === 'secrets' || cat === 'git-history' || cat === 'history' || cwe === 'CWE-200' || cwe === 'CWE-312')) ids.add('S0301');
   if (/jailbreak|prompt.?inject|bypass/.test(rule + title) || owasp === 'ASI01') ids.add('S0400');
   if (owasp === 'ASI06' || /poison|tamper|memory/.test(rule + title)) ids.add('P0201');

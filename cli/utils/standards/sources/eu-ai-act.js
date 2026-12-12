@@ -70,12 +70,12 @@ export function mapFinding(finding) {
 
   // Art. 15 — accuracy/robustness/cybersecurity (AI/ML or agentic risk surfaces)
   if ((aiCtx && (cat === 'injection' || cat === 'auth' || cat === 'config' || cwe === 'CWE-94' || cwe === 'CWE-78' || cwe === 'CWE-502'))
-      || cat === 'supply-chain'
+      || (cat === 'supply-chain' && aiCtx)
       || /prompt.?inject|jailbreak|weights_only|from_pretrained/.test(text)
       || /^ASI0[1456]$/.test(owasp)) ids.add('Art.15');
 
   // Art. 25/26 — value chain, third-party components, deployer obligations
-  if (/third.?party|supplier|vendor|deployer/.test(text) && (cat === 'supply-chain' || /mcp/.test(text))) ids.add('Art.25');
+  if (/third.?party|supplier|vendor|deployer/.test(text) && ((cat === 'supply-chain' && aiCtx) || /mcp/.test(text))) ids.add('Art.25');
 
   // Art. 50 — GenAI/chatbot disclosure, synthetic content
   if (/chatbot|user.?facing|disclos|synthetic|deepfake/.test(text)) ids.add('Art.50');

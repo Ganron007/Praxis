@@ -33,7 +33,7 @@ export function mapFinding(finding) {
 
   if (aiCtx && (cat === 'secrets' || cat === 'auth' || cat === 'config' || /^CWE-(287|306|269|250|798|312)$/.test(cwe))) ids.add('SAIF-1');
   if (/log.?inject|missing.?logg|silent|hide.?output/.test(rule + title) || owasp === 'ASI09') ids.add('SAIF-2');
-  if (cat === 'supply-chain' || (cat === 'deps' && aiCtx) || owasp === 'ASI04') ids.add('SAIF-3');
+  if ((cat === 'supply-chain' && aiCtx) || (cat === 'deps' && aiCtx) || owasp === 'ASI04') ids.add('SAIF-3');
   if (/mcp|tool.?poison|rag\b|retrieval|vector.?store|agent.?config|\.cursorrules|claude\.md/.test(rule + title) || cat === 'agentic' || cat === 'agent-config') ids.add('SAIF-4');
   if (owasp === 'ASI06' || owasp === 'ASI10' || /poison|tamper|memory/.test(rule + title)) ids.add('SAIF-5');
   if (owasp === 'ASI05' || owasp === 'ASI08' || cat === 'llm') ids.add('SAIF-6');

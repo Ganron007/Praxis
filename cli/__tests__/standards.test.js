@@ -114,6 +114,30 @@ test('mapFindingToStandards: secret in source maps to disclosure controls only w
   assert.ok(tagged['nist-ai-600-1'].includes('MG-2.2-GAI'));
 });
 
+test('mapFindingToStandards: generic supply-chain finding WITHOUT AI context is not tagged as ML supply-chain (audit)', () => {
+  // A compromised package in a plain non-AI web app must not inflate
+  // LLM03 / AML.T0010 / ML06 — those controls are about ML supply chains.
+  const generic = {
+    category: 'supply-chain',
+    rule: 'KNOWN_COMPROMISED_PACKAGE',
+    title: 'Known-malicious npm package',
+    file: 'package.json',
+    severity: 'critical',
+    cwe: null,
+    owasp: null,
+  };
+  const taggedGeneric = mapFindingToStandards(generic);
+  assert.ok(!taggedGeneric['owasp-llm']?.includes('LLM03'), 'generic deps finding must not tag LLM03');
+  assert.ok(!taggedGeneric['mitre-atlas']?.includes('AML.T0010'), 'generic deps finding must not tag AML.T0010');
+  assert.ok(!taggedGeneric['owasp-ml']?.includes('ML06'), 'generic deps finding must not tag ML06');
+
+  // The same finding in an AI-context path still tags (ML supply chain).
+  const aiContextual = { ...generic, file: 'services/llm-gateway/package.json' };
+  const taggedAi = mapFindingToStandards(aiContextual);
+  assert.ok(taggedAi['owasp-llm']?.includes('LLM03'));
+  assert.ok(taggedAi['mitre-atlas']?.includes('AML.T0010'));
+});
+
 test('mapFindingToStandards: supply-chain finding maps to LLM03 + ATLAS T0010', () => {
   const finding = {
     category: 'supply-chain',

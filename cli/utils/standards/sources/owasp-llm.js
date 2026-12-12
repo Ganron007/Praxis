@@ -41,7 +41,7 @@ export function mapFinding(finding) {
   // LLM02 requires AI context — a generic AWS key in a plain web app is a
   // secrets finding, not LLM sensitive-information disclosure (ALIGN-02).
   if (aiCtx && (cat === 'secrets' || cat === 'git-history' || cat === 'history' || cwe === 'CWE-200' || cwe === 'CWE-312' || cwe === 'CWE-522' || cwe === 'CWE-798')) ids.add('LLM02');
-  if (cat === 'supply-chain' || (cat === 'deps' && aiCtx) || owasp === 'ASI04' || /unpinned.?(?:model|revision)|incomplete.?model.?card/.test(text)) ids.add('LLM03');
+  if ((cat === 'supply-chain' && aiCtx) || (cat === 'deps' && aiCtx) || owasp === 'ASI04' || /unpinned.?(?:model|revision)|incomplete.?model.?card/.test(text)) ids.add('LLM03');
   if (owasp === 'ASI06' || /poison|tamper|memory|unpinned.?dataset|trust_remote_code/.test(text)) ids.add('LLM04');
   // LLM05 is about *LLM output* handling: require AI context or an explicit
   // LLM/tool-output signal. Bare "unescaped"/"output handling" wording on a
