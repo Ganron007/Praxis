@@ -1094,7 +1094,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: Ganron007/Praxis@v1.6.0
+      - uses: Ganron007/Praxis@v2.0.0
         with:
           path: '.'
           threshold: '80'
@@ -1107,7 +1107,7 @@ jobs:
           always-fail-on: 'critical'
 ```
 
-Use a release tag or commit for reproducibility; `v1` is a floating release-line
+Use a release tag or commit for reproducibility; `v2` is the floating 2.x release-line tag (`v1` remains pinned at 1.6.0)
 tag. Inside this repository, `uses: ./` runs the checked-out source.
 
 Outputs: `score`, `grade`, `findings`, `secrets`, `vulns`, `cves`,
@@ -1132,10 +1132,10 @@ to a workflow warning and never affect the gate.
 
 ### Plain CLI in CI
 
-After 1.6.0 is published to npm, install that exact version in your CI setup:
+After 2.0.0 is published to npm, install that exact version in your CI setup:
 
 ```bash
-npm install -g praxis-sec@1.6.0
+npm install -g praxis-sec@2.0.0
 praxis scan ci . --fail-on high --sarif results.sarif
 ```
 

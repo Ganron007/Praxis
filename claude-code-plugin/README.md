@@ -7,8 +7,8 @@ version is explicit and command execution does not silently download a new one.
 ## Requirements and installation
 
 - Node.js 18 or newer and Claude Code with plugin support.
-- Praxis CLI 1.6.0 or newer. Install `praxis-sec` from npm after publication,
-  or use the tarball/source from the [GitHub release](https://github.com/Ganron007/Praxis/releases/tag/v1.6.0).
+- Praxis CLI 2.0.0 or newer. Install `praxis-sec` from npm after publication,
+  or use the tarball/source from the [GitHub release](https://github.com/Ganron007/Praxis/releases/tag/v2.0.0).
 - Verify the CLI with `praxis --version` before invoking these skills.
 
 From a checkout of this repository, load the plugin directly:
