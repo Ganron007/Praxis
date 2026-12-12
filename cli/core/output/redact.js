@@ -68,7 +68,17 @@ export function maskLineSecrets(line, rawSecret) {
     const replacement = `${prefix}${'*'.repeat(Math.min(Math.max(rawSecret.length - 4, 4), 12))}`;
     masked = masked.split(rawSecret).join(replacement);
   }
-  return masked.replace(/["']([a-zA-Z0-9_\-+/=.]{8,})["']/g, (_, val) => {
+  // Assignment RHS values (quoted or bare). Upstream pipelines strip
+  // `matched` before evidence rendering, so this must work with no rawSecret;
+  // symbol-bearing passwords (e.g. "GlobalTech2024!") previously survived
+  // because the quoted-token class below excluded `!` (user-sim catch).
+  masked = masked.replace(/(password|passwd|db_password|admin_password|root_password|api[_-]?key|secret|token)\s*[:=]\s*["']?([^\s"']{8,})/gi, (_, key, val) => {
+    return `${key}="${val.slice(0, 4)}${'*'.repeat(Math.min(Math.max(val.length - 4, 4), 12))}"`;
+  });
+  // Any long quoted token, symbols included. Evidence lines here belong to
+  // secret-flagged findings, so over-masking a benign long string on the
+  // same line is acceptable; leaking a password is not.
+  return masked.replace(/["']([^"'\s]{8,})["']/g, (_, val) => {
     const prefix = val.substring(0, 4);
     return `"${prefix}${'*'.repeat(Math.min(val.length - 4, 12))}"`;
   });

@@ -146,6 +146,14 @@ describe('Track 2 — Central Redaction, Scanner & History Modules', async () =>
 
     const maskedLine = maskLineSecrets(`const tok = "${rawSecret}";`, rawSecret);
     assert.equal(maskedLine.includes('567890'), false);
+
+    // Symbol-bearing passwords must mask even with no raw matched value
+    // (upstream pipelines strip `matched` before evidence rendering).
+    const symbolLine = maskLineSecrets('- labeled "preliminary_forensic_images.zip" (password: "GlobalTech2024!")', null);
+    assert.ok(!symbolLine.includes('GlobalTech2024!'), 'symbol password must be masked');
+    assert.ok(!symbolLine.includes('preliminary_forensic'), 'long quoted values must be masked');
+    const assignLine = maskLineSecrets('db_password = Sup3rSecret!99', null);
+    assert.ok(!assignLine.includes('Sup3rSecret'), 'unquoted assignment RHS must be masked');
   });
 
   it('scanner.js discovers files deterministically, honors .praxisignore, and scans secrets safely', async () => {
