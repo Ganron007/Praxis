@@ -1,0 +1,221 @@
+/**
+ * Web-UI fix approval (FEAT-01) — loopback-only, nonce-gated applies.
+ *
+ * Pins the security contract from docs/design/WEB-UI.md §2.1 as behavior:
+ * fix endpoints exist only behind --enable-fix, binds refuse non-loopback,
+ * previews are bound to server-side findings + file hash, and single-use
+ * nonces reject missing/replayed/expired/stale applies. A stub planner is
+ * injected; production uses the CLI fix planner.
+ */
+
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const CLI_ENTRY = path.resolve(__dirname, '..', 'bin', 'praxis.js');
+
+const temps = [];
+const mkTmp = () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-webfix-'));
+  temps.push(d);
+  return d;
+};
+
+let prevWebHome;
+before(() => {
+  prevWebHome = process.env.PRAXIS_WEB_HOME;
+  process.env.PRAXIS_WEB_HOME = mkTmp();
+});
+after(() => {
+  if (prevWebHome === undefined) delete process.env.PRAXIS_WEB_HOME;
+  else process.env.PRAXIS_WEB_HOME = prevWebHome;
+  for (const d of temps) fs.rmSync(d, { recursive: true, force: true });
+});
+
+const { createServer, isStrictLoopback } = await import('../core/web/server.js');
+const { JobQueue } = await import('../core/web/jobs.js');
+
+const FINDING = {
+  file: 'app.js', line: 1, rule: 'TEST_RULE', severity: 'high',
+  title: 'Bad thing', description: 'evil() is bad', fix: 'use safe()',
+  source: 'test-agent', matched: 'evil()',
+};
+
+function stubPlanner({ filePath }) {
+  return {
+    plan: {
+      summary: 'stub fix',
+      risk: 'low',
+      files: [{ path: filePath, edits: [{ find: 'evil()', replace: 'safe()', reason: 'test' }] }],
+    },
+  };
+}
+
+async function startServer(options) {
+  const created = createServer({
+    host: '127.0.0.1',
+    port: 0,
+    queue: new JobQueue({ runScan: async () => ({ scanComplete: true, findings: [FINDING] }) }),
+    ...options,
+  });
+  const server = created.server;
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  return { server, base: `http://127.0.0.1:${server.address().port}` };
+}
+
+const H = { 'X-Praxis-Client': 'praxis-web', 'Content-Type': 'application/json' };
+async function call(base, method, p, body) {
+  const res = await fetch(base + p, { method, headers: H, body: body ? JSON.stringify(body) : undefined });
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch { /* non-json */ }
+  return { status: res.status, json, text };
+}
+
+async function setupProject(base, dir) {
+  const reg = await call(base, 'POST', '/api/projects', { path: dir });
+  assert.ok(reg.status === 200 || reg.status === 201, `register failed: ${reg.status} ${reg.text}`);
+  const projectId = reg.json.project.id;
+  const scan = await call(base, 'POST', `/api/projects/${projectId}/scan`, {});
+  assert.equal(scan.status, 202, `scan enqueue failed: ${scan.text}`);
+  // Stub scanner completes immediately; poll briefly for the result.
+  for (let i = 0; i < 40; i++) {
+    const jobsRes = await fetch(`${base}/api/jobs`);
+    const jobs = await jobsRes.json();
+    if ((jobs.jobs || []).some(j => j.projectId === projectId && j.hasResult)) break;
+    await new Promise(r => setTimeout(r, 25));
+  }
+  return projectId;
+}
+
+describe('web fix approval (FEAT-01)', () => {
+  let server;
+  let base;
+  let projectDir;
+  let appFile;
+  let projectId;
+
+  before(async () => {
+    projectDir = mkTmp();
+    appFile = path.join(projectDir, 'app.js');
+    fs.writeFileSync(appFile, 'const x = evil();\n');
+    ({ server, base } = await startServer({ enableFix: true, fixPlanner: stubPlanner }));
+    projectId = await setupProject(base, projectDir);
+  });
+
+  after(() => server?.close());
+
+  it('advertises enableFix in config only when enabled', async () => {
+    const cfg = await call(base, 'GET', '/api/config');
+    assert.equal(cfg.json.enableFix, true);
+  });
+
+  it('preview issues a nonce + diff and writes nothing', async () => {
+    const res = await call(base, 'POST', `/api/projects/${projectId}/fix-preview`, { file: 'app.js', line: 1, rule: 'TEST_RULE' });
+    assert.equal(res.status, 200, res.text);
+    assert.ok(res.json.nonce, 'nonce issued');
+    assert.equal(res.json.files[0].edits[0].replace, 'safe()');
+    assert.match(fs.readFileSync(appFile, 'utf8'), /evil\(\)/, 'preview must not modify the file');
+  });
+
+  it('apply with the nonce patches the file and writes the undo ledger', async () => {
+    const preview = await call(base, 'POST', `/api/projects/${projectId}/fix-preview`, { file: 'app.js', line: 1, rule: 'TEST_RULE' });
+    const applied = await call(base, 'POST', `/api/projects/${projectId}/fix`, { nonce: preview.json.nonce });
+    assert.equal(applied.status, 200, applied.text);
+    assert.equal(applied.json.applied, true);
+    assert.match(fs.readFileSync(appFile, 'utf8'), /safe\(\)/);
+    const ledger = path.join(projectDir, '.praxis', 'fixes.jsonl');
+    assert.ok(fs.existsSync(ledger), 'fixes.jsonl ledger must exist after web apply');
+    const entry = JSON.parse(fs.readFileSync(ledger, 'utf8').trim());
+    assert.equal(entry.source, 'web');
+    assert.ok(Array.isArray(entry.plan?.files));
+
+    // Replay of the consumed nonce must be rejected.
+    const replay = await call(base, 'POST', `/api/projects/${projectId}/fix`, { nonce: preview.json.nonce });
+    assert.equal(replay.status, 403);
+  });
+
+  it('rejects missing and unknown nonces', async () => {
+    const missing = await call(base, 'POST', `/api/projects/${projectId}/fix`, {});
+    assert.equal(missing.status, 403);
+    const unknown = await call(base, 'POST', `/api/projects/${projectId}/fix`, { nonce: 'nope' });
+    assert.equal(unknown.status, 403);
+  });
+
+  it('rejects a stale preview when the file changed after preview', async () => {
+    // Restore the vulnerable line so there is something to preview against.
+    fs.writeFileSync(appFile, 'const x = evil();\n');
+    const preview = await call(base, 'POST', `/api/projects/${projectId}/fix-preview`, { file: 'app.js', line: 1, rule: 'TEST_RULE' });
+    assert.equal(preview.status, 200, preview.text);
+    fs.writeFileSync(appFile, 'const x = evil(); // edited after preview\n');
+    const applied = await call(base, 'POST', `/api/projects/${projectId}/fix`, { nonce: preview.json.nonce });
+    assert.equal(applied.status, 409);
+    assert.match(applied.json.error, /changed since preview/);
+  });
+
+  it('404s previews for findings absent from the stored report, and 403s escapes', async () => {
+    const ghost = await call(base, 'POST', `/api/projects/${projectId}/fix-preview`, { file: 'app.js', line: 99, rule: 'TEST_RULE' });
+    assert.equal(ghost.status, 404);
+    const escape = await call(base, 'POST', `/api/projects/${projectId}/fix-preview`, { file: '../outside.js', line: 1, rule: 'TEST_RULE' });
+    assert.equal(escape.status, 403);
+  });
+});
+
+describe('web fix approval — disabled by default and expiry', () => {
+  it('fix endpoints are 404 without --enable-fix', async () => {
+    const { server, base } = await startServer({});
+    try {
+      const dir = mkTmp();
+      const projectId = await setupProject(base, dir).catch(() => null);
+      const preview = await call(base, 'POST', `/api/projects/${projectId}/fix-preview`, { file: 'app.js', line: 1, rule: 'TEST_RULE' });
+      assert.equal(preview.status, 404);
+      const fix = await call(base, 'POST', `/api/projects/${projectId}/fix`, { nonce: 'x' });
+      assert.equal(fix.status, 404);
+      const cfg = await call(base, 'GET', '/api/config');
+      assert.equal(cfg.json.enableFix, false);
+    } finally {
+      server.close();
+    }
+  });
+
+  it('expired nonces are rejected', async () => {
+    const { server, base } = await startServer({ enableFix: true, fixPlanner: stubPlanner, fixNonceTtlMs: 1 });
+    try {
+      const dir = mkTmp();
+      fs.writeFileSync(path.join(dir, 'app.js'), 'const x = evil();\n');
+      const projectId = await setupProject(base, dir);
+      const preview = await call(base, 'POST', `/api/projects/${projectId}/fix-preview`, { file: 'app.js', line: 1, rule: 'TEST_RULE' });
+      assert.equal(preview.status, 200, preview.text);
+      await new Promise(r => setTimeout(r, 25));
+      const applied = await call(base, 'POST', `/api/projects/${projectId}/fix`, { nonce: preview.json.nonce });
+      assert.equal(applied.status, 403);
+      assert.match(applied.json.error, /expired/);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+describe('web fix approval — bind policy', () => {
+  it('isStrictLoopback accepts only literal loopback binds', () => {
+    for (const h of ['127.0.0.1', '127.0.0.5', '::1', 'localhost']) {
+      assert.equal(isStrictLoopback(h), true, `${h} must be strict-loopback`);
+    }
+    for (const h of ['0.0.0.0', '192.168.1.5', '10.0.0.1', 'example.com', '']) {
+      assert.equal(isStrictLoopback(h), false, `${h} must not be strict-loopback`);
+    }
+  });
+
+  it('CLI refuses --enable-fix on a non-loopback bind before listening', () => {
+    const res = spawnSync(process.execPath, [CLI_ENTRY, 'web', '--host', '0.0.0.0', '--enable-fix', '--port', '17399'], {
+      encoding: 'utf8', timeout: 30000,
+    });
+    assert.equal(res.status, 1);
+    assert.match((res.stdout || '') + (res.stderr || ''), /Refusing --enable-fix/);
+  });
+});

@@ -17,6 +17,8 @@
  */
 
 import http from 'http';
+import fs from 'fs';
+import path from 'path';
 import { URL } from 'url';
 import { isIP } from 'net';
 import { listProjects, addProject, getProject, removeProject, updateProjectOutputDir } from './projects.js';
@@ -33,6 +35,17 @@ const MAX_BODY_BYTES = 64 * 1024;
 export function isLoopback(host) {
   const normalized = String(host).replace(/^\[|\]$/g, '');
   return LOOPBACK.has(normalized) || (isIP(normalized) === 4 && normalized.startsWith('127.'));
+}
+
+/**
+ * Strict loopback for fix approval (FEAT-01): only literal loopback binds
+ * may ever enable fix application — `127.0.0.1`, `::1`, any `127.x.y.z`,
+ * or the literal hostname `localhost`. Anything else (0.0.0.0, LAN IPs,
+ * hostnames) is refused before listen.
+ */
+export function isStrictLoopback(host) {
+  const normalized = String(host || '').replace(/^\[|\]$/g, '');
+  return normalized === 'localhost' || isLoopback(normalized);
 }
 
 /** Decides the effective bind, refusing an unsafe remote bind (threat T4). */
@@ -196,9 +209,48 @@ export function createRateLimiter({ windowMs = 60 * 1000, max = 180 } = {}) {
   };
 }
 
-export function createServer({ host: _host = '127.0.0.1', port: _port = 7317, token = null, queue = null, rateLimiter = null } = {}) { // praxis-ignore MCP_NO_RATE_LIMIT — local scan orchestrator, not an MCP server; exhaustion bounded by MAX_CONCURRENCY/MAX_QUEUE
+/** Default fix planner: the CLI fix planner + auto-detected LLM provider. */
+async function defaultFixPlanner({ root, filePath, finding }) {
+  let generateBatchPlan;
+  let autoDetectProvider;
+  try {
+    ({ generateBatchPlan } = await import('../../commands/agent-fix.js'));
+    ({ autoDetectProvider } = await import('../../providers/llm-provider.js'));
+  } catch (err) {
+    return { error: `fix planner unavailable: ${err.message}` };
+  }
+  const provider = autoDetectProvider(root, {});
+  if (!provider) {
+    return { error: 'no LLM provider configured for fix planning (set a provider key in .env — see praxis project doctor)' };
+  }
+  const planResult = await generateBatchPlan(provider, root, filePath, [finding], '');
+  if (!planResult.ok) {
+    return { error: `fix planning failed: ${planResult.reason || 'unknown'}${planResult.error ? ` — ${planResult.error}` : ''}` };
+  }
+  return { plan: planResult.plan };
+}
+
+export function createServer({ host: _host = '127.0.0.1', port: _port = 7317, token = null, queue = null, rateLimiter = null, enableFix = false, fixPlanner = null, fixNonceTtlMs = 5 * 60 * 1000 } = {}) { // praxis-ignore MCP_NO_RATE_LIMIT — local scan orchestrator, not an MCP server; exhaustion bounded by MAX_CONCURRENCY/MAX_QUEUE
   const jobs = queue || new JobQueue({ runScan: runScanWithOrchestrator });
   const checkRateLimit = rateLimiter || createRateLimiter();
+  const planner = typeof fixPlanner === 'function' ? fixPlanner : defaultFixPlanner;
+  // FEAT-01: pending fix previews keyed by nonce. In-memory by design —
+  // a restart invalidates outstanding previews (fail-closed).
+  const pendingPreviews = new Map();
+  const hashFile = (abs) => crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex');
+  const resolveContainedFile = (root, rel) => {
+    if (typeof rel !== 'string' || !rel || rel.includes('\0')) return null;
+    const abs = path.resolve(root, rel);
+    let realRoot;
+    let realAbs;
+    try {
+      realRoot = fs.realpathSync(root);
+      realAbs = fs.realpathSync(abs);
+    } catch { return null; }
+    const norm = p => (process.platform === 'win32' ? p.toLowerCase() : p);
+    if (norm(realAbs) !== norm(realRoot) && !norm(realAbs).startsWith(norm(realRoot) + path.sep)) return null;
+    return { abs, rel: path.relative(realRoot, realAbs) };
+  };
 
   const server = http.createServer(async (req, res) => {
     // Sliding-window rate limit defense against brute-force & flood DoS
@@ -245,6 +297,7 @@ export function createServer({ host: _host = '127.0.0.1', port: _port = 7317, to
         return sendJSON(res, 200, {
           defaultResultsRoot: getDefaultResultsRoot(),
           zeroWriteTarget: true,
+          enableFix: Boolean(enableFix),
           supportedTargets: ['Local Offline Codebase', 'AI/LLM/ML & RAG Pipelines', 'MCP Servers & Agent Configs', 'Remote Git URL (CLI & Web UI)'],
         });
       }
@@ -262,7 +315,7 @@ export function createServer({ host: _host = '127.0.0.1', port: _port = 7317, to
         return sendJSON(res, result.created ? 201 : 200, { project: result.project, created: result.created });
       }
 
-      const projectMatch = route.match(/^\/api\/projects\/([\w-]+)(\/scan|\/report)?$/);
+      const projectMatch = route.match(/^\/api\/projects\/([\w-]+)(\/scan|\/report|\/fix-preview|\/fix)?$/);
       if (projectMatch) {
         const found = getProject(projectMatch[1]);
         if (!found.ok) return sendJSON(res, 404, { error: found.error });
@@ -297,6 +350,118 @@ export function createServer({ host: _host = '127.0.0.1', port: _port = 7317, to
           const full = jobs.get(job.id);
           if (!full?.result) return sendJSON(res, 404, { error: 'scan has no result' });
           return sendJSON(res, 200, { job: jobs._public(full), result: JSON.parse(jsonReport(full.result)) });
+        }
+
+        // ── Fix approval (FEAT-01): loopback-only, preview + nonce-gated ──
+        // Exists only when the operator passed --enable-fix. Without it the
+        // routes are indistinguishable from unknown endpoints (404).
+        if ((projectMatch[2] === '/fix-preview' || projectMatch[2] === '/fix') && method === 'POST') {
+          if (!enableFix) return sendJSON(res, 404, { error: 'unknown endpoint' });
+          const project = found.project;
+          if (!project.present) {
+            return sendJSON(res, 410, { error: 'registered project path no longer exists', project });
+          }
+          if (project.kind !== 'local') {
+            return sendJSON(res, 409, { error: 'fix approval requires a local project (remote Git clones are read-only here)' });
+          }
+          const body = await readBody(req).catch(() => ({}));
+          const root = project.root;
+
+          if (projectMatch[2] === '/fix-preview') {
+            const { file, line, rule } = body || {};
+            const contained = resolveContainedFile(root, typeof file === 'string' ? file : '');
+            if (!contained) return sendJSON(res, 403, { error: 'file is outside the project root' });
+            // The finding must exist in the server-side latest report —
+            // clients cannot invent findings to fix.
+            const latest = [...jobs.list()].reverse().find(j => j.projectId === project.id && j.hasResult);
+            const stored = latest ? jobs.get(latest.id)?.result?.findings : null;
+            const normRel = contained.rel.split(path.sep).join('/');
+            const finding = (stored || []).find(f =>
+              String(f.file || '').replace(/\\/g, '/').replace(/^\.\//, '') === normRel &&
+              Number(f.line) === Number(line) && String(f.rule || '') === String(rule || ''));
+            if (!finding) {
+              return sendJSON(res, 404, { error: 'finding not present in the latest scan report for this project' });
+            }
+            let planned;
+            try {
+              planned = await planner({ root, filePath: normRel, finding });
+            } catch (err) {
+              return sendJSON(res, 502, { error: `fix planning failed: ${err.message}` });
+            }
+            if (!planned?.plan) {
+              return sendJSON(res, 409, { error: planned?.error || 'fix planning produced no plan' });
+            }
+            const { validatePlan } = await import('../fix-plan.js');
+            const validation = validatePlan(root, planned.plan);
+            if (!validation.ok) {
+              return sendJSON(res, 422, { error: `plan invalid: ${validation.reason}` });
+            }
+            const nonce = crypto.randomUUID();
+            const expiresAt = Date.now() + fixNonceTtlMs;
+            pendingPreviews.set(nonce, {
+              projectId: project.id,
+              relFile: normRel,
+              absFile: contained.abs,
+              plan: planned.plan,
+              finding: { title: finding.title, line: finding.line, severity: finding.severity, rule: finding.rule },
+              contentHash: hashFile(contained.abs),
+              expiresAt,
+            });
+            return sendJSON(res, 200, {
+              nonce,
+              expiresAt: new Date(expiresAt).toISOString(),
+              file: normRel,
+              line: finding.line,
+              rule: finding.rule,
+              summary: planned.plan.summary || null,
+              risk: planned.plan.risk || null,
+              files: (planned.plan.files || []).map(f => ({
+                path: f.path,
+                create: Boolean(f.create),
+                append: f.append ?? null,
+                ...(f.content ? { content: String(f.content).slice(0, 4000) } : {}),
+                edits: (f.edits || []).map(e => ({ find: e.find, replace: e.replace, reason: e.reason || null })),
+              })),
+            });
+          }
+
+          // POST /fix — nonce-gated apply. The client sends ONLY the nonce;
+          // the plan itself never leaves the server.
+          const nonce = typeof body?.nonce === 'string' ? body.nonce : '';
+          if (!nonce) return sendJSON(res, 403, { error: 'missing fix nonce' });
+          const entry = pendingPreviews.get(nonce);
+          if (!entry) return sendJSON(res, 403, { error: 'unknown or already-consumed fix nonce' });
+          pendingPreviews.delete(nonce); // single-use: consumed on presentation
+          if (Date.now() > entry.expiresAt) return sendJSON(res, 403, { error: 'fix nonce expired; preview again' });
+          if (entry.projectId !== project.id) return sendJSON(res, 403, { error: 'fix nonce was issued for a different project' });
+          let currentHash;
+          try { currentHash = hashFile(entry.absFile); } catch {
+            return sendJSON(res, 410, { error: 'target file no longer exists' });
+          }
+          if (currentHash !== entry.contentHash) {
+            return sendJSON(res, 409, { error: 'target file changed since preview; preview again' });
+          }
+          const { validatePlan: validatePlan2, applyPlan } = await import('../fix-plan.js');
+          const validation2 = validatePlan2(root, entry.plan);
+          if (!validation2.ok) return sendJSON(res, 422, { error: `plan invalid: ${validation2.reason}` });
+          try {
+            applyPlan(root, entry.plan);
+          } catch (err) {
+            return sendJSON(res, 500, { error: `apply failed: ${err.message}` });
+          }
+          try {
+            const { logFix } = await import('../../commands/agent-fix.js');
+            logFix(root, {
+              timestamp: new Date().toISOString(),
+              file: entry.relFile,
+              findings: [entry.finding],
+              plan: entry.plan,
+              verified: false,
+              verificationClass: 'web-fix',
+              source: 'web',
+            });
+          } catch { /* ledger best-effort; backup/undo via CLI remains available for interactive fixes */ }
+          return sendJSON(res, 200, { applied: true, file: entry.relFile, ledger: '.praxis/fixes.jsonl' });
         }
       }
 

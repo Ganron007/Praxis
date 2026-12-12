@@ -2167,6 +2167,7 @@ function renderFindingsList() {
             <div style="font-size:0.76rem;margin-top:0.4rem;color:var(--purple-400)">
               &bull; Remediation patches can be generated and applied interactively in CLI via <code>praxis fix</code>
             </div>
+            \${state.config?.enableFix ? '<div style="margin-top:0.55rem"><button type="button" class="ghost" data-action="fix-preview" data-file="' + esc(f.file || '') + '" data-line="' + esc(f.line || '') + '" data-rule="' + esc(f.rule || '') + '">Preview fix…</button></div>' : ''}
           </div>
 
           \${f.verifierNote ? \`
@@ -2561,6 +2562,65 @@ async function cancelJobAction(jobId) {
   }
 }
 
+// ── Fix approval (FEAT-01, only when server started with --enable-fix) ────
+// Preview first (server returns diff + single-use nonce), then a deliberate
+// Approve click applies. The nonce is consumed server-side on use.
+let pendingFixNonce = null;
+
+function closeFixModal() {
+  const m = document.getElementById('fix-modal');
+  if (m) m.remove();
+  pendingFixNonce = null;
+}
+
+async function requestFixPreview(el) {
+  const projectId = state.selectedReport?.projectId;
+  if (!projectId) { toast('Load a scan report first', 'error'); return; }
+  try {
+    const preview = await api('POST', '/api/projects/' + projectId + '/fix-preview', {
+      file: el.dataset.file || '',
+      line: Number(el.dataset.line || 0),
+      rule: el.dataset.rule || '',
+    });
+    pendingFixNonce = preview.nonce;
+    const filesHtml = (preview.files || []).map(f => {
+      const edits = (f.edits || []).map(e =>
+        '<div style="margin:.35rem 0"><div style="color:#e08a8a">− ' + esc(e.find) + '</div><div style="color:#7ee2a0">+ ' + esc(e.replace) + '</div></div>').join('');
+      const create = f.create ? '<pre style="white-space:pre-wrap;font-size:.8rem">' + esc(f.content || '') + '</pre>' : '';
+      const append = f.append ? '<div style="color:#7ee2a0">+ append: ' + esc(f.append) + '</div>' : '';
+      return '<div style="margin-bottom:1rem"><strong>' + esc(f.path) + '</strong>' + create + append + edits + '</div>';
+    }).join('');
+    const modal = document.createElement('div');
+    modal.id = 'fix-modal';
+    modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.72);display:flex;align-items:flex-start;justify-content:center;z-index:9999;overflow:auto;padding:2rem 1rem';
+    modal.innerHTML = '<div style="background:#17131f;border:1px solid #3b2d5c;border-radius:12px;max-width:780px;width:100%;padding:1.2rem">'
+      + '<h3 style="margin-top:0">Preview fix — ' + esc(preview.file) + ':' + esc(preview.line) + ' (' + esc(preview.rule) + ')</h3>'
+      + '<p style="color:var(--text-dim);font-size:.82rem">' + esc(preview.summary || '') + ' · risk: ' + esc(preview.risk || 'unknown') + ' · preview expires ' + esc(preview.expiresAt || '') + '</p>'
+      + filesHtml
+      + '<div style="display:flex;gap:.6rem;justify-content:flex-end;margin-top:1rem">'
+      + '<button type="button" class="ghost" data-action="fix-cancel">Cancel</button>'
+      + '<button type="button" data-action="fix-apply">Approve &amp; apply</button>'
+      + '</div></div>';
+    document.body.appendChild(modal);
+  } catch (err) {
+    toast('Fix preview failed: ' + err.message, 'error');
+  }
+}
+
+async function applyFixPreview() {
+  const projectId = state.selectedReport?.projectId;
+  if (!pendingFixNonce || !projectId) { toast('No pending fix preview', 'error'); return; }
+  try {
+    const res = await api('POST', '/api/projects/' + projectId + '/fix', { nonce: pendingFixNonce });
+    closeFixModal();
+    toast('Fix applied to ' + res.file + ' — ledgered in .praxis/fixes.jsonl (undo via CLI: praxis fix undo). Re-run the scan to refresh findings.', 'success');
+    refreshAll();
+  } catch (err) {
+    closeFixModal();
+    toast('Fix apply failed: ' + err.message, 'error');
+  }
+}
+
 // Delegated click handler — keeps untrusted strings in data-* attributes rather than JS-in-HTML onclicks
 document.addEventListener('click', ev => {
   const el = ev.target.closest('[data-action]');
@@ -2571,6 +2631,13 @@ document.addEventListener('click', ev => {
     copyText(el.dataset.file || '', 'File path');
   } else if (action === 'toggle-drawer') {
     toggleDrawer(el.dataset.drawerId);
+  } else if (action === 'fix-preview') {
+    ev.stopPropagation();
+    requestFixPreview(el);
+  } else if (action === 'fix-apply') {
+    applyFixPreview();
+  } else if (action === 'fix-cancel') {
+    closeFixModal();
   } else if (action === 'edit-output-dir') {
     editProjectOutputDir(el.dataset.projectId, el.dataset.outputDir);
   } else if (action === 'scan-project') {

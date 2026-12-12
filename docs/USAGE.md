@@ -682,9 +682,10 @@ produces an explanation rather than a silent failure.
 A browser front-end for running scans and managing scan projects: register projects, run
 single or concurrent scans, watch live progress over SSE, and browse findings.
 
-**Read-only by design.** It orchestrates scans and shows results; it deliberately does
-**not** expose fix application. See [`docs/design/WEB-UI.md`](design/WEB-UI.md) for the
-full threat model.
+**Read-only by default.** It orchestrates scans and shows results. Fix application is
+available only behind the explicit `--enable-fix` opt-in (loopback-only, preview +
+single-use nonce approval — see [`docs/design/WEB-UI.md`](design/WEB-UI.md) §2.1 for the
+full threat model).
 
 ```bash
 praxis web                         # http://127.0.0.1:7317
@@ -697,6 +698,7 @@ praxis web --port 8080
 | `--host <host>` | `127.0.0.1` | Host to bind |
 | `--allow-remote` | off | Permit a non-loopback bind (requires `--token`) |
 | `--token <token>` | — | Bearer token required for every request when remotely bound (or set `PRAXIS_WEB_TOKEN`) |
+| `--enable-fix` | off | Enable loopback-only fix approval (preview + nonce-gated apply). **Refused on non-loopback binds.** |
 
 ### Security model
 
@@ -711,6 +713,12 @@ praxis web --port 8080
 - **Nothing is served from disk.** The frontend is generated in memory from the shared
   theme, so there is no static-file path to traverse.
 - **Bounded work.** Concurrency, queue depth and request body size are all capped.
+- **Fix approval (opt-in).** With `--enable-fix` (loopback binds only — startup is
+  refused otherwise), a finding's drawer offers *Preview fix…*: the server builds a
+  plan with the CLI planner, returns the diff with a single-use nonce (5-minute TTL,
+  bound to the previewed plan and the file's content hash), and applies only on a
+  matching nonce presentation. Applied fixes land in `.praxis/fixes.jsonl`, so
+  `praxis fix undo` reverses them. Without the flag the endpoints return 404.
 - Loopback-only is a safe default, **not** a boundary against an attacker already on the
   machine. There is no authentication, multi-user or tenancy support.
 

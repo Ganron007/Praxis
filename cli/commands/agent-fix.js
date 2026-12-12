@@ -464,7 +464,7 @@ export function countResidualCriticals(applied = [], skipped = []) {
 //       'file-read-failed' | 'provider-error' | 'parse-error' |
 //       'llm-declined' | 'empty-response'
 // Caller decides what to do with the failure (log, persist, skip).
-async function generateBatchPlan(provider, root, filePath, fileFindings, retryEvidence = '') {
+export async function generateBatchPlan(provider, root, filePath, fileFindings, retryEvidence = '') {
   const abs = path.resolve(root, filePath);
   let content;
   try {
@@ -966,7 +966,7 @@ export async function verifyFile(root, filePath, originalFindings, options = {})
 // LOGGING
 // =============================================================================
 
-function logFix(root, entry) {
+export function logFix(root, entry) {
   const dir  = path.join(root, FIX_LOG_DIR);
   const file = path.join(dir, FIX_LOG_FILE);
   fs.mkdirSync(dir, { recursive: true });

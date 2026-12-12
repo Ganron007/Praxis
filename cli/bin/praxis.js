@@ -716,11 +716,12 @@ rules
 
 program
   .command('web')
-  .description('Local web UI for scans and scan projects (read-only; loopback by default)')
+  .description('Local web UI for scans and scan projects (loopback by default; --enable-fix opts into loopback-only fix approval)')
   .option('--port <port>', 'Port to listen on', '7317')
   .option('--host <host>', 'Host to bind (non-loopback requires --allow-remote and --token)', '127.0.0.1')
   .option('--allow-remote', 'Permit a non-loopback bind (requires --token)', false)
   .option('--token <token>', 'Bearer token required for every request when remotely bound')
+  .option('--enable-fix', 'Enable loopback-only fix approval: previewed, nonce-gated applies (refused on non-loopback binds)', false)
   .action(webCommand);
 
 program
