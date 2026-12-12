@@ -2638,8 +2638,10 @@ async function renderPortfolio() {
 let pendingFixNonce = null;
 
 function closeFixModal() {
-  const m = document.getElementById('fix-modal');
-  if (m) m.remove();
+  // Remove every preview modal, not just the first id match: a slow preview
+  // resolving after a second click can leave a duplicate-id modal behind,
+  // which getElementById-based removal would strand on screen (final-QA).
+  document.querySelectorAll('#fix-modal').forEach(m => m.remove());
   pendingFixNonce = null;
 }
 
@@ -2671,6 +2673,8 @@ async function requestFixPreview(el) {
       + '<button type="button" class="ghost" data-action="fix-cancel">Cancel</button>'
       + '<button type="button" data-action="fix-apply">Approve &amp; apply</button>'
       + '</div></div>';
+    closeFixModal(); // drop any stale preview modal before appending this one
+    pendingFixNonce = preview.nonce;
     document.body.appendChild(modal);
   } catch (err) {
     toast('Fix preview failed: ' + err.message, 'error');

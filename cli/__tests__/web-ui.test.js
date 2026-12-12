@@ -401,6 +401,7 @@ describe('web — HTTP guards and read-only guarantee', () => {
     assert.ok(html.includes('id="standards-owasp-llm-controls-list"'), 'standards shell cards must ship in the initial HTML');
     assert.ok(html.includes('id="standards-empty-state"'), 'standards empty state must be a separate toggleable element, not a replacement for the shells');
     assert.equal(html.includes('setHtml(sectionsEl,'), false, 'matrix must not destroy shell cards when no scan is selected (final-QA)');
+    assert.ok(html.includes("querySelectorAll('#fix-modal')"), 'fix modal close must remove ALL preview modals, not just the first id match (final-QA)');
     assert.ok(html.includes('AML.T0034'));
     assert.ok(html.includes('AML.T0054'));
     assert.ok(html.includes('Git URL'));
