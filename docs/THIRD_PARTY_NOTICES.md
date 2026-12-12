@@ -25,6 +25,14 @@ and attribution as required.
   No documentation prose is reproduced. This is factual example provenance, not
   permission to suppress arbitrary credentials, test files, or repository history.
 
+## Runtime dependencies (not vendored data)
+
+Praxis depends on two MIT-licensed parser packages, shipped via npm with
+their own `LICENSE` files in `node_modules` (obligations satisfied there):
+
+- **acorn** — JavaScript parser (ESTree), since 1.5.0 (`CORE-19` Phase 1)
+- **acorn-typescript** — Acorn plugin for TypeScript/TSX syntax
+
 ## Standards referenced (not vendored)
 
 Findings are mapped to the following frameworks; their text is not reproduced:

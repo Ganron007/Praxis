@@ -53,7 +53,7 @@ Scan roots must be directories. Use `praxis --help` and each command's `--help` 
 | Capability | Coverage |
 | --- | --- |
 | AI and agent scanning | Prompt injection, MCP tool abuse, agent memory, model deserialization, RAG, telemetry, agent configuration, and infrastructure inventory |
-| Code analysis | Patterns, Acorn ESTree JS/TS and custom Python parsing, lexical scope tracking, and guardrail detection |
+| Code analysis | Patterns, Acorn ESTree JS/TS and custom Python parsing, lexical scope tracking, cross-file and MCP tool-handler taint analysis, and guardrail detection |
 | Fix workflow | Proposed diffs, approval, atomic writes, available project checks, complete re-scans, failed-fix rollback, and an undo ledger |
 | Live testing | `praxis agents mcp <target> --test-live` for MCP server manifest/fuzzing checks (runtime pentesting lives in RedStrike) |
 | Threat intelligence | Cached advisory and exploit data, a bundled AI threatpack, and optional keyed providers |
@@ -65,6 +65,8 @@ Scan roots must be directories. Use `praxis --help` and each command's `--help` 
 <p align="center">
   <img src="assets/praxis-architecture.svg" alt="Praxis architecture" width="100%">
 </p>
+
+Measured on public benchmarks at 1.5.0: OWASP BenchmarkPython precision 81.5%, recall 63.3% (FPR 8.4%, Youden J 54.9, off-category 288); CyberSecEval prompt-injection recall 33.1% at 0% benign false-positive rate. See the [1.5.0 release notes](docs/RELEASE-1.5.0.md#measured-impact) for the full before/after record.
 
 ## Commands
 
@@ -156,7 +158,7 @@ The export manifest identifies pattern rules and explains limitations for AST/ta
 
 ## Scope and limitations
 
-Praxis combines static heuristics, intra-file analysis, optional LLM judgments, and live probes. Findings need review; a completed scan can miss vulnerabilities and can report false positives. Standards tags provide control references and evidence, not compliance certification. LLM verdicts are advisory, and verification depends on the available checks in the target project.
+Praxis combines static heuristics, intra- and cross-file taint analysis (including MCP tool-handler flows), optional LLM judgments, and live probes. Findings need review; a completed scan can miss vulnerabilities and can report false positives. Standards tags provide control references and evidence, not compliance certification. LLM verdicts are advisory, and verification depends on the available checks in the target project.
 
 ## License
 
