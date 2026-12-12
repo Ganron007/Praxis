@@ -1,6 +1,6 @@
 {
   "name": "praxis-sec",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Praxis AI security CLI: 28 built-in scanners for AI/LLM/ML apps, RAG pipelines, MCP servers, agents, model files and supporting SAST; local static analysis, optional LLM review, fixes, verification and CI gates.",
   "main": "cli/index.js",
   "bin": {

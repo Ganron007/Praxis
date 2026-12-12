@@ -7,7 +7,10 @@ the VS Code extension.
 ## Prepare
 
 1. Choose the CLI patch version and update `package.json`, both root lockfile
-   version fields, and `docs/RELEASE-<version>.md`.
+   version fields, and `docs/RELEASE-<version>.md`. Prior `RELEASE-*.md` files
+   are kept as versioned records (README links only the current release);
+   `CHANGELOG.md`/`AGENTS.md` are gitignored local-only maintainer files and
+   are synced locally but never committed or packed.
 2. Update public examples to the intended Action tag. Keep independently
    versioned integrations consistent with their own manifests and lockfiles.
 3. Run `npm ci` and `npm run release:check`. This checks CLI tests, lint,
@@ -23,7 +26,7 @@ the VS Code extension.
 1. Commit the complete release and push it. Wait for CI to pass on that exact
    commit, including all four Node versions, determinism, package/editor checks,
    and the local Action smoke test.
-2. Create an annotated immutable version tag, such as `v1.5.0`, on that commit.
+2. Create an annotated immutable version tag, such as `v1.6.0`, on that commit.
    Never replace a previously published version tag with different source.
 3. Pack the committed source with `npm pack`. Attach the tarball and its SHA-256
    checksum to the GitHub release, using the reviewed release notes.
@@ -38,7 +41,7 @@ the VS Code extension.
 The maintainer publishes npm separately from the same clean, committed checkout:
 
 ```bash
-git checkout v1.5.0
+git checkout v1.6.0
 npm ci
 npm publish
 ```

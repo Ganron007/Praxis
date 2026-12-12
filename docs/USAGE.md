@@ -1097,7 +1097,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: Ganron007/Praxis@v1.5.0
+      - uses: Ganron007/Praxis@v1.6.0
         with:
           path: '.'
           threshold: '80'
@@ -1135,10 +1135,10 @@ to a workflow warning and never affect the gate.
 
 ### Plain CLI in CI
 
-After 1.5.0 is published to npm, install that exact version in your CI setup:
+After 1.6.0 is published to npm, install that exact version in your CI setup:
 
 ```bash
-npm install -g praxis-sec@1.5.0
+npm install -g praxis-sec@1.6.0
 praxis scan ci . --fail-on high --sarif results.sarif
 ```
 
