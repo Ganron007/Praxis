@@ -28,10 +28,15 @@ export const description = 'NVD 2.0 — CVE detail enrichment (NIST)';
  * interrupted run and receive `onProgress` / `onCheckpoint` callbacks —
  * checkpoints carry `complete: false` and must not be treated as fresh.
  */
-export async function fetchAll({ cveList = [], existingDetails = {}, onProgress, onCheckpoint, delayMs: delayOverride } = {}) {
+export async function fetchAll({ cveList = [], existingDetails = {}, onProgress, onCheckpoint, delayMs: delayOverride, maxEnrichMs } = {}) {
   const apiKey = process.env.NVD_API_KEY;
   const delayMs = delayOverride ?? (apiKey ? 600 : 6000);
   const headers = apiKey ? { apiKey } : {};
+  // Wall-clock budget: the uncapped no-key crawl takes ~1h for 500 CVEs,
+  // which reads as a hang to a first-time user. Stop at the budget and
+  // return a resumable partial (checkpoints carry what was fetched).
+  const budgetMs = maxEnrichMs ?? 240000;
+  const deadline = Date.now() + budgetMs;
 
   // Cap to avoid an unbounded job. Caller orders the list by priority
   // (KEV-exploited first) so the cap keeps the highest-value CVEs.
@@ -55,7 +60,13 @@ export async function fetchAll({ cveList = [], existingDetails = {}, onProgress,
     details: { ...details },
   });
 
+  let timeBoxed = false;
   for (const cve of targets) {
+    if (Date.now() > deadline && targets.length - Object.keys(details).length > 0) {
+      timeBoxed = true;
+      lastError = `enrichment time-boxed after ${Math.round(budgetMs / 1000)}s (${Object.keys(details).length}/${targets.length} enriched; re-run intel update to resume)`;
+      break;
+    }
     completed++;
     if (!details[cve]) {
       try {
@@ -84,7 +95,7 @@ export async function fetchAll({ cveList = [], existingDetails = {}, onProgress,
     if (onCheckpoint && completed % 50 === 0) onCheckpoint(snapshot(false));
   }
 
-  return snapshot(true);
+  return snapshot(!timeBoxed);
 }
 
 function extractCvss(metrics) {

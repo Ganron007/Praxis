@@ -37,6 +37,7 @@ import fs from 'fs';
 import path from 'path';
 import writeFileAtomic from 'write-file-atomic';
 import { displayPath } from '../core/paths.js';
+import { redactFinding, isSecretFinding, redactSecret } from '../core/output/redact.js';
 import { validateDir } from '../core/fs.js';
 import { discoverProjectFiles, scanFileSecrets } from '../core/scanner.js';
 import { buildOrchestrator } from '../agents/index.js';
@@ -625,6 +626,39 @@ export async function explainAndFix({ file: filePath, line, rule }) {
 // MCP STDIO SERVER
 // =============================================================================
 
+// Tool results cross into the calling agent's transcript/logs, so they must
+// uphold the same secret-redaction invariant as CLI reports: raw matched
+// secret values never leave the process. Walks the result; objects carrying
+// a `matched` field go through the central redactFinding, and code-bearing
+// string fields under a secret-rule context get token-level scrubbing.
+const SECRET_TOKEN_RE = /\b(?:sk-[A-Za-z0-9_-]{8,}|AKIA[A-Z0-9]{16}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]+|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b/g;
+
+function scrubSecretTokens(text) {
+  return String(text).replace(SECRET_TOKEN_RE, (m) => redactSecret(m));
+}
+
+function redactMcpResult(value, secretCtx = false) {
+  if (Array.isArray(value)) return value.map((v) => redactMcpResult(v, secretCtx));
+  if (value && typeof value === 'object') {
+    const ctx = secretCtx || isSecretFinding(value);
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (ctx && typeof v === 'string' && ['codeWindow', 'unifiedDiff', 'snippet', 'code', 'originalLine', 'text'].includes(k)) {
+        out[k] = scrubSecretTokens(v);
+      } else {
+        out[k] = redactMcpResult(v, ctx);
+      }
+    }
+    if (typeof out.matched === 'string') {
+      const redacted = redactFinding(out);
+      out.matched = redacted.matched;
+      if (Array.isArray(out.codeContext)) out.codeContext = redacted.codeContext;
+    }
+    return out;
+  }
+  return value;
+}
+
 export async function mcpCommand() {
   // MCP uses JSON-RPC 2.0 over stdio
   process.stdin.setEncoding('utf-8');
@@ -744,7 +778,7 @@ async function handleRequest(request) {
         }
 
         return respond({
-          content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+          content: [{ type: 'text', text: JSON.stringify(redactMcpResult(result), null, 2) }],
         });
       } catch (err) {
         return respondError(-32603, err.message);

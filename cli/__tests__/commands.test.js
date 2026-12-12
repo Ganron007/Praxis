@@ -377,6 +377,8 @@ describe('MCP server paths (CODE-12)', () => {
       const callRes = responses.find(r => r.id === 2);
       const payload = JSON.parse(callRes.result.content[0].text);
       assert.ok(payload.totalFindings > 0, `expected findings, got ${JSON.stringify(payload).slice(0, 200)}`);
+      assert.ok(!callRes.result.content[0].text.includes(fakeKey), 'MCP tool results must redact raw secret values (user-sim)');
+      assert.ok(callRes.result.content[0].text.includes('AKI***'), 'redacted prefix form should remain');
     } finally {
       cleanup(dir);
     }

@@ -656,11 +656,13 @@ async function probeStdioMcpServer(cmdSpec, envOverrides) {
   });
 
   try {
+    // Generous initialize budget: Python MCP servers cold-importing ML stacks
+    // routinely exceed the 4s default under load (user-sim catch).
     const initMsg = await rpcCall(1, 'initialize', {
       protocolVersion: '2024-11-05',
       capabilities: {},
       clientInfo: { name: 'praxis-sec', version: toolVersion() },
-    });
+    }, 15000);
     if (initMsg?.result) {
       handshake = true;
       protocolVersion = initMsg.result.protocolVersion || null;
@@ -668,7 +670,7 @@ async function probeStdioMcpServer(cmdSpec, envOverrides) {
     }
     try { proc.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`); } catch { /* ignore */ }
 
-    const toolsMsg = await rpcCall(2, 'tools/list', {}).catch(() => null);
+    const toolsMsg = await rpcCall(2, 'tools/list', {}, 10000).catch(() => null);
     if (toolsMsg?.result?.tools) manifest = toolsMsg.result;
 
     const malformed = await rpcCall(3, 'tools/call', { invalid: true }).catch(() => null);

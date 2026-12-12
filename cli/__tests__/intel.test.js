@@ -383,6 +383,19 @@ describe('NVD enrichment crawl', async () => {
     assert.equal(Object.keys(checkpoints[0].details).length, checkpoints[0].fetchedCount);
   });
 
+  it('time-boxes the crawl and returns a resumable partial instead of hanging', async () => {
+    const requested = mockNvd();
+    const nvd = await import('../utils/intel/sources/nvd.js');
+    const result = await nvd.fetchAll({
+      cveList: ['CVE-2024-2001', 'CVE-2024-2002', 'CVE-2024-2003'],
+      delayMs: 0,
+      maxEnrichMs: -1,
+    });
+    assert.equal(result.complete, false);
+    assert.equal(requested.length, 0, 'expired budget must not start new requests');
+    assert.match(result.lastError, /time-boxed/);
+  });
+
   it('resumes from existingDetails without re-requesting fetched CVEs', async () => {
     const requested = mockNvd();
     const nvd = await import('../utils/intel/sources/nvd.js');

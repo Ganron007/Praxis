@@ -155,8 +155,15 @@ async function runOne(source, { force, onProgress, args = {} }) {
         fetchedAt: new Date().toISOString(),
       };
     }
-    cache.write(source.name, payload, source.TTL || 60_000);
-    onProgress({ source: source.name, status: 'ok' });
+    if (payload && payload.complete === false) {
+      // Partial (e.g. NVD time-box): short TTL so it never masquerades as a
+      // fresh complete payload; resume state is still read next run.
+      cache.write(source.name, payload, 60_000);
+      onProgress({ source: source.name, status: 'partial', message: `enriched ${payload.fetchedCount}/${payload.requestedCount} (partial — re-run intel update to resume)` });
+    } else {
+      cache.write(source.name, payload, source.TTL || 60_000);
+      onProgress({ source: source.name, status: 'ok' });
+    }
     return {
       name: source.name,
       ok: true,
