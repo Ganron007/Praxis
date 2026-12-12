@@ -294,6 +294,23 @@ describe('report checklist piped input (final-QA)', () => {
   });
 });
 
+describe('project doctor spawn hygiene (final-QA)', () => {
+  it('uses single-string shell forms (no DEP0190 args-array + shell spawns)', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'cli', 'commands', 'doctor.js'), 'utf8');
+    assert.ok(!src.includes("['--version'], { encoding: 'utf-8', shell: true }"), 'pm --version must not pass an args array with shell:true');
+    assert.ok(!src.includes("['view', 'praxis-sec', 'version']"), 'npm view must not pass an args array with shell:true');
+  });
+
+  it('doctor runs clean of deprecation warnings', () => {
+    const dir = mkTmpDir('praxis-doctor-');
+    try {
+      const res = runCli(['project', 'doctor'], { cwd: dir });
+      assert.match(res.stdout, /Praxis Doctor/);
+      assert.doesNotMatch(`${res.stdout}\n${res.stderr}`, /DEP0190/);
+    } finally { cleanup(dir); }
+  });
+});
+
 describe('MCP server paths (CODE-12)', () => {
   function mcpSession(calls) {
     const lines = [

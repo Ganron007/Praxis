@@ -51,7 +51,9 @@ export async function doctorCommand() {
   let foundPm = false;
   for (const pm of managers) {
     try {
-      const ver = execFileSync(pm, ['--version'], { encoding: 'utf-8', shell: true }).trim();
+      // Single-string shell form: passing an args array with shell:true emits
+      // DEP0190 on modern Node. pm comes from the fixed list above.
+      const ver = execFileSync(`${pm} --version`, { encoding: 'utf-8', shell: true }).trim();
       pass(`${pm} v${ver}`);
       foundPm = true;
       break;
@@ -158,7 +160,7 @@ export async function doctorCommand() {
   // 10. Version check
   pass(`praxis v${PACKAGE_VERSION}`);
   try {
-    const latest = execFileSync('npm', ['view', 'praxis-sec', 'version'], {
+    const latest = execFileSync('npm view praxis-sec version', {
       encoding: 'utf-8', timeout: 5000, shell: true,
     }).trim();
     if (latest && latest !== PACKAGE_VERSION && isNewerVersion(latest, PACKAGE_VERSION)) {
