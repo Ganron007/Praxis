@@ -654,6 +654,9 @@ export async function auditCommand(targetPath = '.', options = {}) {
         : `Threat-intel feed is ${Math.max(0, Math.round(intelStaleness.ageMs / 86_400_000))}d old — run: praxis intel update`,
     }]
     : [];
+  // FEAT-03: a rejected remote ThreatPack signature must never be silent.
+  const tpWarning = ThreatIntel.getThreatPackSignatureWarning();
+  if (tpWarning) scoreResult.scanWarnings.push(tpWarning);
   if (scoreResult.scanWarnings.length > 0 && !machineOutput) {
     console.error(chalk.yellow(`[praxis] ${scoreResult.scanWarnings[0].message}`));
   }

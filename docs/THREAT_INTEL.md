@@ -221,6 +221,37 @@ export PHYLUM_API_KEY=...
 After setting an env var, run `praxis intel update --list` to confirm it
 shows up as `[active]`.
 
+### Signed ThreatPacks (`FEAT-03`)
+
+Remote ThreatPack overlays are Ed25519-signed and verified before use —
+the same trust pattern as the MCP registry (`cli/utils/mcp-trust.js`):
+
+- **Envelope:** a signed pack is the usual `{version, probes, eaa,
+  gateways}` object plus `signature` (base64 Ed25519), `signedBy` (key id),
+  and `algorithm: "ed25519"`. The signature covers the canonical JSON of
+  the pack minus those three fields.
+- **Fail-closed:** missing, malformed, forged, or untrusted signatures
+  reject the *entire* overlay; the bundled seed stays authoritative and
+  the scan reports a `threatpack-signature` warning with the reason.
+  Unsigned legacy feeds are therefore ignored (not an error — scans
+  continue on the bundled seed).
+- **Trusted keys:** `cli/data/trusted-signing-keys.json` holds
+  `{"id", "publicKey"}` entries (SPKI DER, base64) and is integrity-pinned
+  by a SHA-256 constant in `cli/utils/threatpack-signing.js` — update both
+  together when provisioning/rotating. Operators can add keys without a
+  rebuild via `PRAXIS_THREATPACK_TRUSTED_KEYS` (JSON array of the same
+  shape). With no keys configured, all remote overlays are rejected.
+- **Signing (maintainers, offline):** generate a keypair, keep the private
+  key out of the repo, embed the public key, then:
+
+  ```bash
+  node scripts/sign-threatpack.mjs pack.json --key ./threatpack.key.pem --key-id 2026-01 --out signed-pack.json
+  ```
+
+  Publish `signed-pack.json` at the feed URL (`PRAXIS_THREATPACK_URL`).
+  Rotation: add the new key, update the pin, publish packs signed with the
+  new key, then retire the old entry in a later release.
+
 ### Tuning freshness
 
 Per-source TTLs are constants at the top of each

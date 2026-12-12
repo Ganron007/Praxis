@@ -54,6 +54,11 @@ export async function fetchAll() {
       probes: pack.probes,
       eaa: pack.eaa || [],
       gateways: pack.gateways || [],
+      // FEAT-03: signature envelope passes through untouched so the loader
+      // can verify at apply time (missing fields = unsigned = rejected).
+      ...(pack.signature ? { signature: pack.signature } : {}),
+      ...(pack.signedBy ? { signedBy: pack.signedBy } : {}),
+      ...(pack.algorithm ? { algorithm: pack.algorithm } : {}),
       fetchedRemote: true,
     };
   } catch {

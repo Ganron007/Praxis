@@ -322,6 +322,9 @@ export async function redTeamCommand(targetPath = '.', options = {}) {
   scoreResult.scanWarnings = intelStalenessRt.stale
     ? [{ code: 'intel-stale', message: intelStalenessRt.neverUpdated ? 'Threat-intel feed has never been updated (seed-only enrichment) — run: praxis intel update' : `Threat-intel feed is ${Math.max(0, Math.round(intelStalenessRt.ageMs / 86_400_000))}d old — run: praxis intel update` }]
     : [];
+  // FEAT-03: surface rejected remote ThreatPack signatures (parity with audit.js).
+  const tpWarningRt = ThreatIntel.getThreatPackSignatureWarning();
+  if (tpWarningRt) scoreResult.scanWarnings.push(tpWarningRt);
   scoreResult.scanErrors = [
     ...failedAgents.map(a => ({ stage: 'agent', agent: a.agent, message: a.error || 'Agent failed' })),
     ...(depError ? [{ stage: 'deps', message: depError }] : []),

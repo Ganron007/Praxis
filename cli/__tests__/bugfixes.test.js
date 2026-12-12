@@ -36,6 +36,8 @@ const { evaluateAutoAccept, countResidualCriticals, normalizePlan } = await impo
 const { runRedTeam } = await import('../commands/openclaw.js');
 const { scanMcpCommand } = await import('../commands/scan-mcp.js');
 const { loadThreatPackState } = await import('../utils/threatpack-loader.js');
+const { signThreatPack } = await import('../utils/threatpack-signing.js');
+const { generateKeyPairSync } = await import('node:crypto');
 const { containsInjectionAttempt } = await import('../../ai-defense/prompt-injection-patterns.js');
 
 function mkTmpDir(prefix = 'praxis-bugfix-') {
@@ -449,23 +451,28 @@ describe('Bugfix Regressions', () => {
 
     const dir = mkTmpDir();
     try {
+      // FEAT-03: overlays must be signed; provision a throwaway test key.
+      const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+      const trustedKeys = [{ id: 'test-key', publicKey: publicKey.export({ type: 'spki', format: 'der' }).toString('base64') }];
+      const privPem = privateKey.export({ type: 'pkcs8', format: 'pem' });
       const feedPath = path.join(dir, 'feed.json');
       fs.writeFileSync(feedPath, JSON.stringify({
-        threatPack: {
+        threatPack: signThreatPack({
           version: '2.0',
           probes: [],
           eaa: [{ id: 'EAA-999', rule: 'EAA_TEST_RULE', regex: 'danger_override', severity: 'high' }],
           gateways: ['custom-gateway.internal'],
-        },
+        }, privPem, 'test-key'),
       }));
-      const newer = loadThreatPackState({ feedPath });
+      const newer = loadThreatPackState({ feedPath, trustedKeys });
       assert.ok(newer.eaa.some(e => e.rule === 'EAA_TEST_RULE'));
       assert.ok(newer.gateways.includes('custom-gateway.internal'));
+      assert.equal(newer.signatureStatus, 'valid');
 
       fs.writeFileSync(feedPath, JSON.stringify({
-        threatPack: { version: '0.1', eaa: [{ id: 'EAA-OLD', rule: 'OLD_RULE', regex: 'x' }], gateways: ['old.example'] },
+        threatPack: signThreatPack({ version: '0.1', eaa: [{ id: 'EAA-OLD', rule: 'OLD_RULE', regex: 'x' }], gateways: ['old.example'] }, privPem, 'test-key'),
       }));
-      const older = loadThreatPackState({ feedPath });
+      const older = loadThreatPackState({ feedPath, trustedKeys });
       assert.equal(older.feedIsOlder, true);
       assert.ok(!older.eaa.some(e => e.rule === 'OLD_RULE'));
     } finally {

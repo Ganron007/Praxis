@@ -24,6 +24,7 @@ import os from 'os';
 import { fileURLToPath } from 'url';
 import { createHash } from 'crypto';
 import * as intel from './intel/index.js';
+import { loadThreatPackState } from './threatpack-loader.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -187,6 +188,27 @@ export class ThreatIntel {
       return { stale: ageMs > maxAgeMs, neverUpdated: false, ageMs, updatedAt: meta.updatedAt };
     } catch {
       return { stale: true, neverUpdated: true, ageMs: null, updatedAt: null };
+    }
+  }
+
+  /**
+   * ThreatPack signature status for scan-time warnings (FEAT-03). Returns a
+   * warning object when a remote ThreatPack overlay was REJECTED by the
+   * signature gate (missing/invalid/untrusted), else null. The bundled seed
+   * remains authoritative in that case — never silently pretend otherwise.
+   */
+  static getThreatPackSignatureWarning() {
+    try {
+      const state = loadThreatPackState();
+      if (['missing', 'invalid', 'untrusted'].includes(state.signatureStatus)) {
+        return {
+          code: 'threatpack-signature',
+          message: `Remote ThreatPack overlay rejected (${state.signatureStatus}: ${state.signatureReason || 'signature verification failed'}); using bundled seed v${state.seedVersion || '?'}. Add a trusted signing key or sign the feed — see docs/THREAT_INTEL.md.`,
+        };
+      }
+      return null;
+    } catch {
+      return null;
     }
   }
 

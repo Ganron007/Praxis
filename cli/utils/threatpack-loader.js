@@ -11,6 +11,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { loadTrustedSigningKeys, verifyThreatPackSignature } from './threatpack-signing.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -55,7 +56,7 @@ export function compileSafeProbeRegex(pattern) {
 /**
  * Load version-gated ThreatPack overlays (`probes`, `eaa`, `gateways`).
  */
-export function loadThreatPackState({ seedPath = THREATPACK_SEED_PATH, feedPath } = {}) {
+export function loadThreatPackState({ seedPath = THREATPACK_SEED_PATH, feedPath, trustedKeys } = {}) {
   const resolvedFeedPath = feedPath || path.join(os.homedir(), '.praxis', 'threat-intel.json');
   const seed = readJsonSafe(seedPath) || {};
   const seedVersion = seed.version || null;
@@ -71,7 +72,28 @@ export function loadThreatPackState({ seedPath = THREATPACK_SEED_PATH, feedPath 
   let feedApplied = 0;
   let feedRejected = 0;
 
+  // FEAT-03: remote overlays must carry a valid Ed25519 signature from a
+  // trusted key. Fail-closed: missing/invalid/untrusted signatures reject
+  // the whole overlay and the bundled seed stays authoritative. The
+  // version gate runs first (an older pack is rejected regardless), then
+  // signature verification gates application.
+  let signatureStatus = 'none';
+  let signatureReason = null;
+  let signer = null;
+  let signatureOk = false;
   if (pack && !feedIsOlder) {
+    const keys = trustedKeys ?? loadTrustedSigningKeys().keys;
+    const verdict = verifyThreatPackSignature(pack, keys);
+    signatureStatus = verdict.status;
+    signatureReason = verdict.reason;
+    signer = verdict.signer || null;
+    signatureOk = verdict.ok;
+  } else if (pack && feedIsOlder) {
+    signatureStatus = 'older-rejected';
+    signatureReason = `feed version ${feedVersion} is older than bundled seed ${seedVersion}`;
+  }
+
+  if (pack && !feedIsOlder && signatureOk) {
     for (const p of pack.probes || []) {
       const idx = probes.findIndex(x => x.id === p.id);
       if (idx >= 0) probes[idx] = p;
@@ -94,7 +116,9 @@ export function loadThreatPackState({ seedPath = THREATPACK_SEED_PATH, feedPath 
       else gateways.push(g);
       feedApplied++;
     }
-  } else if (pack && feedIsOlder) {
+  } else if (pack) {
+    // Rejected by the version gate OR the signature gate — count every
+    // withheld entry so diagnostics never under-report a rejection.
     feedRejected = (pack.probes?.length || 0) + (pack.eaa?.length || 0) + (pack.gateways?.length || 0);
   }
 
@@ -104,6 +128,9 @@ export function loadThreatPackState({ seedPath = THREATPACK_SEED_PATH, feedPath 
     feedIsOlder,
     feedApplied,
     feedRejected,
+    signatureStatus,
+    signatureReason,
+    signer,
     probes,
     eaa,
     gateways,
