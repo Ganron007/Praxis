@@ -1,6 +1,7 @@
 # Praxis Web UI — design & threat model
 
-> **Status:** implemented — read-only scan orchestration, served locally by the CLI.
+> **Status:** implemented — read-only scan orchestration by default; opt-in,
+> loopback-only fix approval behind `--enable-fix` (v1.6.0, `FEAT-01`).
 >
 > This document exists because a web UI for Praxis is the one place where adding a
 > feature means adding an **attack surface** to a security tool. A CLI runs with the
@@ -31,7 +32,7 @@ execution by design if done carelessly. Threats, ranked:
 
 | # | Threat | Why it is serious | Mitigation in v1 |
 |---|--------|-------------------|------------------|
-| T1 | **Fix application over the network** | An endpoint that accepts a path and writes a patch is arbitrary code write on the host. Even "verified" patches are LLM-authored. | **Not implemented.** v1 is read-only. Remediation stays in the CLI, where a human sees the diff. |
+| T1 | **Fix application over the network** | An endpoint that accepts a path and writes a patch is arbitrary code write on the host. Even "verified" patches are LLM-authored. | **Opt-in only** (`--enable-fix`, v1.6.0): fix endpoints exist only when the operator explicitly enables them, bind is hard-refused on non-loopback interfaces, and application requires a single-use nonce issued at preview time (see §2.1). Default remains read-only with no fix endpoints at all. |
 | T2 | **Arbitrary filesystem read or unsafe Git clone via project paths** | A client-supplied path lets a caller scan `/`, read `~/.ssh`, or execute unsafe URL schemes. | Operators explicitly register local directories (resolved and pinned server-side) or validated remote Git URLs (`https://`, `http://`, `ssh://`, `git://`, `git@`, `gh:`/`github:`/`gitlab:`; `file://` and shell metacharacters are rejected, inline URL credentials are redacted before persistence, and clones run into an isolated temp workspace cleaned in `finally`). Clients send only project *ids*. |
 | T3 | **Finding data leaks other projects** | Findings contain file paths and source excerpts. A multi-project UI that serves them to any caller leaks the whole workspace. | Every API call is scoped to a registered project id. No endpoint enumerates arbitrary paths. Loopback-only by default. |
 | T4 | **Remote binding without auth** | `0.0.0.0` with no auth exposes everything above to the network. | **Loopback-only by default.** A non-loopback bind requires an explicit `--allow-remote` flag **and** refuses to start unless a token is provided; the token is required in a header. |
@@ -40,10 +41,40 @@ execution by design if done carelessly. Threats, ranked:
 | T7 | **Resource exhaustion** | 28 agents × many projects; a scan queue can be flooded. | Bounded concurrency, queue cap, max project count, per-request body limit, and in-memory per-IP rate limiting (180 req/min). |
 | T8 | **Scan data egress** | `--deep` sends code to an LLM provider. | The UI does **not** enable `--deep`; LLM-backed analysis stays a CLI opt-in so egress is always an explicit human decision. |
 
+### 2.1 Fix approval (`--enable-fix`, v1.6.0)
+
+Gated by an explicit operator opt-in, designed so every layer fails closed:
+
+1. **Loopback-only, hard refusal.** `--enable-fix` refuses to start on any
+   non-loopback bind (`0.0.0.0`, LAN addresses). Accepted hosts are exactly
+   `127.0.0.1`, `::1`, and `localhost`.
+2. **Preview before write.** `POST /api/projects/:id/fix-preview` builds a
+   fix plan with the same planner the CLI uses, cross-checks the finding
+   against the server-side stored report (clients cannot invent findings),
+   and returns the diff plus a **single-use nonce** bound to the previewed
+   plan and the file's current content hash. Nothing is written.
+3. **Nonce-gated apply.** `POST /api/projects/:id/fix` requires the nonce
+   (missing, expired (TTL 5 min), replayed, or mismatched → HTTP 403),
+   the existing CSRF/origin guards, a still-current file hash (TOCTOU
+   guard), and plan revalidation. The nonce is consumed on use. Applied
+   edits go through `applyPlan` and the same `.praxis/fixes.jsonl` ledger
+   as CLI fixes, so `praxis fix undo` reverses web-applied fixes too.
+4. **Human in the loop.** The diff is rendered in the UI; approval is a
+   deliberate click. Without `--enable-fix` the UI renders no fix controls
+   and the endpoints return 404.
+
+Residual risks accepted explicitly: the planner is still LLM-authored (the
+preview is the human review gate, identical in spirit to CLI `fix`
+interactive); a local process running as the same user can read the nonce
+from the preview response (loopback is not a boundary against local
+attackers — see §4); nonces live in memory, so a server restart invalidates
+outstanding previews (fail-closed, by design).
+
 ### Explicit non-goals for v1
 
 - No authentication, no multi-user, no tenancy (it binds to loopback).
-- No fix application, no `--agentic`, no `--deep`.
+- No fix application by default (opt-in loopback-only `--enable-fix` since
+  v1.6.0 — §2.1); no `--agentic`, no `--deep` in the UI.
 - No remote/multi-tenant deployment story. Exposing this to a network is out of scope
   until there is real auth, and shipping that is a separate, larger piece of work.
 
@@ -69,6 +100,8 @@ POST   /api/projects                 register local path or remote Git URL (+ op
 PATCH  /api/projects/:id             update external outputDir
 DELETE /api/projects/:id             unregister a project
 POST   /api/projects/:id/scan        enqueue a scan (optional { excludeTests })
+POST   /api/projects/:id/fix-preview preview a fix plan; issues a single-use nonce (--enable-fix only)
+POST   /api/projects/:id/fix         apply a previewed plan by nonce (--enable-fix only)
 GET    /api/projects/:id/report      full redacted JSON report (optional ?job=<id>)
 GET    /api/jobs                     job states
 GET    /api/jobs/:id                 single job status (used for authenticated polling)
@@ -87,5 +120,7 @@ agents by name), and `scanWarnings` (e.g. `intel-stale`).
 
 - Scanning still runs as the invoking user; the UI does not sandbox the scan.
 - Loopback-only is the safe default, not a security boundary against a local attacker.
+- Fix previews expire with the server process (in-memory nonces); a restart
+  discards outstanding previews rather than persisting them to disk.
 - Progress is best-effort; the orchestrator reports per-agent completion, not per-file.
 - No incremental/streaming findings yet — the report renders after the scan finishes.
