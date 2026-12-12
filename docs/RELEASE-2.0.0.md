@@ -78,5 +78,40 @@ Use `Ganron007/Praxis@v2.0.0` to pin the Action, or `@v2` to track the
 tarball or run from a checkout of this tag. After publication, install
 `praxis-sec@2.0.0` from npm. See [the release procedure](RELEASING.md) for
 the checks and publishing handoff. The Claude Code plugin is independently
-versioned (3.4.0 — skill CLI pins updated to 2.0.0) and the VS Code
+versioned (3.5.0 - skill CLI pins updated to 2.0.0) and the VS Code
 extension likewise (1.1.0, unchanged; requires CLI 2.0.0+).
+
+## Final pre-publish QA fixes
+
+A full pre-publish certification pass (real-target scans of SecGPT,
+DarkAI, Risk, and DFIR-Nexus plus remote-Git parity, live LLM lanes,
+sandboxed threat-intel refresh, Ed25519 signing verification, and a
+real-browser Web UI audit) landed six fixes on top of the release-prep
+commit before npm publication:
+
+- **Standards accuracy:** a bare `supply-chain` category no longer tags
+  ML-supply-chain controls (LLM03, AML.T0010, ML06, and peers) without AI
+  context, so generic dependency findings in non-AI apps no longer inflate
+  AI standards counts.
+- **Clear false-positive fixes:** Python `model.eval()` method calls are
+  no longer flagged as code injection; English f-string prompts
+  (`Delete {n} cases?`, `Update available: ...`) are no longer flagged as
+  SQL injection (SQL grammar is now required); disabled auto-approve
+  defaults (`False` / `0`) are no longer flagged as missing human
+  confirmation; `with open(...)` blocks are no longer flagged as unclosed
+  resources. Benchmarks are unchanged (BenchmarkPython P81.5/R63.3/FPR8.4;
+  CyberSecEval prompt-injection recall 33.1% at 0% benign FPR).
+- **Reliability:** the findings cache now invalidates when bundled data
+  corpora change (it was keyed on tool version only); `fix quick` dedupes
+  overlapping secret-pattern edits so `praxis fix undo` restores
+  byte-exactly; the LLM verdict cache is partitioned by model; SARIF
+  results carry the producing-agent `source` property; piped
+  `report checklist` answers are no longer dropped; `fix interactive`
+  gained the missing `--base-url` option. AWS's documented example secret
+  key is now catalogued alongside the documented example access key.
+- **Web UI:** the Standards matrix shell cards were destroyed by the
+  empty-state render and never appeared after a scan (fixed by toggling
+  visibility instead of replacing content), and a stale fix-preview modal
+  could survive a successful apply (fixed by removing all preview modals
+  on close). The Claude plugin is bumped to 3.5.0 for the 2.0.0 skill
+  pins.
