@@ -37,6 +37,7 @@
 import { logSwallowed } from '../core/errors.js';
 import path from 'path';
 import { displayPath } from '../core/paths.js';
+import { resolveScanDirs } from '../core/results-dir.js';
 import { createProvider, autoDetectProvider } from '../providers/llm-provider.js';
 import { readFileCapped } from './base-agent.js';
 import { ASTParser, ScopeTree, TaintTracker, GuardrailDetector } from '../core/ast/index.js';
@@ -286,7 +287,12 @@ export class DeepAnalyzer {
     if (context.rootPath) {
       try {
         const PlaybookClass = await getScanPlaybook();
-        const playbook = new PlaybookClass(context.rootPath);
+        // Playbooks live under the externalized scan stateDir (audit writes
+        // there via resolveScanDirs); resolving the same dir here keeps the
+        // injected context non-empty (E2E defect, 2026-12-12).
+        let stateDir;
+        try { stateDir = resolveScanDirs(context.rootPath).stateDir; } catch { stateDir = undefined; }
+        const playbook = new PlaybookClass(context.rootPath, { stateDir });
         this._playbookContext = playbook.getPromptContext();
       } catch { this._playbookContext = ''; }
     }

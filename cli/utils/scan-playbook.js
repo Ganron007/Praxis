@@ -36,6 +36,7 @@
 
 import fs from 'fs';
 import path from 'path';
+import { resolveScanDirs } from '../core/results-dir.js';
 
 const PLAYBOOK_DIR  = '.praxis';
 const PLAYBOOK_FILE = 'playbook.md';
@@ -286,7 +287,13 @@ ${customNotes || '## Custom Notes\n\n_Add project-specific context here with: `p
 
 export async function playbookCommand(subcommand, args = [], options = {}) {
   const rootPath = path.resolve(options.path || '.');
-  const playbook = new ScanPlaybook(rootPath);
+  // Audits write the playbook under the externalized scan stateDir
+  // (resolveScanDirs — scan-results/<slug>), NOT <root>/.praxis. Resolve the
+  // same dir here or show/add-note can never find what scans produced
+  // (E2E defect, 2026-12-12). Fall back to the in-repo default on any error.
+  let stateDir;
+  try { stateDir = resolveScanDirs(rootPath).stateDir; } catch { stateDir = undefined; }
+  const playbook = new ScanPlaybook(rootPath, { stateDir });
 
   switch (subcommand) {
     case 'show':

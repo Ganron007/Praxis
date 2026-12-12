@@ -420,6 +420,36 @@ describe('scan ai JSON standards enrichment (E2E regression)', () => {
   });
 });
 
+describe('scan playbook round-trip (E2E defect)', () => {
+  it('two audits generate a playbook that project playbook show/add-note can read', async () => {
+    const { resolveScanDirs } = await import('../core/results-dir.js');
+    const dir = mkTmpDir('praxis-playbook-');
+    let stateDir = null;
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: dir });
+      execFileSync('git', ['config', 'user.email', 'e2e@praxis.local'], { cwd: dir });
+      execFileSync('git', ['config', 'user.name', 'E2E'], { cwd: dir });
+      fs.writeFileSync(path.join(dir, 'app.js'), 'const v = eval(req.query.x);\n');
+      execFileSync('git', ['add', '-A'], { cwd: dir });
+      execFileSync('git', ['commit', '-qm', 'seed'], { cwd: dir });
+      stateDir = resolveScanDirs(dir).stateDir;
+      for (let i = 0; i < 2; i++) {
+        const scan = runCli(['scan', dir, '--no-ai', '--no-deps', '--json']);
+        assert.equal(scan.status, 0, `scan ${i + 1} failed: ${scan.stderr}`);
+      }
+      const shown = runCli(['project', 'playbook', 'show'], { cwd: dir });
+      assert.doesNotMatch(shown.stdout + shown.stderr, /No playbook yet/, 'playbook written by audits must be readable via project playbook');
+      const noted = runCli(['project', 'playbook', 'add-note', 'e2e verified baseline'], { cwd: dir });
+      assert.equal(noted.status, 0, `add-note failed: ${noted.stderr}`);
+      const reshown = runCli(['project', 'playbook', 'show'], { cwd: dir });
+      assert.match(reshown.stdout + reshown.stderr, /e2e verified baseline/, 'added note must persist into the show output');
+    } finally {
+      cleanup(dir);
+      if (stateDir) { try { fs.rmSync(stateDir, { recursive: true, force: true }); } catch { /* best effort */ } }
+    }
+  });
+});
+
 describe('fix quick lifecycle: env rewrite + undo ledger (E2E defects)', () => {
   it('quick fix writes an unquoted env reference, records the ledger, and undo restores', () => {
     const dir = mkTmpDir('praxis-quickfix-');
