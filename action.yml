@@ -54,6 +54,14 @@ inputs:
     description: 'Post scan summary as PR comment'
     required: false
     default: 'true'
+  inline-suggestions:
+    description: 'Post inline PR suggestion blocks for high-confidence autofix findings on in-diff lines'
+    required: false
+    default: 'true'
+  inline-suggestion-rules:
+    description: 'Optional comma-separated allowlist of rule ids eligible for inline suggestions (default: all deterministic autofix rules)'
+    required: false
+    default: ''
   token:
     description: 'GitHub token for PR comments and SARIF upload (default: github.token)'
     required: false
@@ -116,6 +124,8 @@ runs:
         PRAXIS_INPUT_NET_NEW: ${{ inputs.net-new }}
         PRAXIS_INPUT_FAIL_ON_NEW: ${{ inputs.fail-on-new }}
         PRAXIS_INPUT_COMMENT: ${{ inputs.comment }}
+        PRAXIS_INPUT_INLINE_SUGGESTIONS: ${{ inputs.inline-suggestions }}
+        PRAXIS_INPUT_INLINE_SUGGESTION_RULES: ${{ inputs.inline-suggestion-rules }}
         PRAXIS_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         PRAXIS_PR_NUMBER: ${{ github.event.pull_request.number }}
         GH_TOKEN: ${{ inputs.token }}

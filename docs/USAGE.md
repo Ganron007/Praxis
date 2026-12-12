@@ -1123,6 +1123,13 @@ SARIF upload needs `security-events: write`; PR comments need
 restrict these integrations. Set `sarif: 'false'` or `comment: 'false'` when
 unavailable. The security gate operates independently of those integrations.
 
+With `inline-suggestions: 'true'` (default) on pull requests, the Action also
+posts a review whose inline `suggestion` blocks cover only high-confidence
+deterministic autofixes (the `fix quick --all` rule set) on lines present in the
+PR diff; everything else stays in the summary comment. Narrow the set with
+`inline-suggestion-rules` (comma-separated rule ids). Posting failures degrade
+to a workflow warning and never affect the gate.
+
 ### Plain CLI in CI
 
 After 1.5.0 is published to npm, install that exact version in your CI setup:

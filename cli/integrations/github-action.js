@@ -4,6 +4,7 @@ import os from 'os';
 import path from 'path';
 import { spawnSync, execFileSync } from 'child_process';
 import { fileURLToPath } from 'url';
+import { findAutofixRule, applyAutofix } from '../utils/autofix-rules.js';
 
 const cli = fileURLToPath(new URL('../bin/praxis.js', import.meta.url));
 const severities = ['critical', 'high', 'medium', 'low'];
@@ -15,7 +16,7 @@ export function buildScanArgs(inputs, { base = false, sarif = null } = {}) {
   if (!base && inputs.baseline === 'true') args.push('--baseline');
   if (!base && inputs.failOn) args.push('--fail-on', inputs.failOn);
   if (!base && inputs.alwaysFailOn) args.push('--always-fail-on', inputs.alwaysFailOn);
-  if (inputs.netNew === 'true') args.push('--include-findings');
+  if (inputs.netNew === 'true' || inputs.inlineSuggestions === 'true') args.push('--include-findings');
   if (sarif) args.push('--sarif', sarif);
   return args;
 }
@@ -48,6 +49,71 @@ export function introducedFindings(base, head, floor = 'high') {
   };
 }
 
+/**
+ * Parse a unified diff into per-file sets of NEW-side line numbers that are
+ * present in the diff (added or context lines). GitHub inline comments and
+ * suggestions can only anchor on these lines; anything else must fall back
+ * to summary-only reporting. Pure function — unit-tested directly.
+ */
+export function parseDiffAddedLines(diffText) {
+  const byFile = new Map();
+  let currentFile = null;
+  let newLine = 0;
+  for (const raw of String(diffText || '').split('\n')) {
+    if (raw.startsWith('+++ ')) {
+      const p = raw.slice(4).trim().split('\t')[0];
+      currentFile = p === '/dev/null' ? null : (p.startsWith('b/') ? p.slice(2) : p);
+      continue;
+    }
+    if (raw.startsWith('diff --git') || raw.startsWith('--- ')) continue;
+    const hunk = raw.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+    if (hunk) { newLine = Number(hunk[1]); continue; }
+    if (!currentFile || newLine === 0) continue;
+    if (raw === '') continue; // trailing split artifact (real blank context lines are " " prefixed)
+    if (raw.startsWith('\\')) continue; // "\ No newline at end of file" meta-line
+    if (raw.startsWith('+') || !raw.startsWith('-')) {
+      // Added and context lines both exist on the new side and are valid
+      // inline-comment anchors; deletions do not advance the new counter.
+      if (!byFile.has(currentFile)) byFile.set(currentFile, new Set());
+      byFile.get(currentFile).add(newLine);
+      newLine++;
+    }
+  }
+  return byFile;
+}
+
+/**
+ * Build GitHub inline suggestion comments for high-confidence autofix
+ * findings that land on in-diff lines. Confidence gate: only deterministic
+ * AUTOFIX_RULES transforms (optional allowlist narrows further); a finding
+ * whose transform is a no-op for its actual line text is skipped, as are
+ * out-of-diff lines — those stay summary-only and never crash posting.
+ * `lineOf(file, line)` supplies current line text (injectable for tests).
+ */
+export function buildInlineSuggestions(findings, diffMap, { allowlist = null, lineOf } = {}) {
+  const out = [];
+  if (!Array.isArray(findings) || !diffMap || typeof lineOf !== 'function') return out;
+  for (const finding of findings) {
+    const fixRule = findAutofixRule(finding.rule);
+    if (!fixRule) continue;
+    if (allowlist && !allowlist.has(finding.rule) && !allowlist.has(fixRule.rule)) continue;
+    const relFile = String(finding.file || '').replace(/\\/g, '/').replace(/^\.\//, '');
+    const lines = diffMap.get(relFile);
+    if (!lines || !lines.has(Number(finding.line))) continue;
+    const original = lineOf(finding.file, finding.line);
+    if (typeof original !== 'string') continue;
+    const fixed = applyAutofix(finding.rule, original);
+    if (!fixed || fixed === original) continue;
+    out.push({
+      path: relFile,
+      line: Number(finding.line),
+      side: 'RIGHT',
+      body: '```suggestion\n' + fixed + '\n```',
+    });
+  }
+  return out;
+}
+
 export function evaluateGate(head, base, inputs) {
   if (!base) return { pass: head.pass, introduced: null };
   if (base.scanComplete === false) throw new Error('Base scan is incomplete; refusing to pass the net-new gate');
@@ -64,12 +130,16 @@ function scan(inputs, cwd, options = {}) {
   return parseScanResult(result);
 }
 
-export async function runAction(env = process.env) {
+export async function runAction(env = process.env, deps = {}) {
+  const execGh = typeof deps.execGh === 'function'
+    ? deps.execGh
+    : (args, opts) => execFileSync('gh', args, opts);
   const inputs = {
     path: env.PRAXIS_INPUT_PATH, threshold: env.PRAXIS_INPUT_THRESHOLD,
     failOn: env.PRAXIS_INPUT_FAIL_ON, alwaysFailOn: env.PRAXIS_INPUT_ALWAYS_FAIL_ON,
     deps: env.PRAXIS_INPUT_DEPS, deep: env.PRAXIS_INPUT_DEEP, baseline: env.PRAXIS_INPUT_BASELINE,
     netNew: env.PRAXIS_INPUT_NET_NEW, failOnNew: env.PRAXIS_INPUT_FAIL_ON_NEW,
+    inlineSuggestions: env.PRAXIS_INPUT_INLINE_SUGGESTIONS,
   };
   const temp = fs.mkdtempSync(path.join(env.RUNNER_TEMP || os.tmpdir(), 'praxis-action-'));
   const sarif = env.PRAXIS_INPUT_SARIF === 'true' ? path.join(temp, 'results.sarif') : null;
@@ -117,12 +187,49 @@ export async function runAction(env = process.env) {
     const bodyPath = path.join(temp, 'comment.json');
     fs.writeFileSync(bodyPath, JSON.stringify({ body }));
     try {
-      const comments = JSON.parse(execFileSync('gh', ['api', '--paginate', '--slurp', `repos/${repository}/issues/${pr}/comments`], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })).flat();
+      const comments = JSON.parse(execGh(['api', '--paginate', '--slurp', `repos/${repository}/issues/${pr}/comments`], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })).flat();
       const existing = comments.find(comment => comment.body?.includes(marker));
       const endpoint = existing ? `repos/${repository}/issues/comments/${existing.id}` : `repos/${repository}/issues/${pr}/comments`;
-      execFileSync('gh', ['api', endpoint, '-X', existing ? 'PATCH' : 'POST', '--input', bodyPath], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+      execGh(['api', endpoint, '-X', existing ? 'PATCH' : 'POST', '--input', bodyPath], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch {
       console.error('::warning::Could not post Praxis PR comment. Check pull-requests: write permissions.');
+    }
+  }
+  // FEAT-04: inline suggestions for high-confidence autofix findings on
+  // in-diff lines. Independent of the summary comment; any failure here
+  // degrades to a warning and never affects the gate outcome.
+  if (inputs.inlineSuggestions === 'true' && env.GITHUB_EVENT_NAME === 'pull_request') {
+    try {
+      const prS = env.PRAXIS_PR_NUMBER;
+      const repositoryS = env.GITHUB_REPOSITORY;
+      const shaS = env.PRAXIS_BASE_SHA || '';
+      if (!/^\d+$/.test(prS || '') || !/^[\w.-]+\/[\w.-]+$/.test(repositoryS || '') || !/^[a-f0-9]{40,64}$/i.test(shaS)) {
+        console.error('::warning::Inline suggestions skipped: missing or invalid PR context.');
+      } else {
+        const diffText = execFileSync('git', ['diff', '--unified=0', shaS, 'HEAD'], { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+        const diffMap = parseDiffAddedLines(diffText);
+        const rulesRaw = String(env.PRAXIS_INPUT_INLINE_SUGGESTION_RULES || '').trim();
+        const allowlist = rulesRaw ? new Set(rulesRaw.split(',').map(s => s.trim()).filter(Boolean)) : null;
+        const lineOf = (file, line) => {
+          try {
+            const lines = fs.readFileSync(path.join(root, file), 'utf8').split('\n');
+            return lines[Number(line) - 1] ?? null;
+          } catch { return null; }
+        };
+        const suggestions = buildInlineSuggestions(head.findings || [], diffMap, { allowlist, lineOf }).slice(0, 50);
+        if (suggestions.length > 0) {
+          const reviewPath = path.join(temp, 'review.json');
+          fs.writeFileSync(reviewPath, JSON.stringify({
+            event: 'COMMENT',
+            body: `Praxis found ${suggestions.length} high-confidence autofix suggestion(s) in this PR (see inline comments).`,
+            comments: suggestions,
+          }));
+          execGh(['api', `repos/${repositoryS}/pulls/${prS}/reviews`, '-X', 'POST', '--input', reviewPath], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+          console.log(`Inline suggestions posted: ${suggestions.length}`);
+        }
+      }
+    } catch (err) {
+      console.error(`::warning::Inline suggestions skipped: ${err.message}`);
     }
   }
   return gate;
