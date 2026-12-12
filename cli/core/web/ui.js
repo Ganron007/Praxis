@@ -1461,6 +1461,10 @@ tr:hover td {
 
       <div id="standards-summary-strip" style="display:flex;gap:0.4rem;flex-wrap:wrap;margin-bottom:1rem"></div>
 
+      <div id="standards-empty-state" class="empty-state-box" style="display:none">
+        <div class="empty-state-title">No Scan Selected</div>
+        <div class="empty-state-sub">Run a scan first — standards mapping is computed per scan, per source.</div>
+      </div>
       <div class="standards-grid" id="standards-sections">
 ${standardsShells}
       </div>
@@ -2262,11 +2266,18 @@ function downloadReportJson() {
 function renderStandardsMatrix() {
   const sectionsEl = document.getElementById('standards-sections');
   if (!sectionsEl) return;
+  const emptyEl = document.getElementById('standards-empty-state');
   const r = state.selectedReport;
   if (!r || !r.result) {
-    setHtml(sectionsEl, '<div class="empty-state-box"><div class="empty-state-title">No Scan Selected</div><div class="empty-state-sub">Run a scan first — standards mapping is computed per scan, per source.</div></div>');
+    // Toggle visibility only — replacing #standards-sections innerHTML would
+    // destroy the server-rendered shell cards irreversibly, leaving the
+    // matrix permanently empty after the first scan completes (final-QA defect).
+    if (emptyEl) emptyEl.style.display = '';
+    sectionsEl.style.display = 'none';
     return;
   }
+  if (emptyEl) emptyEl.style.display = 'none';
+  sectionsEl.style.display = '';
 
   const allFindings = r.result.findings || [];
   const job = r.job || {};
