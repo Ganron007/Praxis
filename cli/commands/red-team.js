@@ -255,7 +255,8 @@ export async function redTeamCommand(targetPath = '.', options = {}) {
       aiStats.evaluatedCount = cachedCount + toClassify.length;
       const aiSpinner = machineOutput ? null : ora({ text: `Classifying ${toClassify.length} finding(s) with ${provider.name}...`, color: 'cyan' }).start();
       try {
-        const classifications = toClassify.length > 0 ? await provider.classify(toClassify) : [];
+        const rawClassifications = toClassify.length > 0 ? await provider.classify(toClassify) : [];
+        const classifications = Array.isArray(rawClassifications) ? rawClassifications : [];
         const newCacheEntries = {};
         for (const cl of classifications) {
           const finding = toClassify.find(f => `${f.file}:${f.line}` === cl.id);

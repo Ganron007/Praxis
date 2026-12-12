@@ -1056,6 +1056,39 @@ describe('LLM provider contract (DES-04)', async () => {
     assert.equal(sentBody().tools[0].function.name, 'triage_findings');
     assert.ok(calls[0].init.signal instanceof AbortSignal);
   });
+
+  it('classify: normalizes wrapped/single-object model responses to an array (E2E defect)', async () => {
+    const provider = createProvider('openai', 'test-key');
+    // normalizeClassifications shapes
+    assert.deepEqual(provider.normalizeClassifications([{ id: 'a' }]), [{ id: 'a' }]);
+    assert.deepEqual(provider.normalizeClassifications({ classifications: [{ id: 'a' }] }), [{ id: 'a' }]);
+    assert.deepEqual(provider.normalizeClassifications({ results: [{ id: 'a' }] }), [{ id: 'a' }]);
+    assert.deepEqual(provider.normalizeClassifications({ id: 'a', classification: 'REAL' }), [{ id: 'a', classification: 'REAL' }]);
+    assert.deepEqual(provider.normalizeClassifications({ nope: true }), []);
+    assert.deepEqual(provider.normalizeClassifications(null), []);
+
+    const findings = [
+      { file: 'a.js', line: 1, rule: 'R1', severity: 'critical', title: 't1', matched: 'x', description: 'd1' },
+      { file: 'a.js', line: 2, rule: 'R2', severity: 'high', title: 't2', matched: 'y', description: 'd2' },
+    ];
+    // Weak model: batch prompt (2 findings) -> single verdict OBJECT with no
+    // id and no classifications wrapper; single-finding prompts -> proper
+    // wrapped verdict. Coverage repair must synthesize ids for both.
+    mockFetch((url, init) => {
+      const body = JSON.parse(init.body);
+      const userText = body.messages.map(m => m.content).join('\n');
+      const single = body.model && userText.includes('"line": 2') && !userText.includes('"line": 1');
+      const verdict = { classification: 'REAL', reason: 'r', fix: 'f' };
+      const content = single
+        ? JSON.stringify({ classifications: [{ id: 'a.js:2', ...verdict }] })
+        : JSON.stringify(verdict);
+      return jsonRes({ choices: [{ message: { content } }] });
+    });
+    const out = await provider.classify(findings, {});
+    assert.equal(out.length, 2, `expected coverage repair to classify both findings, got: ${JSON.stringify(out)}`);
+    assert.deepEqual(out.map(r => r.id).sort(), ['a.js:1', 'a.js:2']);
+    assert.ok(out.every(r => r.classification === 'REAL'));
+  });
 });
 
 // =============================================================================

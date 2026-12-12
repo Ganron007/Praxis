@@ -567,8 +567,9 @@ export async function auditCommand(targetPath = '.', options = {}) {
         const BATCH_SIZE = 25;
         for (let offset = 0; offset < toClassify.length; offset += BATCH_SIZE) {
           const batch = toClassify.slice(offset, offset + BATCH_SIZE);
-          const classifications = await provider.classify(batch);
-          for (const cl of classifications) {
+          const classifications = (await provider.classify(batch)) || [];
+          const safeClassifications = Array.isArray(classifications) ? classifications : [];
+          for (const cl of safeClassifications) {
             const finding = batch.find(f => `${f.file}:${f.line}` === cl.id)
               || filteredFindings.find(f => `${f.file}:${f.line}` === cl.id);
             if (finding) {

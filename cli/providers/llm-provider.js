@@ -98,13 +98,62 @@ class BaseLLMProvider {
    * Classify security findings using the LLM.
    */
   async classify(findings, context) {
-    const prompt = this.buildClassificationPrompt(findings, context);
-    const response = await this.complete(
-      'You are a security expert. Respond with JSON only, no markdown.',
-      prompt,
-      { maxTokens: 4096, jsonMode: true, think: this.think, thinkLevel: this.thinkLevel }
-    );
-    return this.parseJSON(response);
+    const system = 'You are a security expert. Classify each finding as REAL or FALSE_POSITIVE. For REAL findings, provide a specific fix.';
+    const schema = {
+      type: 'object',
+      required: ['classifications'],
+      properties: {
+        classifications: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['id', 'classification'],
+            properties: {
+              id: { type: 'string' },
+              classification: { type: 'string', enum: ['REAL', 'FALSE_POSITIVE'] },
+              reason: { type: 'string' },
+              fix: { type: ['string', 'null'] },
+            },
+          },
+        },
+      },
+    };
+    const attemptBatch = async (batch) => {
+      const prompt = this.buildClassificationPrompt(batch, context);
+      const structured = await this.completeStructured(system, prompt, schema, {
+        maxTokens: 4096, think: this.think, thinkLevel: this.thinkLevel, toolName: 'classify_findings',
+      });
+      let results = this.normalizeClassifications(structured);
+      if (!results.length) {
+        const response = await this.complete(system, prompt, { maxTokens: 4096, jsonMode: true, think: this.think, thinkLevel: this.thinkLevel });
+        results = this.parseJSON(response);
+      }
+      return results;
+    };
+
+    let results = await attemptBatch(findings);
+    // Id-less verdicts from a multi-finding batch cannot be matched back to
+    // a finding — drop them (coverage repair below re-asks per finding).
+    // For a single-finding batch, assign that finding's id instead.
+    if (findings.length === 1) {
+      const onlyId = `${findings[0].file}:${findings[0].line}`;
+      results = results.map(r => (r && !r.id) ? { ...r, id: onlyId } : r);
+    } else {
+      results = results.filter(r => r && r.id);
+    }
+    // Coverage repair: weak models ignore batch instructions and return one
+    // verdict (or none) for many findings. Re-classify uncovered findings
+    // one at a time — single-finding prompts reliably yield one verdict.
+    const covered = new Set(results.map(r => r && r.id));
+    const missing = findings.filter(f => !covered.has(`${f.file}:${f.line}`));
+    for (const f of missing) {
+      try {
+        const singles = await attemptBatch([f]);
+        const one = singles.find(r => r && (r.id === `${f.file}:${f.line}` || !r.id)) || singles[0];
+        if (one) results.push({ ...one, id: one.id || `${f.file}:${f.line}` });
+      } catch { /* best effort per finding; batch verdicts already collected */ }
+    }
+    return results;
   }
 
   buildClassificationPrompt(findings, _context) {
@@ -126,13 +175,33 @@ Findings:
 ${JSON.stringify(items, null, 2)}`;
   }
 
+  /**
+   * Normalize a parsed classify() payload to an array. Models asked for a
+   * bare JSON array frequently wrap it (`{"classifications":[...]}`,
+   * `{"results":[...]}`); returning the raw object made callers throw
+   * "classifications is not iterable" and silently lose every verdict
+   * (E2E defect, 2026-12-12). Contract: classify() always returns an array.
+   */
+  normalizeClassifications(parsed) {
+    if (Array.isArray(parsed)) return parsed;
+    if (parsed && typeof parsed === 'object') {
+      for (const key of ['classifications', 'results', 'items', 'findings', 'data']) {
+        if (Array.isArray(parsed[key])) return parsed[key];
+      }
+      // Single-verdict object (weak models answering a batch with one
+      // object) — wrap so callers iterate one verdict instead of throwing.
+      if (typeof parsed.classification === 'string') return [parsed];
+    }
+    return [];
+  }
+
   parseJSON(text) {
     const cleaned = text
       .replace(/^```(?:json)?\s*/i, '')
       .replace(/\s*```\s*$/i, '')
       .trim();
     try {
-      return JSON.parse(cleaned);
+      return this.normalizeClassifications(JSON.parse(cleaned));
     } catch {
       return [];
     }
@@ -499,7 +568,7 @@ class GemmaProvider extends OllamaProvider {
 
     try {
       const parsed = JSON.parse(text);
-      return parsed.results ?? [];
+      return this.normalizeClassifications(parsed);
     } catch {
       // Fallback: schema enforcement failed (old Ollama version) — try regex parse
       return this.parseJSON(text);
