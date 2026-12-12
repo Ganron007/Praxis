@@ -504,20 +504,12 @@ function outputJSON(scoreResult, findings, recon, agentResults) {
         counts: v.counts,
       }])
     ),
-    findings: findings.map(f => redactFinding({
-      file: f.file,
-      line: f.line,
-      matched: f.matched,
-      severity: f.severity,
-      category: f.category,
-      rule: f.rule,
-      title: f.title,
-      description: f.description,
-      fix: f.fix,
-      aiClassification: f.aiClassification,
-      aiFix: f.aiFix,
-      source: f.source,
-    })),
+    // Spread (not whitelist) so enrichment attached by ScoringEngine —
+    // standards, agenticRisk, confidence, cwe — reaches JSON consumers,
+    // matching the full-audit formatter (cli/core/output/json.js). A
+    // field whitelist here silently dropped `standards` from scan-ai JSON
+    // while SARIF/HTML kept it (E2E defect, 2026-12-12).
+    findings: findings.map(f => redactFinding({ ...f })),
     recon,
     agents: agentResults,
     skippedAgents: scoreResult.skippedAgents || [],
