@@ -387,7 +387,7 @@ export async function redTeamCommand(targetPath = '.', options = {}) {
   }
 
   // ── 9. Trend ────────────────────────────────────────────────────────────────
-  // Suppressed for machine output. `scan redteam . --sarif > results.sarif` must
+  // Suppressed for machine output. `scan ai . --sarif > results.sarif` must
   // produce a parseable file; printing a trend line after the SARIF document
   // corrupts it, and `audit.js` already guards the same way via `machineOutput`.
   if (!machineOutput) {

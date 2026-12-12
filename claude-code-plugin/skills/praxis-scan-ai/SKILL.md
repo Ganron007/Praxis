@@ -25,4 +25,4 @@ failed or unexecuted agents clean. Execution time depends on the project.
 Present critical/high findings with file, line, rule, evidence, confidence and
 suggested remediation. Review source before making authorized changes and
 re-run the selected checks afterward. Live runtime pentesting/red-teaming belongs
-in RedStrike (`praxis redteam <endpoint>` is deprecated compatibility only).
+in RedStrike (the deprecated `praxis redteam` endpoint prober was removed in v2.0.0).

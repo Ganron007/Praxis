@@ -2,7 +2,7 @@
  * SARIF v2.1.0 output formatter.
  *
  * The single SARIF serializer for Praxis. Every emitting path must go
- * through here: `scan --sarif`, `scan ci --sarif`, `audit --sarif`, `redteam --sarif`,
+ * through here: `scan --sarif`, `scan ci --sarif`, `audit --sarif`, `scan ai --sarif`,
  * `scan standard --sarif` and `--format sarif`. Four commands used to carry private
  * copies of this logic, which meant fixes applied here reached almost nobody — most
  * visibly `security-severity`, which the GitHub Action's `scan ci --sarif` call never
