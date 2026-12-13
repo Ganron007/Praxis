@@ -1,8 +1,9 @@
 /**
  * `praxis web` — local web UI for driving scans and managing scan projects.
  *
- * Read-only by design: it orchestrates scans and shows results, and deliberately does
- * NOT expose fix application. See docs/design/WEB-UI.md for the threat model.
+ * Modes: read-only (default, loopback), fix-enabled (loopback-only with
+ * --enable-fix: preview + single-use nonce approval), remote-auth
+ * (--allow-remote + --token). See docs/design/WEB-UI.md for the threat model.
  */
 
 import { createServer, resolveBind, isLoopback, isStrictLoopback } from '../core/web/server.js';

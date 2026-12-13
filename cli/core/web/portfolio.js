@@ -83,7 +83,7 @@ export function buildPortfolio(projects, loadLatest, { now = Date.now(), staleMs
   for (const row of rows) {
     cells[row.id] = {};
     for (const cat of categories) {
-      const n = row.byCategory[cat] || 0;
+      const n = Object.hasOwn(row.byCategory, cat) ? row.byCategory[cat] : 0;
       cells[row.id][cat] = n;
       if (n > max) max = n;
     }

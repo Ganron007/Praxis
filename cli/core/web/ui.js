@@ -1177,7 +1177,7 @@ tr:hover td {
     <div class="header-status-box">
       <div class="status-pill">
         <span class="status-dot"></span>
-        <span>Loopback &middot; Read-Only</span>
+        <span id="mode-badge">Loopback &middot; Read-Only</span>
       </div>
       <button onclick="switchTab('projects')"><span>+ Register</span></button>
     </div>
@@ -1509,7 +1509,7 @@ ${standardsShells}
 
 <!-- Footer -->
 <footer class="footer-bar">
-  <div><strong>Praxis</strong> &middot; Autonomous AI-Security Audit Framework &middot; Read-Only Local Server</div>
+  <div><strong>Praxis</strong> &middot; Autonomous AI-Security Audit Framework &middot; <span id="mode-footer-label">Read-Only Local Server</span></div>
   <div class="muted" style="margin-top:0.35rem">Remediations are reviewed and applied in terminal via <code>praxis fix</code></div>
 </footer>
 
@@ -2420,6 +2420,11 @@ async function refreshAll() {
       if (note && cfg.defaultResultsRoot) {
         setHtml(note, 'Default results folder: <code>' + esc(cfg.defaultResultsRoot) + '</code>');
       }
+      const modeLabel = cfg.mode === 'fix-enabled' ? 'Fix Enabled (Loopback)' : cfg.mode === 'remote-auth' ? 'Remote Auth' : 'Loopback · Read-Only';
+      const badge = document.getElementById('mode-badge');
+      if (badge) badge.textContent = modeLabel;
+      const footerLabel = document.getElementById('mode-footer-label');
+      if (footerLabel) footerLabel.textContent = cfg.mode === 'fix-enabled' ? 'Local Server · Fix Enabled (Loopback)' : cfg.mode === 'remote-auth' ? 'Remote Server · Auth Required' : 'Read-Only Local Server';
     }
 
     // Update Counters
@@ -2619,7 +2624,9 @@ async function renderPortfolio() {
       const n = ((data.heatmap.cells || {})[p.id] || {})[c] || 0;
       const intensity = n / max;
       const bg = n === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(255,70,90,' + (0.18 + intensity * 0.72).toFixed(2) + ')';
-      heat += '<td><button type="button" class="heatmap-cell" data-action="portfolio-drill" data-project-id="' + esc(p.id) + '" data-job-id="' + esc(p.jobId || '') + '" data-category="' + esc(c) + '" title="' + esc(p.name) + ' · ' + esc(c) + ': ' + n + '" style="min-width:44px;width:100%;height:30px;border:none;border-radius:6px;background:' + bg + ';color:#fff;font-weight:700;cursor:pointer">' + n + '</button></td>';
+      heat += p.jobId
+        ? '<td><button type="button" class="heatmap-cell" data-action="portfolio-drill" data-project-id="' + esc(p.id) + '" data-job-id="' + esc(p.jobId) + '" data-category="' + esc(c) + '" title="' + esc(p.name) + ' · ' + esc(c) + ': ' + n + '" style="min-width:44px;width:100%;height:30px;border:none;border-radius:6px;background:' + bg + ';color:#fff;font-weight:700;cursor:pointer">' + n + '</button></td>'
+        : '<td><span class="heatmap-cell" title="' + esc(p.name) + ' · ' + esc(c) + ': ' + n + ' (no baseline scan yet)" style="display:block;min-width:44px;width:100%;height:30px;line-height:30px;text-align:center;border-radius:6px;background:' + bg + ';color:#fff;font-weight:700;opacity:.55">' + n + '</span></td>';
     }
     heat += '</tr>';
   }
@@ -2684,6 +2691,8 @@ async function requestFixPreview(el) {
 async function applyFixPreview() {
   const projectId = state.selectedReport?.projectId;
   if (!pendingFixNonce || !projectId) { toast('No pending fix preview', 'error'); return; }
+  const applyBtn = document.querySelector('[data-action="fix-apply"]');
+  if (applyBtn) { applyBtn.disabled = true; applyBtn.textContent = 'Applying…'; }
   try {
     const res = await api('POST', '/api/projects/' + projectId + '/fix', { nonce: pendingFixNonce });
     closeFixModal();

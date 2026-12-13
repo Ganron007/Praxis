@@ -235,6 +235,30 @@ async function defaultFixPlanner({ root, filePath, finding }) {
   return { plan: planResult.plan };
 }
 
+/** SHA-256 of a file's contents (module-level so TOCTOU helpers stay testable). */
+export function hashFileContents(abs) {
+  return crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex');
+}
+
+/** TOCTOU hashes for every file a fix plan touches (null = must stay absent). */
+export function computePlanFileHashes(root, plan) {
+  const hashes = {};
+  for (const f of plan?.files || []) {
+    const abs = path.resolve(root, f.path);
+    hashes[f.path] = fs.existsSync(abs) ? hashFileContents(abs) : null;
+  }
+  return hashes;
+}
+
+export function verifyPlanFileHashes(root, plan, hashes) {
+  for (const f of plan?.files || []) {
+    const abs = path.resolve(root, f.path);
+    const current = fs.existsSync(abs) ? hashFileContents(abs) : null;
+    if (current !== (hashes?.[f.path] ?? null)) return { ok: false, file: f.path };
+  }
+  return { ok: true };
+}
+
 export function createServer({ host: _host = '127.0.0.1', port: _port = 7317, token = null, queue = null, rateLimiter = null, enableFix = false, fixPlanner = null, fixNonceTtlMs = 5 * 60 * 1000 } = {}) { // praxis-ignore MCP_NO_RATE_LIMIT — local scan orchestrator, not an MCP server; exhaustion bounded by MAX_CONCURRENCY/MAX_QUEUE
   const jobs = queue || new JobQueue({ runScan: runScanWithOrchestrator });
   const checkRateLimit = rateLimiter || createRateLimiter();
@@ -310,6 +334,7 @@ export function createServer({ host: _host = '127.0.0.1', port: _port = 7317, to
           defaultResultsRoot: getDefaultResultsRoot(),
           zeroWriteTarget: true,
           enableFix: Boolean(enableFix),
+          mode: enableFix ? 'fix-enabled' : (token ? 'remote-auth' : 'read-only'),
           supportedTargets: ['Local Offline Codebase', 'AI/LLM/ML & RAG Pipelines', 'MCP Servers & Agent Configs', 'Remote Git URL (CLI & Web UI)'],
         });
       }
@@ -418,6 +443,7 @@ export function createServer({ host: _host = '127.0.0.1', port: _port = 7317, to
               plan: planned.plan,
               finding: { title: finding.title, line: finding.line, severity: finding.severity, rule: finding.rule },
               contentHash: hashFile(contained.abs),
+              fileHashes: computePlanFileHashes(root, planned.plan),
               expiresAt,
             });
             return sendJSON(res, 200, {
@@ -447,12 +473,9 @@ export function createServer({ host: _host = '127.0.0.1', port: _port = 7317, to
           pendingPreviews.delete(nonce); // single-use: consumed on presentation
           if (Date.now() > entry.expiresAt) return sendJSON(res, 403, { error: 'fix nonce expired; preview again' });
           if (entry.projectId !== project.id) return sendJSON(res, 403, { error: 'fix nonce was issued for a different project' });
-          let currentHash;
-          try { currentHash = hashFile(entry.absFile); } catch {
-            return sendJSON(res, 410, { error: 'target file no longer exists' });
-          }
-          if (currentHash !== entry.contentHash) {
-            return sendJSON(res, 409, { error: 'target file changed since preview; preview again' });
+          const hashCheck = verifyPlanFileHashes(root, entry.plan, entry.fileHashes);
+          if (!hashCheck.ok) {
+            return sendJSON(res, 409, { error: `target file changed since preview (${hashCheck.file}); preview again` });
           }
           const { validatePlan: validatePlan2, applyPlan } = await import('../fix-plan.js');
           const validation2 = validatePlan2(root, entry.plan);
