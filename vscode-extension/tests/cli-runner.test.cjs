@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { runCli } = require('../out/cli-runner.js');
+const { runCli, pickWindowsCommand } = require('../out/cli-runner.js');
 const { escapeHtml, reportSeverity } = require('../out/report-utils.js');
 const vm = require('node:vm');
 
@@ -55,6 +55,61 @@ test('current-file command scans the workspace and assigns only matching diagnos
   assert.equal(diagnostics[0].target, uri);
   assert.equal(diagnostics[0].values.length, 1);
   assert.equal(diagnostics[0].values[0].code, 'INJ-EVAL');
+});
+
+test('pickWindowsCommand prefers .cmd/.exe shims over extensionless POSIX shims', () => {
+  assert.equal(pickWindowsCommand(['C:\\npm\\praxis', 'C:\\npm\\praxis.cmd']), 'C:\\npm\\praxis.cmd');
+  assert.equal(pickWindowsCommand(['C:\\npm\\praxis.cmd', 'C:\\npm\\praxis']), 'C:\\npm\\praxis.cmd');
+  assert.equal(pickWindowsCommand(['C:\\npm\\praxis']), 'C:\\npm\\praxis');
+  assert.equal(pickWindowsCommand([]), '');
+});
+
+test('save-triggered scans debounce and incomplete scans warn', async () => {
+  const root = path.resolve('workspace with spaces');
+  const uri = { fsPath: path.join(root, 'src/app.js'), toString: () => 'file:///ws/src/app.js' };
+  const disposable = { dispose() {} };
+  const warnings = [];
+  let saveHandler = null;
+  let cliCalls = 0;
+  const vscode = {
+    languages: {
+      createDiagnosticCollection: () => ({ ...disposable, set() {}, delete() {}, clear() {} }),
+      registerCodeActionsProvider: () => disposable,
+    },
+    window: {
+      createStatusBarItem: () => ({ ...disposable, show() {} }),
+      activeTextEditor: { document: { uri } },
+      showWarningMessage: (m) => { warnings.push(m); },
+      showInformationMessage: () => {},
+      showErrorMessage: () => {},
+    },
+    commands: { registerCommand: () => disposable },
+    workspace: {
+      getWorkspaceFolder: () => ({ uri: { fsPath: root } }),
+      getConfiguration: () => ({ get: (k) => k === 'autoScanOnSave' ? true : undefined }),
+      onDidSaveTextDocument: (fn) => { saveHandler = fn; return disposable; },
+    },
+    StatusBarAlignment: { Left: 1 }, DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2 },
+    CodeActionKind: { QuickFix: 'quickfix' },
+    Range: class { constructor(start) { this.start = start; } },
+    Diagnostic: class { constructor(range, message, severity) { Object.assign(this, { range, message, severity }); } },
+  };
+  const moduleExports = {};
+  const source = fs.readFileSync(path.join(__dirname, '../out/extension.js'), 'utf8');
+  vm.runInNewContext(source, {
+    exports: moduleExports,
+    setTimeout, clearTimeout, console,
+    require: name => name === 'vscode' ? vscode : name === './cli-runner' ? {
+      runCli: async () => { cliCalls++; return { stdout: JSON.stringify({ findings: [], scanComplete: false, scanErrors: [{ agent: 'X' }] }) }; },
+    } : require(name === './report-utils' ? '../out/report-utils.js' : name),
+  });
+  moduleExports.activate({ subscriptions: [] });
+  saveHandler({ uri });
+  saveHandler({ uri });
+  saveHandler({ uri });
+  await new Promise(r => setTimeout(r, 1100));
+  assert.equal(cliCalls, 1, 'rapid saves must debounce into one scan');
+  assert.ok(warnings.some(w => /incomplete/.test(w)), `incomplete scan must warn, got: ${warnings.join(';')}`);
 });
 
 test('report content is escaped and severity cannot become an HTML attribute', () => {

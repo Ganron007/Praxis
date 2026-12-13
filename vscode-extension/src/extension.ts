@@ -20,6 +20,14 @@ interface ScanReport {
   totalFindings: number;
   findings: Finding[];
   categories: Record<string, { label: string; findingCount: number }>;
+  scanComplete?: boolean;
+  scanErrors?: Array<{ agent?: string; message?: string }>;
+}
+
+function incompleteSuffix(report: ScanReport): string {
+  if (report.scanComplete !== false) return '';
+  const errs = (report.scanErrors || []).length;
+  return ` (incomplete scan${errs ? `: ${errs} agent error(s)` : ''} — results may be partial)`;
 }
 
 const diagnosticCollection = vscode.languages.createDiagnosticCollection('praxis');
@@ -52,12 +60,24 @@ export function activate(context: vscode.ExtensionContext) {
     statusBarItem,
   );
 
-  // Auto-scan on save
+  // Auto-scan on save (debounced per file — save storms must not queue a
+  // full workspace scan per keystroke-save)
+  const saveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const scheduleSaveScan = (uri: vscode.Uri) => {
+    const key = uri.toString();
+    const existing = saveTimers.get(key);
+    if (existing) clearTimeout(existing);
+    saveTimers.set(key, setTimeout(() => {
+      saveTimers.delete(key);
+      void scanFile(uri);
+    }, 800));
+  };
   context.subscriptions.push(
+    { dispose: () => { for (const t of saveTimers.values()) clearTimeout(t); saveTimers.clear(); } },
     vscode.workspace.onDidSaveTextDocument((doc) => {
       const config = vscode.workspace.getConfiguration('praxis');
       if (config.get('autoScanOnSave')) {
-        scanFile(doc.uri);
+        scheduleSaveScan(doc.uri);
       }
     })
   );
@@ -100,7 +120,7 @@ async function scanWorkspace() {
     applyDiagnostics(report, workspacePath);
     updateStatusBar(report);
 
-    const msg = `Praxis: ${report.grade} (${report.score}/100) — ${report.totalFindings} findings`;
+    const msg = `Praxis: ${report.grade} (${report.score}/100) — ${report.totalFindings} findings${incompleteSuffix(report)}`;
     if (report.score >= 80) {
       vscode.window.showInformationMessage(msg);
     } else if (report.score >= 60) {
@@ -143,6 +163,10 @@ async function scanFile(uri: vscode.Uri) {
     // Reading only the first line that starts with `{` yielded the string "{"
     // and JSON.parse always threw, which surfaced as "Praxis scan failed".
     const report: ScanReport = JSON.parse(stdout);
+    if (report.scanComplete === false) {
+      const errs = (report.scanErrors || []).length;
+      vscode.window.showWarningMessage(`Praxis: file scan incomplete${errs ? ` (${errs} agent error(s))` : ''} — diagnostics may be stale.`);
+    }
     const minSeverity = config.get<string>('severity') || 'medium';
     const minLevel = severityOrder[minSeverity] ?? 2;
     const isWin = path.sep === '\\';
