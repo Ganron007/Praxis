@@ -331,6 +331,8 @@ describe('prompt line queues + aiStats error surfacing (user-sim)', () => {
     assert.ok(remediate.includes('closeConfirmReader'), 'remediate must close its shared confirm reader');
     assert.ok(shell.includes('queuedLines'), 'REPL must buffer lines');
     assert.ok(!agentFix.includes('rl.question(question, answer => { rl.close(); resolve(answer); })'), 'agent-fix prompt must not recreate interfaces per question');
+    assert.ok(agentFix.includes('promptInputClosed = false'), 'agent-fix reader must reset its EOF latch on close for sequential in-process calls');
+    assert.ok(remediate.includes('confirmInputClosed = false'), 'remediate reader must reset its EOF latch on close');
   });
 
   it('audit surfaces classification failures in aiStats for machine consumers', () => {
@@ -686,6 +688,20 @@ describe('agent-fix verifyFile phase (CODE-01)', async () => {
       assert.equal(res.tiers[0].tier, 'ast_syntax');
       assert.equal(res.tiers[0].ok, true);
       assert.equal(res.tiers.at(-1).ok, false);
+    } finally {
+      cleanup(dir);
+    }
+  });
+
+  it('fails Tier 0 on broken JS syntax (strict Acorn, no tokenizer fallback)', async () => {
+    const dir = mkTmpDir('praxis-verifyfile-syntax-');
+    try {
+      fs.writeFileSync(path.join(dir, 'app.js'), 'const x = ;\n');
+      const res = await verifyFile(dir, 'app.js', [{ rule: 'X_RULE', severity: 'high' }], {});
+      assert.equal(res.allResolved, false);
+      assert.equal(res.failedTier, 'ast_syntax');
+      assert.equal(res.tiers[0].ok, false);
+      assert.equal(res.survivors.length, 1, 'original finding must surface as survivor');
     } finally {
       cleanup(dir);
     }

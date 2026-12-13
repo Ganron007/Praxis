@@ -260,6 +260,7 @@ let confirmInputClosed = false;
 
 function ensureConfirmReader() {
   if (!sharedRl) {
+    confirmInputClosed = false;
     sharedRl = createInterface({ input: process.stdin, output: process.stdout });
     sharedRl.on('line', (line) => {
       if (confirmLineWaiters.length > 0) confirmLineWaiters.shift()(line);
@@ -276,6 +277,7 @@ function ensureConfirmReader() {
 function closeConfirmReader() {
   if (sharedRl) { sharedRl.close(); sharedRl = null; }
   confirmLineQueue.length = 0;
+  confirmInputClosed = false;
 }
 
 async function confirm(question) {

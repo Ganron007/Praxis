@@ -157,8 +157,11 @@ export async function shellCommand(targetPath = '.', options = {}) {
     return new Promise(resolve => queuedWaiters.push(resolve));
   };
 
-  // Graceful Ctrl-D
-  rl.on('close', () => {
+  // Graceful Ctrl-D: drain any in-flight command before exiting so EOF
+  // mid-scan doesn't kill the REPL process mid-work (final-QA).
+  let activeCommand = Promise.resolve(true);
+  rl.on('close', async () => {
+    await activeCommand.catch(() => {});
     console.log();
     process.exit(0);
   });
@@ -168,11 +171,12 @@ export async function shellCommand(targetPath = '.', options = {}) {
     const line = (await ask(chalk.cyan('praxis › '))).trim();
     if (!line) continue;
 
-    if (line.startsWith('/')) {
-      running = await handleSlashCommand(line, state, options);
-    } else {
+    activeCommand = (async () => {
+      if (line.startsWith('/')) return handleSlashCommand(line, state, options);
       await handlePrompt(line, state);
-    }
+      return true;
+    })();
+    running = await activeCommand;
   }
 
   rl.close();

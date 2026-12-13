@@ -739,6 +739,20 @@ export class ASTParser {
       lang,
     };
   }
+
+  /**
+   * Strict syntax validation WITHOUT the custom-tokenizer fallback:
+   * JS/TS must parse via Acorn (parse() silently degrades to a best-effort
+   * tokenizer AST, which always "looks" valid). Python has no strict
+   * grammar here, so it reports valid (Tier 0 stays advisory for .py).
+   * Used by fix-verification Tier 0 so broken JS/TS syntax actually fails.
+   */
+  static validateSyntax(code, filePath = '') {
+    if (!code || typeof code !== 'string') return false;
+    const ext = (filePath.split('.').pop() || '').toLowerCase();
+    if (['py', 'python'].includes(ext)) return true;
+    return parseWithAcorn(code, ext) !== null;
+  }
 }
 
 class ASTParserInstance {

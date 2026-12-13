@@ -885,8 +885,9 @@ export async function verifyFile(root, filePath, originalFindings, options = {})
     if (['.js', '.ts', '.jsx', '.tsx', '.mjs', '.cjs', '.py'].includes(ext)) {
       try {
         const fileContent = fs.readFileSync(path.resolve(root, filePath), 'utf8');
-        const parsed = ASTParser.parse(fileContent, filePath);
-        const hasValidAST = parsed && parsed.ast && Array.isArray(parsed.ast.body);
+        // Strict Acorn validation for JS/TS (no tokenizer fallback): Tier 0
+        // must fail on broken syntax instead of passing a best-effort AST.
+        const hasValidAST = ASTParser.validateSyntax(fileContent, filePath);
         tiers.push({ tier: 'ast_syntax', ok: hasValidAST });
         if (!hasValidAST) {
           return {
@@ -1179,6 +1180,7 @@ let promptInputClosed = false;
 
 function ensurePromptReader() {
   if (!sharedRl) {
+    promptInputClosed = false;
     sharedRl = createInterface({ input: process.stdin, output: process.stdout });
     sharedRl.on('line', (line) => {
       if (promptLineWaiters.length > 0) promptLineWaiters.shift()(line);
@@ -1195,6 +1197,7 @@ function ensurePromptReader() {
 export function closePromptReader() {
   if (sharedRl) { sharedRl.close(); sharedRl = null; }
   promptLineQueue.length = 0;
+  promptInputClosed = false;
 }
 
 function prompt(question) {
