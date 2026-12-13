@@ -515,6 +515,16 @@ describe('sarif consolidation', async () => {
     assert.equal(out.runs[0].results[0].properties.source, 'InjectionTester');
   });
 
+  it('raw unnormalized findings keep real ruleIds (scan standard --format sarif path)', async () => {
+    const sarifDefault = (await import('../core/output/sarif.js')).default;
+    const out = parse(sarifDefault(
+      { findings: [{ rule: 'LLM01_RAW', title: 'Raw Title', file: '/proj/src/a.js', line: 2, severity: 'high', description: 'd' }] },
+      { rootPath: '/proj' },
+    ));
+    assert.equal(out.runs[0].results[0].ruleId, 'LLM01_RAW');
+    assert.equal(out.runs[0].tool.driver.rules[0].name, 'Raw Title');
+  });
+
   it('renders the nested orchestrator shape used by scan.js', () => {
     const out = parse(renderFindingsSARIF(
       [{ file: '/proj/src/b.js', findings: [{ patternName: 'Nested', severity: 'low', description: 'n', line: 9 }] }],

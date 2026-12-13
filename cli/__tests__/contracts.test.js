@@ -163,6 +163,16 @@ describe('Track 2 — Central Redaction, Scanner & History Modules', async () =>
     assert.ok(!pem.includes('BEGIN RSA'), 'PEM private-key header must be redacted');
   });
 
+  it('compliance report renders real f.fix remediation text', async () => {
+    const { default: renderCompliance } = await import('../core/output/compliance.js');
+    const report = {
+      findings: [{ severity: 'high', category: 'secrets', rule: 'OPENAI_API_KEY', cwe: 'CWE-798', file: 'app.js', line: 1, title: 'Hardcoded key', fix: 'Move to environment variables', standards: { 'owasp-llm': ['LLM02'] } }],
+      score: 80, grade: 'B', scannedAt: new Date().toISOString(),
+    };
+    const text = renderCompliance(report);
+    assert.ok(text.includes('Move to environment variables'), 'compliance output must use f.fix text');
+  });
+
   it('scanner.js discovers files deterministically, honors .praxisignore, and scans secrets safely', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-scanner-test-'));
     try {

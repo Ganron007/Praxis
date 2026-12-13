@@ -25,7 +25,7 @@ import {
   getStandard,
   filterFindingsByStandard,
 } from '../utils/standards/index.js';
-import { render, hasFormat } from '../core/output/index.js';
+import { render, hasFormat, listFormats } from '../core/output/index.js';
 
 const SEV_COLORS = {
   critical: chalk.red.bold,
@@ -137,7 +137,12 @@ export async function scanStandardCommand(name, targetPath = '.', options = {}) 
     console.log(render('sarif', report));
     return;
   }
-  if (options.format && hasFormat(options.format)) {
+  if (options.format) {
+    if (!hasFormat(options.format)) {
+      console.error(`error: unknown format '${options.format}'. available: ${listFormats().join(', ')}`);
+      process.exitCode = 1;
+      return;
+    }
     console.log(render(options.format, report));
     return;
   }

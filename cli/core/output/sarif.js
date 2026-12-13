@@ -170,7 +170,7 @@ function makeRelativizer(rootPath) {
 function collectRules(findings) {
   const seen = new Map();
   for (const f of findings) {
-    const id = f.ruleId || f.pattern || f.type || 'finding';
+    const id = f.ruleId || f.rule || f.pattern || f.type || 'finding';
     if (seen.has(id)) continue;
     // Collect tags for the rule definition so GitHub Security tab groups
     // Praxis findings by AI/LLM/MCP/supply-chain categories.
@@ -185,9 +185,9 @@ function collectRules(findings) {
     const sev = forSeverity(f.severity);
     seen.set(id, {
       id,
-      name: f.patternName || id,
-      shortDescription: { text: f.patternName || id },
-      fullDescription: { text: f.description || f.patternName || id },
+      name: f.title || f.patternName || id,
+      shortDescription: { text: f.title || f.patternName || id },
+      fullDescription: { text: f.description || f.title || f.patternName || id },
       defaultConfiguration: {
         level: sev.level,
       },
@@ -207,9 +207,9 @@ function toResult(f, relativize) {
   const sev = forSeverity(f.severity);
 
   const result = {
-    ruleId: f.ruleId || f.pattern || f.type || 'finding',
+    ruleId: f.ruleId || f.rule || f.pattern || f.type || 'finding',
     level: sev.level,
-    message: { text: f.description || f.message || f.patternName || 'finding' },
+    message: { text: f.description || f.message || f.title || f.patternName || 'finding' },
     locations: [
       {
         physicalLocation: {

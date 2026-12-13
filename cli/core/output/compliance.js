@@ -4,7 +4,8 @@ export default function renderComplianceReport(report, _options = {}) {
   const findings = report.findings || [];
   const summary = getStandardsSummary(findings);
 
-  // Focus on OWASP LLM and NIST AI 600-1
+  // Scope: OWASP LLM Top 10 and NIST AI 600-1 only (the other six shipped
+  // standards are covered by the Web UI Standards matrix / scan standard).
   const owasp = summary['owasp-llm'];
   const nist = summary['nist-ai-600-1'];
 
@@ -64,7 +65,7 @@ export default function renderComplianceReport(report, _options = {}) {
       for (const f of matchingFindings) {
         lines.push(`      - [${f.severity.toUpperCase()}] ${f.file}${f.line ? ` (line ${f.line})` : ''}`);
         lines.push(`        Finding: ${f.title}`);
-        lines.push(`        Remediation: ${f.remediation || 'Refer to Praxis guidelines'}`);
+        lines.push(`        Remediation: ${f.fix || f.remediation || 'Refer to Praxis guidelines'}`);
       }
       lines.push('');
     }
