@@ -180,6 +180,11 @@ export async function redTeamCommand(targetPath = '.', options = {}) {
   // Dedupe unconditionally (orchestrator already does; swarm findings are
   // not deduped upstream and must not reach scoring duplicated).
   let filteredFindings = deduplicateFindings(policy.applyPolicy(findings));
+  // Normalize to project-relative paths once (swarm findings carry resolved
+  // absolute paths) so JSON/SARIF output and LLM cache keys match scan full.
+  for (const f of filteredFindings) {
+    if (f && f.file) f.file = displayPath(f.file, absolutePath);
+  }
   if (options.swarm) {
     for (const f of filteredFindings) {
       if (f && !f.source) f.source = 'SwarmOrchestrator';
@@ -215,6 +220,9 @@ export async function redTeamCommand(targetPath = '.', options = {}) {
       aiStats.reviewStats = reviewRes.stats;
       if (reviewRes.findings.length > 0) {
         filteredFindings = deduplicateFindings([...filteredFindings, ...policy.applyPolicy(reviewRes.findings)]);
+        for (const f of filteredFindings) {
+          if (f && f.file) f.file = displayPath(f.file, absolutePath);
+        }
       }
       if (reviewSpinner) {
         reviewSpinner.succeed(chalk.green(`Whole-file review complete (${reviewRes.stats.filesReviewed} file(s), ${reviewRes.findings.length} finding(s))`));
@@ -253,7 +261,8 @@ export async function redTeamCommand(targetPath = '.', options = {}) {
       const prioritized = [...uncachedFindings].sort((a, b) => (SEV_RANK[a.severity] ?? 5) - (SEV_RANK[b.severity] ?? 5));
       const toClassify = prioritized.slice(0, aiLimit).filter(f => f.file && f.line);
       aiStats.skippedDueToLimit = Math.max(0, prioritized.length - toClassify.length);
-      aiStats.evaluatedCount = cachedCount + toClassify.length;
+      // evaluatedCount is only advanced after classification actually
+      // succeeds (below); failures record classificationError instead.
       const aiSpinner = machineOutput ? null : ora({ text: `Classifying ${toClassify.length} finding(s) with ${provider.name}...`, color: 'cyan' }).start();
       try {
         const rawClassifications = toClassify.length > 0 ? await provider.classify(toClassify) : [];
@@ -278,8 +287,10 @@ export async function redTeamCommand(targetPath = '.', options = {}) {
         if (options.cache !== false && Object.keys(newCacheEntries).length > 0) {
           try { cache.saveLLMClassifications(newCacheEntries); } catch { /* best-effort */ }
         }
+        aiStats.evaluatedCount = cachedCount + toClassify.filter(f => f.aiClassification).length;
         if (aiSpinner) aiSpinner.succeed(chalk.green(`AI classification complete (${provider.name})`));
       } catch (err) {
+        aiStats.classificationError = err.message;
         if (aiSpinner) aiSpinner.fail(chalk.yellow(`AI classification failed: ${err.message}`));
       }
     }

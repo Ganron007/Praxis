@@ -335,6 +335,25 @@ describe('scan standard format handling (final-QA)', () => {
   });
 });
 
+describe('scan ai path normalization + classification error (final-QA)', () => {
+  it('records classificationError and only counts successful evaluations', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'cli', 'commands', 'red-team.js'), 'utf8');
+    assert.ok(src.includes('aiStats.classificationError = err.message'), 'red-team classification catch must record classificationError');
+    assert.ok(src.includes('aiStats.evaluatedCount = cachedCount + toClassify.filter'), 'evaluatedCount must advance only after successful classification');
+  });
+
+  it('scan ai JSON findings carry project-relative paths', () => {
+    const dir = mkTmpDir('praxis-scanai-rel-');
+    try {
+      fs.writeFileSync(path.join(dir, 'app.js'), 'const x = eval(req.body.code);\n');
+      const res = runCli(['scan', 'ai', dir, '--no-ai', '--json']);
+      const parsed = JSON.parse(res.stdout.slice(res.stdout.indexOf('{')));
+      assert.ok((parsed.findings || []).length > 0, 'expected findings');
+      for (const f of parsed.findings) assert.ok(!/^[A-Za-z]:\\/.test(f.file || ''), `finding file must be relative: ${f.file}`);
+    } finally { cleanup(dir); }
+  });
+});
+
 describe('prompt line queues + aiStats error surfacing (user-sim)', () => {
   it('fix quick prompted confirmation consumes piped y (no dropped line)', () => {
     const dir = mkTmpDir('praxis-quickfix-prompt-');

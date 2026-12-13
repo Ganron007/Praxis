@@ -21,7 +21,7 @@
 import path from 'path';
 import { autoDetectProvider } from '../providers/llm-provider.js';
 import { resolveProjectFile } from '../core/fs.js';
-import { createFinding, readFileCapped } from './base-agent.js';
+import { createFinding, readFileCapped, SEVERITIES } from './base-agent.js';
 
 // =============================================================================
 // AGENT ROLE DEFINITIONS — maps Praxis's 23 attack classes to swarm roles
@@ -218,10 +218,17 @@ ${codeBundle}`;
           file = null;
         }
       }
+      // LLMs return free-form severities ("SEVERE", "warning", ...).
+      // createFinding throws on unknown values, which would abort the whole
+      // swarm mapping — normalize/clamp instead.
+      let severity = String(r.severity || '').trim().toLowerCase();
+      if (!SEVERITIES.includes(severity)) {
+        severity = { severe: 'critical', error: 'high', moderate: 'medium', warning: 'medium', minor: 'low', note: 'info' }[severity] || 'medium';
+      }
       return createFinding({
         file,
         line: r.line || 0,
-        severity: r.severity || 'medium',
+        severity,
         confidence: 'medium',
         rule: r.rule || `swarm:${role.id}`,
         title: r.title,

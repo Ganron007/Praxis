@@ -3497,6 +3497,19 @@ describe('CORE-07 SwarmOrchestrator roles + budget', async () => {
       assert.deepEqual(findings, []);
     } finally { cleanup(dir); }
   });
+
+  it('clamps free-form LLM severities instead of throwing in createFinding', () => {
+    const swarm = new SwarmOrchestrator({ provider: null });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-swarm-sev-'));
+    try {
+      const mapped = swarm._mapFindings([
+        { agentId: 'injection', file: 'a.js', line: 1, severity: 'SEVERE!!', rule: 'R1', title: 't', description: 'd' },
+        { agentId: 'injection', file: 'a.js', line: 2, severity: 'bogus', rule: 'R2', title: 't', description: 'd' },
+        { agentId: 'injection', file: 'a.js', line: 3, severity: 'High', rule: 'R3', title: 't', description: 'd' },
+      ], dir);
+      assert.deepEqual(mapped.map(f => f.severity), ['critical', 'medium', 'high']);
+    } finally { cleanup(dir); }
+  });
 });
 
 describe('CORE-01 polling watcher', async () => {
