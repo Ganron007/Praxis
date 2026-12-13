@@ -337,6 +337,16 @@ describe('Bugfix Regressions', () => {
       countResidualCriticals([{ verified: { allResolved: false }, findings: [{ severity: 'critical' }] }], []),
       1
     );
+    // Partial resolution: residualCriticals from the post-fix re-scan wins
+    // over original findings (production appliedEntry shape).
+    assert.equal(
+      countResidualCriticals([{ verified: { allResolved: false }, findings: [{ severity: 'critical' }, { severity: 'critical' }], residualCriticals: 1 }], []),
+      1
+    );
+    assert.equal(
+      countResidualCriticals([{ verified: { allResolved: false }, residualCriticals: 2 }], []),
+      2
+    );
   });
 
   it('E2E: normalizePlan coerces planner aliases into canonical FixPlan shape', () => {

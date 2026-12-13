@@ -9,7 +9,7 @@
 
 import path from 'path';
 
-const SECRET_RULE_RE = /secret|api[\s_-]?key|access[\s_-]?key|token|password|credential|private[\s_-]?key|service[\s_-]?account|(?:aws|gcp|google|github|gitlab)[\s_-]?(?:access|secret|session|api)?[\s_-]?key|hardcoded[\s_-]?key/i;
+const SECRET_RULE_RE = /secret|api[\s_-]?key|access[\s_-]?key|token|password|credential|private[\s_-]?key|service[\s_-]?account|(?:aws|gcp|google|github|gitlab|openai|anthropic|crypto)[\s_-]?(?:access|secret|session|api)?[\s_-]?key|hardcoded[\s_-]?key/i;
 
 /**
  * Determine whether a finding represents a credential / secret match.

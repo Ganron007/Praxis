@@ -230,7 +230,13 @@ async function processFileFix({ provider, root, filePath, fileFindings, idx, opt
       commitHash,
     });
 
-    return { appliedEntry: { file: filePath, plan: finalPlan, verified: finalVerified } };
+    return { appliedEntry: {
+      file: filePath,
+      plan: finalPlan,
+      verified: finalVerified,
+      findings: fileFindings,
+      residualCriticals: (finalVerified.survivors || []).filter(f => f.severity === 'critical').length,
+    } };
 }
 
 export async function agentFixCommand(targetPath = '.', options = {}) {
@@ -454,8 +460,10 @@ export function countResidualCriticals(applied = [], skipped = []) {
   }
   for (const a of applied) {
     if (a.verified?.allResolved) continue;
-    const origCrits = (a.findings || []).filter(f => f.severity === 'critical').length;
-    remaining += origCrits;
+    // Post-fix re-scan survivors are authoritative when present; original
+    // findings are only a fallback for legacy entries without them.
+    if (typeof a.residualCriticals === 'number') remaining += a.residualCriticals;
+    else remaining += (a.findings || []).filter(f => f.severity === 'critical').length;
   }
   return remaining;
 }
@@ -882,7 +890,7 @@ export async function verifyFile(root, filePath, originalFindings, options = {})
         tiers.push({ tier: 'ast_syntax', ok: hasValidAST });
         if (!hasValidAST) {
           return {
-            allResolved: false, someResolved: false, resolvedCount: 0,
+            allResolved: false, someResolved: false, resolvedCount: 0, survivors: originalFindings,
             verification: 'failed', failedTier: 'ast_syntax',
             evidence: `AST syntax verification failed on fixed file: ${filePath}`,
             tiers,
@@ -890,7 +898,7 @@ export async function verifyFile(root, filePath, originalFindings, options = {})
         }
       } catch (err) {
         return {
-          allResolved: false, someResolved: false, resolvedCount: 0,
+          allResolved: false, someResolved: false, resolvedCount: 0, survivors: originalFindings,
           verification: 'failed', failedTier: 'ast_syntax',
           evidence: `AST syntax verification failed: ${err.message}`,
           tiers,
@@ -905,7 +913,7 @@ export async function verifyFile(root, filePath, originalFindings, options = {})
       tiers.push({ tier: 'build', command: build.command.join(' '), ok: r.ok, output: r.output });
       if (!r.ok) {
         return {
-          allResolved: false, someResolved: false, resolvedCount: 0,
+          allResolved: false, someResolved: false, resolvedCount: 0, survivors: originalFindings,
           verification: 'failed', failedTier: 'build',
           evidence: `Build failed (${build.label}): ${r.output}`.slice(0, 1200),
           tiers,
@@ -920,7 +928,7 @@ export async function verifyFile(root, filePath, originalFindings, options = {})
       tiers.push({ tier: 'test', command: test.command.join(' '), ok: r.ok, output: r.output });
       if (!r.ok) {
         return {
-          allResolved: false, someResolved: false, resolvedCount: 0,
+          allResolved: false, someResolved: false, resolvedCount: 0, survivors: originalFindings,
           verification: 'failed', failedTier: 'test',
           evidence: `Tests failed (${test.label}): ${r.output}`.slice(0, 1200),
           tiers,
@@ -945,7 +953,7 @@ export async function verifyFile(root, filePath, originalFindings, options = {})
         Math.abs((f.line ?? 0) - (orig.line ?? 0)) <= 2,
       );
       if (!stillThere) resolvedCount++;
-      else survivors.push(orig.rule);
+      else survivors.push(orig);
     }
 
     const allResolved = resolvedCount === originalFindings.length;
@@ -955,12 +963,13 @@ export async function verifyFile(root, filePath, originalFindings, options = {})
       resolvedCount,
       verification: allResolved ? 'passed' : (resolvedCount > 0 ? 'partial' : 'failed'),
       failedTier: allResolved ? null : 'rescan',
-      evidence: allResolved ? '' : `Re-scan still reports: ${survivors.join(', ')}`,
+      evidence: allResolved ? '' : `Re-scan still reports: ${survivors.map(s => s.rule).join(', ')}`,
+      survivors,
       tiers,
     };
   } catch (err) {
     return {
-      allResolved: false, someResolved: false, resolvedCount: 0,
+      allResolved: false, someResolved: false, resolvedCount: 0, survivors: originalFindings,
       verification: 'failed', failedTier: 'verify-error',
       evidence: err.message || 'verification crashed',
       tiers,
