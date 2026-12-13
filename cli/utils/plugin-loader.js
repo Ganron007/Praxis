@@ -27,7 +27,7 @@
  *     constructor() {
  *       super();
  *       this.name     = 'MyCustomRule';
- *       this.category = 'custom';
+ *       this.category = 'config'; // canonical category (see LEGAL_FINDING_CATEGORIES)
  *     }
  *
  *     async analyze({ rootPath, files }) {
@@ -61,7 +61,7 @@
 import fs from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'url';
-import { BaseAgent, createFinding } from '../agents/base-agent.js';
+import { BaseAgent, createFinding, LEGAL_FINDING_CATEGORIES } from '../agents/base-agent.js';
 
 const PLUGIN_DIR = '.praxis/agents';
 
@@ -125,8 +125,10 @@ export async function loadPlugins(rootPath, options = {}) {
       if (!instance.name) {
         instance.name = path.basename(filePath, '.js');
       }
-      if (!instance.category) {
-        instance.category = 'custom';
+      if (!instance.category || !LEGAL_FINDING_CATEGORIES.includes(instance.category)) {
+        // 'custom' is not a legal finding category — createFinding/scoring
+        // reject unknown categories. Default plugins to the config bucket.
+        instance.category = 'config';
       }
 
       plugins.push(instance);
@@ -224,7 +226,12 @@ if (globalThis.__praxisAgentFramework) {
   try {
     ({ BaseAgent, createFinding } = await import('praxis-sec'));
   } catch {
-    ({ BaseAgent, createFinding } = await import('praxis-sec/cli/index.js'));
+    try {
+      ({ BaseAgent, createFinding } = await import('praxis-sec/cli/index.js'));
+    } catch {
+      // Local install layout: <project>/node_modules/praxis-sec
+      ({ BaseAgent, createFinding } = await import('../../node_modules/praxis-sec/cli/index.js'));
+    }
   }
 }
 
@@ -232,7 +239,7 @@ export default class ${className} extends BaseAgent {
   constructor() {
     super();
     this.name     = '${className}';
-    this.category = 'custom'; // or: secrets | injection | auth | config | api | llm
+    this.category = 'config'; // canonical: secrets | injection | auth | config | api | llm | deps | supply-chain
   }
 
   async analyze({ rootPath, files = [], recon, options }) {

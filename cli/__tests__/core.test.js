@@ -1013,3 +1013,17 @@ describe('cli/agents/policy-engine', async () => {
   });
 });
 
+describe('programmatic entrypoint (cli/index.js)', async () => {
+  it('imports cleanly and exports patterns, all 28 agents, VerifierAgent and DeepAnalyzer', async () => {
+    const m = await import('../index.js');
+    assert.ok(Array.isArray(m.SECRET_PATTERNS) && m.SECRET_PATTERNS.length > 0);
+    assert.equal(typeof m.getLightweightCodePatterns, 'function');
+    assert.equal(m.SECURITY_PATTERNS, undefined, 'dead SECURITY_PATTERNS re-export must be gone');
+    const agents = ['InjectionTester', 'AuthBypassAgent', 'SSRFProber', 'SupplyChainAudit', 'ConfigAuditor', 'LLMIntegrationScanner', 'MobileScanner', 'GitHistoryScanner', 'CICDScanner', 'APIFuzzer', 'SupabaseRLSAgent', 'MCPSecurityAgent', 'AgenticSecurityAgent', 'RAGSecurityAgent', 'PIIComplianceAgent', 'VibeCodingAgent', 'ExceptionHandlerAgent', 'AgentConfigScanner', 'MemoryPoisoningAgent', 'ManagedAgentScanner', 'HermesSecurityAgent', 'AgentAttestationAgent', 'AgenticSupplyChainAgent', 'ModelFileScanner', 'PromptInjectionProber', 'AgentTelemetryAgent', 'EndpointAgentAbuseAgent', 'AiInfraInventoryAgent'];
+    assert.equal(agents.length, 28);
+    for (const name of agents) assert.equal(typeof m[name], 'function', `${name} must be exported`);
+    assert.equal(typeof m.VerifierAgent, 'function');
+    assert.equal(typeof m.DeepAnalyzer, 'function');
+  });
+});
+

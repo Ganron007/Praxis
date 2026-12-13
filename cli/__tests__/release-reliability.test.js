@@ -621,6 +621,28 @@ describe('scanner discovery boundary', () => {
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 
+  it('scaffolded and rule-imported plugins produce valid findings with legal categories', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-plugin-e2e-'));
+    try {
+      const { scaffoldPlugin } = await import('../utils/plugin-loader.js');
+      const { renderPlugin } = await import('../utils/rule-import.js');
+      const { LEGAL_FINDING_CATEGORIES } = await import('../agents/base-agent.js');
+      scaffoldPlugin(root, 'EvalCheck');
+      const portable = renderPlugin([{ id: 'QA_PORTABLE', title: 'QA portable', jsPattern: 'QA_PORTABLE_MARKER', jsFlags: 'g', severity: 'high', description: 'd', fix: 'f', cwe: null, owasp: null }]);
+      fs.writeFileSync(path.join(root, '.praxis/agents/portable.js'), portable);
+      const fixture = path.join(root, 'fixture.js');
+      fs.writeFileSync(fixture, 'const x = eval(userInput);\nconst m = "QA_PORTABLE_MARKER";\n');
+      const plugins = await loadPlugins(root, { quiet: true, trustPlugins: true });
+      assert.equal(plugins.length, 2, `expected 2 plugins, got ${plugins.length}`);
+      for (const p of plugins) assert.ok(LEGAL_FINDING_CATEGORIES.includes(p.category), `${p.name} category ${p.category} must be legal`);
+      const all = [];
+      for (const p of plugins) all.push(...await p.analyze({ rootPath: root, files: [fixture], recon: {}, options: {} }));
+      assert.ok(all.some(f => f.rule === 'QA_PORTABLE'), 'portable rule must fire');
+      assert.ok(all.some(f => /EVALCHECK/.test(f.rule)), 'scaffold eval rule must fire');
+      for (const f of all) assert.ok(LEGAL_FINDING_CATEGORIES.includes(f.category), `finding ${f.rule} category ${f.category} must be legal`);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
   it('bounds nested and expanding globs before invoking braces, including ignore patterns', () => {
     validateGlobPatterns(['**/*.{js,ts}', '**/{src,test}/**', '**/{1..20}.js']);
     for (const pattern of ['{'.repeat(2000) + 'a,b' + '}'.repeat(2000), '{a,b}'.repeat(20), '{1..1000000000}', '{1..4..0}']) {

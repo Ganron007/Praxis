@@ -250,7 +250,8 @@ export function renderPlugin(accepted, { name = 'PortableRules' } = {}) {
   const rulesSource = accepted.map(r =>
     `  { rule: ${q(r.id)}, title: ${q(r.title)}, regex: new RegExp(${q(r.jsPattern)}, ${q(r.jsFlags)}),` +
     ` severity: ${q(r.severity)}, description: ${q(r.description)}, fix: ${q(r.fix)},` +
-    ` cwe: ${q(r.cwe)}, owasp: ${q(r.owasp)} }`
+    // null (not "") for absent tags: validateRuleRecord rejects "" cwe/owasp.
+    ` cwe: ${r.cwe ? q(r.cwe) : 'null'}, owasp: ${r.owasp ? q(r.owasp) : 'null'} }`
   ).join(',\n');
 
   return `/**
@@ -271,9 +272,13 @@ if (globalThis.__praxisAgentFramework) {
   ({ BaseAgent, createFinding } = globalThis.__praxisAgentFramework);
 } else {
   try {
-    ({ BaseAgent, createFinding } = await import('${packageRoot}')); // praxis-ignore AGENT_ESCALATED_PERMISSIONS — generated plugin importing the Praxis framework; same lines as plugin-loader.js
+    ({ BaseAgent, createFinding } = await import('${packageRoot}')); // praxis-ignore AGENT_ESCALATED_PERMISSIONS - generated plugin importing the Praxis framework; same lines as plugin-loader.js
   } catch {
-    ({ BaseAgent, createFinding } = await import('${packageRoot}/cli/index.js')); // praxis-ignore AGENT_ESCALATED_PERMISSIONS — generated plugin importing the Praxis framework; same lines as plugin-loader.js
+    try {
+      ({ BaseAgent, createFinding } = await import('${packageRoot}/cli/index.js')); // praxis-ignore AGENT_ESCALATED_PERMISSIONS - generated plugin importing the Praxis framework; same lines as plugin-loader.js
+    } catch {
+      ({ BaseAgent, createFinding } = await import('../../node_modules/${packageRoot}/cli/index.js'));
+    }
   }
 }
 
@@ -283,8 +288,8 @@ ${rulesSource}
 
 export default class ${className} extends BaseAgent {
   constructor() {
-    super('${className}', 'Portable rules imported from a Praxis rule bundle', 'custom');
-    this.category = 'custom';
+    super('${className}', 'Portable rules imported from a Praxis rule bundle', 'config');
+    this.category = 'config';
   }
 
   async analyze({ files = [] }) {
