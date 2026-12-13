@@ -335,6 +335,13 @@ describe('scan standard format handling (final-QA)', () => {
   });
 });
 
+describe('scan human output paths (final-QA)', () => {
+  it('relativizes cached paths via displayPath, not path.relative', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'cli', 'commands', 'scan.js'), 'utf8');
+    assert.ok(!src.includes('path.relative(rootPath, file)'), 'cached relative paths must go through displayPath');
+  });
+});
+
 describe('scan ai path normalization + classification error (final-QA)', () => {
   it('records classificationError and only counts successful evaluations', () => {
     const src = fs.readFileSync(path.join(ROOT, 'cli', 'commands', 'red-team.js'), 'utf8');

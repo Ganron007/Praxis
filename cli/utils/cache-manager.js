@@ -20,7 +20,7 @@ import path from 'path';
 import { displayPath } from '../core/paths.js';
 import crypto from 'crypto';
 import { toolVersion } from '../core/version.js';
-import { redactFinding } from '../core/output/redact.js';
+import { redactFinding, isSecretFinding, redactSecret } from '../core/output/redact.js';
 
 // The cache is keyed on the tool version, so a stale one would silently reuse stale
 // findings. It comes from the single source in `cli/core/version.js`, which reports
@@ -303,7 +303,12 @@ export class CacheManager {
     // sourceTag partitions verdicts by producing model: without it, a verdict
     // from one model (e.g. a hosted gateway) is silently reused for another
     // (e.g. a local 1B model) for the full 7-day TTL (final-QA defect).
-    const data = `${sourceTag}|${finding.file}:${finding.line}:${finding.rule}:${finding.matched || ''}`;
+    // Canonicalize `matched`: cached findings carry the REDACTED form (save
+    // path applies redactFinding), so hashing raw matched missed every warm
+    // run for secret findings. Redacted form is stable across both shapes.
+    const rawMatched = finding.matched ? String(finding.matched) : '';
+    const matchedPart = !rawMatched ? '' : (isSecretFinding(finding) ? redactSecret(rawMatched) : rawMatched.slice(0, 160));
+    const data = `${sourceTag}|${finding.file}:${finding.line}:${finding.rule}:${matchedPart}`;
     return crypto.createHash('sha256').update(data).digest('hex').slice(0, 16);
   }
 

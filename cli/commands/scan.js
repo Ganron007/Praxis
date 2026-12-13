@@ -356,7 +356,7 @@ function outputPretty(results, filesScanned, rootPath) {
       console.log(chalk.red('  ' + '─'.repeat(58)));
 
       for (const { file, findings } of secretResults) {
-        const relPath = path.relative(rootPath, file);
+        const relPath = displayPath(file, rootPath);
         for (const f of findings) {
           output.finding(relPath, f.line, f.patternName, f.severity, f.matched, f.description, f.confidence);
         }
@@ -370,7 +370,7 @@ function outputPretty(results, filesScanned, rootPath) {
       console.log(chalk.yellow('  ' + '─'.repeat(58)));
 
       for (const { file, findings } of vulnResults) {
-        const relPath = path.relative(rootPath, file);
+        const relPath = displayPath(file, rootPath);
         for (const f of findings) {
           output.vulnerabilityFinding(relPath, f.line, f.patternName, f.severity, f.matched, f.description);
         }

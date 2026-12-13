@@ -465,6 +465,9 @@ describe('CacheManager', async () => {
       const key = cache.getLLMCacheKey(finding);
       assert.equal(cache.getLLMCacheKey(finding, 'OpenAI:gpt-x'), cache.getLLMCacheKey(finding, 'OpenAI:gpt-x'), 'same model tag must produce the same key');
       assert.notEqual(cache.getLLMCacheKey(finding, 'OpenAI:gpt-x'), cache.getLLMCacheKey(finding, 'Ollama:llama3.2:1b'), 'different models must not share verdict cache entries (final-QA)');
+      const rawSecretFinding = { file: '/a.js', line: 1, rule: 'OpenAI API Key', category: 'secrets', matched: 'sk-qa9f8e7d6c5b4a39281706f5e4d3c2b1a' };
+      const cachedForm = { ...rawSecretFinding, matched: 'sk-***' };
+      assert.equal(cache.getLLMCacheKey(rawSecretFinding, 'Ollama:llama3.2:1b'), cache.getLLMCacheKey(cachedForm, 'Ollama:llama3.2:1b'), 'warm-cache secret findings must hit despite redacted matched (v2.0.1)');
 
       cache.saveLLMClassifications({
         [key]: { classification: 'true_positive', reason: 'test', fix: 'fix it', cachedAt: new Date().toISOString() },
