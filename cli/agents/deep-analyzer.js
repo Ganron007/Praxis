@@ -256,7 +256,7 @@ export class DeepAnalyzer {
     if (options.local) {
       const provider = createProvider('gemma4', null, {
         model:   options.model,
-        baseUrl: options.ollamaUrl,
+        baseUrl: options.baseUrl || options.ollamaUrl,
       });
       return new DeepAnalyzer({ ...options, provider });
     }

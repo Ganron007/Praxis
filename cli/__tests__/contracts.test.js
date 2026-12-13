@@ -1009,7 +1009,7 @@ describe('uniform suppression & protected reads (DES-08)', async () => {
 // =============================================================================
 
 describe('LLM provider contract (DES-04)', async () => {
-  const { createProvider } = await import('../providers/llm-provider.js');
+  const { createProvider, autoDetectProvider } = await import('../providers/llm-provider.js');
   const realFetch = globalThis.fetch;
   let calls = [];
 
@@ -1038,6 +1038,33 @@ describe('LLM provider contract (DES-04)', async () => {
     const structured = await provider.completeStructured('sys', 'user', { type: 'object', properties: { results: { type: 'array' } } }, { toolName: 'triage_findings' });
     assert.deepEqual(structured, { results: [1, 2] });
     assert.equal(sentBody().tools[0].name, 'triage_findings');
+  });
+
+  it('ollama: configured context window is sent as num_ctx', async () => {
+    const provider = createProvider('ollama', null, { model: 'llama3.2:1b', baseUrl: 'http://127.0.0.1:9/api/chat', contextWindow: 8192 });
+    mockFetch(() => jsonRes({ message: { content: 'ok' } }));
+    assert.equal(await provider.complete('sys', 'user'), 'ok');
+    assert.equal(sentBody().options?.num_ctx, 8192);
+  });
+
+  it('openai-compatible: empty length finish retries once with expanded max_tokens', async () => {
+    const provider = createProvider('deepseek', 'test-key');
+    let n = 0;
+    mockFetch(() => {
+      n++;
+      return jsonRes(n === 1
+        ? { choices: [{ message: { content: '' }, finish_reason: 'length' }] }
+        : { choices: [{ message: { content: 'recovered' }, finish_reason: 'stop' }] });
+    });
+    assert.equal(await provider.complete('sys', 'user', { maxTokens: 1024 }), 'recovered');
+    assert.equal(calls.length, 2);
+    assert.ok(sentBody(1).max_tokens > sentBody(0).max_tokens, 'retry must expand max_tokens');
+  });
+
+  it('autoDetectProvider honors --local over env keys', () => {
+    const p = autoDetectProvider('.', { local: true, baseUrl: 'http://127.0.0.1:9/api/chat', model: 'llama3.2:1b' });
+    assert.equal(p.name, 'Ollama');
+    assert.equal(p.baseUrl, 'http://127.0.0.1:9/api/chat');
   });
 
   it('openai: jsonMode sets response_format; structured falls back to parsed JSON with required-key validation', async () => {

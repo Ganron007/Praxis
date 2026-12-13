@@ -470,6 +470,7 @@ class OllamaProvider extends BaseLLMProvider {
     super('Ollama', null, options);
     this.model = options.model || 'gemma4:e4b';
     this.baseUrl = options.baseUrl || 'http://localhost:11434/api/chat';
+    this.contextWindow = options.contextWindow || options.numCtx || options.num_ctx || null;
   }
 
   async complete(systemPrompt, userPrompt, options = {}) {
@@ -482,6 +483,8 @@ class OllamaProvider extends BaseLLMProvider {
       stream: false,
     };
     if (options.jsonMode) body.format = 'json';
+    const numCtx = options.numCtx ?? options.num_ctx ?? this.contextWindow;
+    if (numCtx) body.options = { num_ctx: Number(numCtx) };
     const response = await fetch(this.baseUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -632,27 +635,42 @@ class OpenAICompatibleProvider extends OpenAIProvider {
       body.max_tokens = options.maxTokens || 16384;
     }
 
-    const response = await fetch(this.baseUrl, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${this.apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(options.timeoutMs ?? 60_000),
-    });
+    const send = async (maxTokens) => {
+      const response = await fetch(this.baseUrl, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${this.apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ ...body, max_tokens: maxTokens }),
+        signal: AbortSignal.timeout(options.timeoutMs ?? 60_000),
+      });
 
-    if (!response.ok) {
-      const errBody = await response.text().catch(() => '');
-      throw new Error(`${this.name} API error: HTTP ${response.status} ${errBody.slice(0, 200)}`);
+      if (!response.ok) {
+        const errBody = await response.text().catch(() => '');
+        throw new Error(`${this.name} API error: HTTP ${response.status} ${errBody.slice(0, 200)}`);
+      }
+      return response.json();
+    };
+
+    const extract = (data) => {
+      const msg = data.choices?.[0]?.message;
+      // Kimi K2.6 thinking mode: actual answer in `content`; `reasoning_content` is internal thinking only
+      // With jsonMode, rely only on content (json_object format guarantees it); otherwise fall back to reasoning
+      if (options.jsonMode) return msg?.content || '';
+      return msg?.content || msg?.reasoning_content || '';
+    };
+
+    const data = await send(body.max_tokens);
+    let content = extract(data);
+    // Mirror OpenAIProvider: reasoning models can finish_reason==='length'
+    // with empty visible content; retry once with expanded headroom.
+    const choice = data.choices?.[0];
+    if (!content.trim() && choice?.finish_reason === 'length' && body.max_tokens < 16384) {
+      const expanded = Math.min(Math.max(body.max_tokens * 3, 8192), 16384);
+      content = extract(await send(expanded));
     }
-
-    const data = await response.json();
-    const msg = data.choices?.[0]?.message;
-    // Kimi K2.6 thinking mode: actual answer in `content`; `reasoning_content` is internal thinking only
-    // With jsonMode, rely only on content (json_object format guarantees it); otherwise fall back to reasoning
-    if (options.jsonMode) return msg?.content || '';
-    return msg?.content || msg?.reasoning_content || '';
+    return content;
   }
 
   /**
@@ -805,6 +823,16 @@ export function autoDetectProvider(rootPath, options = {}) {
   if (opts.provider) {
     const apiKey = resolveApiKey(opts.provider, rootPath);
     return createProvider(opts.provider, apiKey, {
+      model:      opts.model,
+      baseUrl:    opts.baseUrl,
+      think:      opts.think,
+      thinkLevel: opts.thinkLevel,
+    });
+  }
+
+  // --local: local Ollama regardless of env keys (explicit --provider above wins)
+  if (opts.local) {
+    return createProvider('ollama', null, {
       model:      opts.model,
       baseUrl:    opts.baseUrl,
       think:      opts.think,

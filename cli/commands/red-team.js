@@ -208,6 +208,7 @@ export async function redTeamCommand(targetPath = '.', options = {}) {
       provider: options.provider,
       baseUrl:  options.baseUrl,
       model:    options.model,
+      local:    options.local,
     });
     if (provider) {
       aiStats.mode = 'llm';

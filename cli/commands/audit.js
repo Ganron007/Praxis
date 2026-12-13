@@ -512,6 +512,7 @@ export async function auditCommand(targetPath = '.', options = {}) {
       provider:   options.provider,
       baseUrl:    options.baseUrl,
       model:      options.model,
+      local:      options.local,
       think:      options.think || false,
     });
     if (provider && options.review) {
