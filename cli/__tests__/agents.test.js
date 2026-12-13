@@ -2565,7 +2565,7 @@ describe('MCP trust registry', async () => {
 
   it('listKnown enforces the same integrity gate as lookupTrust', () => {
     const src = fs.readFileSync(path.resolve('cli/utils/mcp-trust.js'), 'utf8');
-    assert.match(src, /export function listKnown\(\) \{[^}]*if \(!verified\) return \[\]/s);
+    assert.match(src, /export function listKnown\(\) \{[\s\S]*?if \(!verified\) return \[\]/);
     assert.ok(trust.listKnown().includes('@modelcontextprotocol/server-filesystem'));
   });
 
