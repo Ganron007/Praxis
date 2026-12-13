@@ -115,7 +115,7 @@ no assurance for that part of the project.
 
 | Flag | Description |
 | --- | --- |
-| `--json` | Output results as JSON |
+| `--json` | Output clean JSON on stdout (redacted) |
 | `--sarif` | Output as SARIF 2.1.0 |
 | `--csv` | Output as CSV |
 | `--md` | Output as Markdown |
@@ -131,7 +131,6 @@ no assurance for that part of the project.
 | `--compare` | Detailed comparison with last scan |
 | `--timeout <ms>` | Per-agent timeout in ms (default 30000) |
 | `--no-deps` | Skip dependency audit |
-| `--json` | Output clean JSON on stdout (redacted) |
 | `--no-ai` | Skip AI classification |
 | `--no-cache` | Force full rescan |
 | `--baseline` | Only show findings not in the baseline |
@@ -182,7 +181,7 @@ Supports remote cloning flags (`-b/--branch`, `--depth`, `--git-token`, `--git-h
 
 ### `scan secrets [path]`
 
-Fast pattern-based secret scan only (no agents).
+Fast pattern-based scan: secrets + lightweight code rules (no full agent pool).
 
 | Flag | Description |
 | --- | --- |
@@ -232,7 +231,6 @@ Credential health check: `.env` coverage, source cross-ref, git history.
 | `--out-dir <dir>` | Directory for saved HTML/SBOM reports |
 | `--results-dir <dir>` | Override external results root |
 | `--no-deps` | Skip dependency audit |
-| `--json` | Output clean JSON on stdout (redacted) |
 | `--no-ai` | Skip AI classification |
 | `--ai-limit <n>` | Max findings sent to AI classification, severity-prioritized (default: 100) |
 | `--keep-ai-fp` | Keep findings marked FALSE_POSITIVE by AI in scored output |
@@ -273,7 +271,6 @@ CI/CD pipeline mode: scan, score, exit 1 on failure.
 | `--json` | JSON output |
 | `--deep` | Enable LLM deep analysis (requires an API key) |
 | `--no-deps` | Skip dependency audit |
-| `--json` | Output clean JSON on stdout (redacted) |
 | `--baseline` | Only check new findings |
 | `--github-pr` | Post findings as a GitHub PR comment |
 | `--strict-intel` | Fail if threat-intel feed is stale |
@@ -291,7 +288,7 @@ Interactive LLM-guided: scan → plan → diff → ask → apply → **verificat
 
 The verification ladder (all 4 gates are executable oracles, never model judgment):
 
-0. **AST syntax pre-check** — ensures the patched file still parses cleanly (custom JS/TS AST / Python CST)
+0. **AST syntax pre-check** — ensures the patched file still parses cleanly (strict Acorn parse for JS/TS with no tokenizer fallback; AST check for Python)
 1. **Build/lint** — the project's own build or lint command must still pass (npm/cargo/go/make detected automatically)
 2. **Test suite** — the project's test command must still pass
 3. **Re-scan** — the original findings must be gone from the fixed file
@@ -304,6 +301,7 @@ On failure, the failing tier's evidence is fed into a retry plan; if the final a
 | `--severity <level>` | Minimum severity to fix (default `low`) |
 | `--provider <name>` | LLM provider |
 | `--model <model>` | Specific model name |
+| `--base-url <url>` | Custom base URL for the LLM provider (e.g. local Ollama endpoint) |
 | `--think` | Enable extended thinking |
 | `--allow-dirty` | Allow running with uncommitted changes |
 | `--branch [name]` | Create a branch and commit one fix per file |
@@ -361,6 +359,7 @@ Generate a `.env.example` with placeholder values from found secrets.
 | Flag | Description |
 | --- | --- |
 | `--dry-run` | Preview without writing |
+| `--force` | Overwrite existing `.env.example` |
 
 ---
 
@@ -440,7 +439,7 @@ Both run as post-processors on every full scan — no flags needed.
 
 ### `intel update`
 
-Refresh OSV, GHSA, KEV, EPSS, NVD, Gitleaks (+optional paid sources).
+Refresh OSV, GHSA, KEV, EPSS, NVD, Gitleaks, ThreatPack (+optional paid sources).
 
 | Flag | Description |
 | --- | --- |
@@ -854,7 +853,7 @@ Praxis incorporates a pure-ESM scope and dataflow engine (`cli/core/ast/`): Acor
 - **JS/TS Parsing**: Acorn (with the TypeScript plugin) extracts functions, classes, variables, imports, try/catch blocks, and call expressions; the adapter in `parser.js` converts ESTree into the same node shapes the custom parser produced, so scope/taint analysis is parser-agnostic.
 - **Python Parsing**: Indentation-aware tokenizer and declaration scanner (`parser.js`) tracking functions, classes, assignments, and calls without requiring a Python runtime.
 - **Lexical Scope Resolution (`scope-tree.js`)**: Tracks variable declarations, parameter bindings, enclosing function contexts, and variable mutability across parsed function bodies.
-- **Intra-File Source-to-Sink Taint Tracking (`taint-tracker.js`)**: Matches untrusted user-input sources (`req.body`, `req.query`, `process.env`, `input()`, `request.args`), sanitizer calls, and static literals within enclosing function scopes to adjust finding confidence.
+- **Source-to-Sink Taint Tracking (`taint-tracker.js`)**: Intra-file matching of untrusted user-input sources (`req.body`, `req.query`, `process.env`, `input()`, `request.args`), sanitizer calls, and static literals within enclosing function scopes, plus cross-file and MCP tool-handler flows, to adjust finding confidence.
 - **AI Guardrail Detection (`guardrail-detector.js`)**: Identifies nearby input/output defense wrappers (NeMo Guardrails, Llama Guard, Outlines, Instructor, LangChain moderation chains, Zod/Pydantic schemas, DOMPurify/sanitize-html) within the finding's local window.
 - **Tier 0 Syntax Verification**: Integrates with the LLM remediation ladder (`praxis fix`) to reject syntactically unparseable edits before running heavier test suites.
 
@@ -1019,7 +1018,7 @@ The output formatter registry lives in `cli/core/output/`. Built-in formats:
 | --- | --- | --- |
 | `json` | `--json` | Registry formatter (`cli/core/output/json.js`) emits `schemaVersion: 3` + redacted findings; `scan full` JSON exposes `findings[]`, `standardsSummary`, `compliance`, `agenticSummary`, and `fingerprint` |
 | `sarif` | `--sarif` (`--sarif <file>` on `scan ci`) | SARIF 2.1.0 with **`security-severity`** (critical 9.5 / high 7.5 / medium 5.0 / low 2.5); `scan ci --sarif <file>` writes to `<file>`, other scan commands write SARIF to stdout |
-| `compliance` | `--format compliance` (or `scan standard --format compliance`) | Compliance summary table/JSON across mapped frameworks |
+| `compliance` | `--format compliance` (or `scan standard --format compliance`) | GRC compliance audit text report (scoped to OWASP LLM Top 10 + NIST AI 600-1; other frameworks via `scan standard` / Web UI Standards matrix) |
 | `html` | `--html [file]` | **Professional assessment report** — tabbed single-file report: Overview (KPIs, severity distribution, category breakdown, discovered attack surface, OWASP ASI agentic-risk coverage, score trend), **Agent Coverage**, Findings & AST Dataflow (per-finding rule IDs, severity filter, search, evidence + dataflow panels, LLM verdicts), Standards Matrix, Agent BOM (ABOM), Remediation Plan + **Remediation Ledger** |
 | `pdf` | `--pdf [file]` | Print-rendered PDF (requires Chrome/Chromium) |
 | `csv` | `--csv` | Tabular |
@@ -1107,8 +1106,8 @@ jobs:
           always-fail-on: 'critical'
 ```
 
-Use a release tag or commit for reproducibility; `v2` is the floating 2.x release-line tag (`v1` remains pinned at 1.6.0)
-tag. Inside this repository, `uses: ./` runs the checked-out source.
+Use a release tag or commit for reproducibility; `v2` is the floating 2.x release-line tag (`v1` remains pinned at 1.6.0).
+Inside this repository, `uses: ./` runs the checked-out source.
 
 Outputs: `score`, `grade`, `findings`, `secrets`, `vulns`, `cves`,
 `sarif-file`, and `report-url`. See [action.yml](../action.yml) for all inputs.
