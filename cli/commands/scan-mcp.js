@@ -345,6 +345,12 @@ export async function scanMcpCommand(target, options = {}) {
     ...(liveTest ? { liveTest: sanitizeLiveTestForReport(liveTest) } : {}),
   };
 
+  // Critical findings must fail the process in EVERY output mode — the
+  // --json branch previously returned before the exit-code check (final-QA).
+  if (getSummary(findings).critical > 0) {
+    process.exitCode = 1;
+  }
+
   if (options.json) {
     if (!options.quiet) console.log(JSON.stringify(report, null, 2));
     return report;
@@ -352,10 +358,6 @@ export async function scanMcpCommand(target, options = {}) {
 
   if (liveTest) printLiveTest(liveTest);
   printFindings(findings, serverName, tools.length);
-
-  if (getSummary(findings).critical > 0) {
-    process.exitCode = 1;
-  }
 }
 
 // =============================================================================
@@ -583,7 +585,20 @@ async function probeStdioMcpServer(cmdSpec, envOverrides) {
     ? { ...process.env, ...envOverrides }
     : process.env;
 
-  const proc = spawn(cmd, args, {
+  // Windows: bare npx/npm resolve to .cmd shims, which spawn() refuses
+  // without a shell (EINVAL). Resolve them to their node entry scripts and
+  // spawn node directly — no shell interpolation of manifest-controlled args.
+  let spawnCmd = cmd;
+  let spawnArgs = args;
+  if (process.platform === 'win32' && ['npx', 'npm'].includes(String(cmd).toLowerCase())) {
+    const cliScript = path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', cmd.toLowerCase() === 'npx' ? 'npx-cli.js' : 'npm-cli.js');
+    if (fs.existsSync(cliScript)) {
+      spawnCmd = process.execPath;
+      spawnArgs = [cliScript, ...args];
+    }
+  }
+
+  const proc = spawn(spawnCmd, spawnArgs, {
     shell: false,
     env: childEnv,
     stdio: ['pipe', 'pipe', 'pipe'],

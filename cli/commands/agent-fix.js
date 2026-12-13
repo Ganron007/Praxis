@@ -1246,7 +1246,7 @@ async function promptDecision(plan, root) {
 }
 
 async function editPlanInEditor(plan, root) {
-  const editor = process.env.EDITOR || process.env.VISUAL || 'vi';
+  const editor = process.env.EDITOR || process.env.VISUAL || (process.platform === 'win32' ? 'notepad' : 'vi');
   const tmpFile = path.join(root, '.praxis', `plan-edit-${Date.now()}.json`);
   fs.mkdirSync(path.dirname(tmpFile), { recursive: true });
   // Strip _resolvedFind annotations before showing — they're internal
@@ -1254,8 +1254,11 @@ async function editPlanInEditor(plan, root) {
   fs.writeFileSync(tmpFile, JSON.stringify(exportable, null, 2), 'utf8');
 
   try {
-    const [editorCmd, ...editorArgs] = editor.trim().split(/\s+/);
-    execFileSync(editorCmd, [...editorArgs, tmpFile], { stdio: 'inherit' });
+    // Tokenize honoring double quotes so $EDITOR='"C:\Program Files\...\code.cmd" --wait' works.
+    const parts = editor.trim().match(/"[^"]+"|\S+/g) || [];
+    const [rawCmd, ...editorArgs] = parts;
+    const editorCmd = rawCmd.replace(/^"|"$/g, '');
+    execFileSync(editorCmd, [...editorArgs.map(a => a.replace(/^"|"$/g, '')), tmpFile], { stdio: 'inherit', shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(editorCmd) });
     const updated = JSON.parse(fs.readFileSync(tmpFile, 'utf8'));
     fs.unlinkSync(tmpFile);
     return updated;

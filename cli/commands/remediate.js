@@ -641,7 +641,18 @@ async function remediateCommandInner(targetPath = '.', options = {}) {
   spinner.stop();
 
   if (scanResults.length === 0) {
-    output.success('No secrets found — nothing to remediate!');
+    output.success('No secrets found - nothing to remediate!');
+    if (options.all) {
+      const autoFixResults = await autoFixAgentFindings(absolutePath, options);
+      if (autoFixResults.length > 0) {
+        console.log();
+        output.success(`Auto-fixed ${autoFixResults.length} additional issue(s):`);
+        for (const r of autoFixResults) console.log(chalk.gray(`    ✓ ${r}`));
+        if (options.stage) {
+          stageFiles(autoFixResults.map(r => r.split(' — ')[0]).filter(f => fs.existsSync(path.resolve(absolutePath, f))), absolutePath);
+        }
+      }
+    }
     console.log(chalk.gray('\n  Run praxis scan . to double-check.'));
     return;
   }
@@ -774,7 +785,16 @@ async function remediateCommandInner(targetPath = '.', options = {}) {
           summary: 'fix quick: secrets moved to environment variables',
           files: [{
             path: relPath,
-            edits: item.changes.map(c => ({ find: c.originalLine, replace: c.newLine })),
+            // Chain edits per line: each step's find is the previous step's
+            // cumulative result, so undo can reverse multi-secret lines.
+            edits: (() => {
+              const prevByLine = new Map();
+              return item.changes.map(c => {
+                const find = prevByLine.get(c.lineNum) ?? c.originalLine;
+                prevByLine.set(c.lineNum, c.newLine);
+                return { find, replace: c.newLine };
+              });
+            })(),
           }],
         },
         verified: true,

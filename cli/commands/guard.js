@@ -161,7 +161,34 @@ export async function guardCommand(action, options = {}) {
     return removeHooks(gitDir, cwd);
   }
 
+  if (action === 'status') {
+    return guardStatus(gitDir, cwd);
+  }
+
   return installHook(gitDir, cwd, options);
+}
+
+function guardStatus(gitDir, cwd) {
+  output.header('Praxis Guard Status');
+  const hooksDir = path.join(gitDir, 'hooks');
+  const huskyDir = path.join(cwd, '.husky');
+  let installed = false;
+  for (const hookType of ['pre-push', 'pre-commit']) {
+    for (const [label, hookPath] of [['git', path.join(hooksDir, hookType)], ['husky', path.join(huskyDir, hookType)]]) {
+      if (!fs.existsSync(hookPath)) continue;
+      const content = fs.readFileSync(hookPath, 'utf-8');
+      if (content.includes('praxis')) {
+        installed = true;
+        console.log(chalk.green(`  ✔ ${hookType} (${label}): praxis guard active`));
+      } else {
+        console.log(chalk.gray(`  ○ ${hookType} (${label}): present, no praxis guard`));
+      }
+    }
+  }
+  if (!installed) {
+    console.log(chalk.gray('  No praxis guard hooks installed. Run: praxis project guard install'));
+  }
+  return { installed };
 }
 
 // =============================================================================
