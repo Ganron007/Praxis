@@ -58,7 +58,7 @@ Gated by an explicit operator opt-in, designed so every layer fails closed:
    the existing CSRF/origin guards, a still-current file hash (TOCTOU
    guard), and plan revalidation. The nonce is consumed on use. Applied
    edits go through `applyPlan` and the same `.praxis/fixes.jsonl` ledger
-   as CLI fixes, so `praxis fix undo` reverses web-applied fixes too.
+   as CLI fixes, so `praxis fix undo <projectRoot>` reverses web-applied fixes too.
 4. **Human in the loop.** The diff is rendered in the UI; approval is a
    deliberate click. Without `--enable-fix` the UI renders no fix controls
    and the endpoints return 404.
@@ -87,6 +87,7 @@ cli/core/web/
   projects.js                project registry (pinned, resolved paths)
   jobs.js                    bounded job queue driving Orchestrator
   ui.js                      vanilla HTML/JS single-page UI renderer
+  portfolio.js               cross-project aggregates for the Portfolio heatmap
 ```
 
 Project registry and UI state are stored under `~/.praxis/web` (overridable via `PRAXIS_WEB_HOME`), and scan outputs/histories are written externally via `resolveScanDirs()` (`scan-results/<slug>/`, `PRAXIS_RESULTS_DIR`, or per-project `outputDir`), never inside local target repositories.
@@ -109,6 +110,7 @@ GET    /api/jobs/:id/report          redacted JSON report for a specific job
 POST   /api/jobs/:id/cancel          cancel a queued job
 GET    /api/jobs/:id/events          SSE progress stream
 GET    /api/agents                   built-in agent roster metadata
+GET    /api/portfolio                multi-repo baselines + projects×categories heatmap aggregates
 ```
 
 Job objects expose `scanComplete` / `scanErrorCount` / `intelStale` so partial

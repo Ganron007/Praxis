@@ -226,7 +226,7 @@ Provider dashboard shows spend caps and alerts configured for the project API ke
 **How to check:**
 CI runs the Praxis action (or `praxis scan ci`) on every pull request and fails on threshold breaches.
 
-**Fix:** Add the Praxis GitHub Action (`Ganron007/Praxis@v1`) or a `praxis scan ci .` step to your pipeline.
+**Fix:** Add the Praxis GitHub Action (`Ganron007/Praxis@v2`) or a `praxis scan ci .` step to your pipeline.
 
 ---
 

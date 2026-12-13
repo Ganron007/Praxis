@@ -2696,7 +2696,7 @@ async function applyFixPreview() {
   try {
     const res = await api('POST', '/api/projects/' + projectId + '/fix', { nonce: pendingFixNonce });
     closeFixModal();
-    toast('Fix applied to ' + res.file + ' — ledgered in .praxis/fixes.jsonl (undo via CLI: praxis fix undo). Re-run the scan to refresh findings.', 'success');
+    toast('Fix applied to ' + res.file + ' — ledgered in .praxis/fixes.jsonl (undo via CLI: praxis fix undo <projectRoot>). Re-run the scan to refresh findings.', 'success');
     refreshAll();
   } catch (err) {
     closeFixModal();
