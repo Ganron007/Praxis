@@ -221,7 +221,7 @@ ${codeBundle}`;
       // LLMs return free-form severities ("SEVERE", "warning", ...).
       // createFinding throws on unknown values, which would abort the whole
       // swarm mapping — normalize/clamp instead.
-      let severity = String(r.severity || '').trim().toLowerCase();
+      let severity = String(r.severity || '').trim().toLowerCase().replace(/[^a-z]/g, '');
       if (!SEVERITIES.includes(severity)) {
         severity = { severe: 'critical', error: 'high', moderate: 'medium', warning: 'medium', minor: 'low', note: 'info' }[severity] || 'medium';
       }
