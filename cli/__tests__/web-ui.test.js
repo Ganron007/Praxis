@@ -46,7 +46,7 @@ after(() => {
 
 const { resolveProject, addProject, getProject, listProjects, removeProject, MAX_PROJECTS } =
   await import('../core/web/projects.js');
-const { resolveBind, isLoopback, createServer } = await import('../core/web/server.js');
+const { resolveBind, isLoopback, isStrictLoopback, createServer } = await import('../core/web/server.js');
 const { JobQueue } = await import('../core/web/jobs.js');
 
 // =============================================================================
@@ -87,6 +87,20 @@ describe('web — bind guard (T4)', () => {
     const r = resolveBind('0.0.0.0', { allowRemote: true, token: 'a'.repeat(32) });
     assert.equal(r.ok, true);
     assert.equal(r.remote, true);
+  });
+
+  it('binds localhost as normalized loopback without token (enable-fix compatible)', () => {
+    const r = resolveBind('localhost', {});
+    assert.equal(r.ok, true);
+    assert.equal(r.host, '127.0.0.1');
+    assert.equal(r.remote, false);
+    assert.equal(isStrictLoopback('localhost'), true);
+  });
+
+  it('keeps strict loopback refusal for non-loopback enable-fix binds', () => {
+    assert.equal(isStrictLoopback('0.0.0.0'), false);
+    assert.equal(isStrictLoopback('192.168.1.5'), false);
+    assert.equal(isStrictLoopback('::'), false);
   });
 });
 

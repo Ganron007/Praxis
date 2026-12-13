@@ -52,6 +52,10 @@ export function isStrictLoopback(host) {
 /** Decides the effective bind, refusing an unsafe remote bind (threat T4). */
 export function resolveBind(requestedHost, { allowRemote = false, token = null } = {}) {
   const host = String(requestedHost || '127.0.0.1'); // praxis-ignore SSRF_INTERNAL_IP — loopback default; resolveBind() refuses remote without --allow-remote AND a token
+  // 'localhost' is loopback by intent: normalize to the literal loopback IP
+  // so --host localhost (incl. --enable-fix) binds loopback instead of being
+  // misclassified as a remote bind requiring --allow-remote + token.
+  if (host === 'localhost') return { ok: true, host: '127.0.0.1', remote: false };
   if (isLoopback(host)) return { ok: true, host, remote: false };
 
   if (!allowRemote) {
