@@ -50,7 +50,8 @@ export function lookupTrust(packageName) {
 
 /** All known package names (for typosquat-distance checks). */
 export function listKnown() {
-  const { servers } = load();
+  const { servers, verified } = load();
+  if (!verified) return [];
   return Object.keys(servers);
 }
 

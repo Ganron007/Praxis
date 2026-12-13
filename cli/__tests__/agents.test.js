@@ -2563,6 +2563,12 @@ describe('MCP trust registry', async () => {
     assert.equal(t.trust, 90);
   });
 
+  it('listKnown enforces the same integrity gate as lookupTrust', () => {
+    const src = fs.readFileSync(path.resolve('cli/utils/mcp-trust.js'), 'utf8');
+    assert.match(src, /export function listKnown\(\) \{[^}]*if \(!verified\) return \[\]/s);
+    assert.ok(trust.listKnown().includes('@modelcontextprotocol/server-filesystem'));
+  });
+
   it('returns unknown tier + zero trust for unlisted packages', () => {
     const t = trust.lookupTrust('definitely-not-a-real-mcp-package');
     assert.equal(t.tier, 'unknown');

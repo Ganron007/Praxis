@@ -24,7 +24,9 @@ export function mergeIntel(seedData, results) {
   const fresh = new Set(results.filter(r => r.ok && !r.skipped).map(r => r.name));
   if (fresh.has('kev')) { merged.kevList = []; merged.kevDetails = {}; }
   if (fresh.has('epss')) { merged.epssScores = {}; }
-  if (fresh.has('nvd')) { merged.nvdDetails = {}; }
+  // nvdDetails intentionally NOT reset: mergeNvd unions new details into any
+  // existing ones so --only nvd runs preserve previously enriched CVEs that
+  // are no longer in the checkpoint cache (final-QA).
   if (fresh.has('osv')) merged.osvIndex = {};
   if (fresh.has('ghsa')) merged.ghsaIndex = {};
   if (fresh.has('gitleaks') || fresh.has('gitguardian')) merged.secretRules = [];
@@ -132,7 +134,7 @@ function mergeEpss(merged, payload) {
 }
 
 function mergeNvd(merged, payload) {
-  merged.nvdDetails = payload.details || {};
+  merged.nvdDetails = { ...(merged.nvdDetails || {}), ...(payload.details || {}) };
 }
 
 function mergeGitleaks(merged, payload) {

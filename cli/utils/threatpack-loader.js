@@ -81,7 +81,13 @@ export function loadThreatPackState({ seedPath = THREATPACK_SEED_PATH, feedPath,
   let signatureReason = null;
   let signer = null;
   let signatureOk = false;
-  if (pack && !feedIsOlder) {
+  if (pack && !feedIsOlder && pack.fetchedRemote === false) {
+    // Bundled-seed fallback (remote fetch failed, seed written by the merger):
+    // unsigned by definition, but not a rejected remote overlay — applying it
+    // is a no-op vs the seed and must not warn on every scan.
+    signatureStatus = 'seed';
+    signatureOk = true;
+  } else if (pack && !feedIsOlder) {
     const keys = trustedKeys ?? loadTrustedSigningKeys().keys;
     const verdict = verifyThreatPackSignature(pack, keys);
     signatureStatus = verdict.status;

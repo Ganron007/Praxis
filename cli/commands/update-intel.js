@@ -55,6 +55,9 @@ export async function updateIntelCommand(options = {}) {
         case 'ok':
           console.log(chalk.green(`    ${pad}  OK`));
           break;
+        case 'partial':
+          console.log(chalk.yellow(`    ${pad}  partial`) + chalk.gray(` (${message || 'incomplete'})`));
+          break;
         case 'cached':
           console.log(chalk.gray(`    ${pad}  cached`));
           break;

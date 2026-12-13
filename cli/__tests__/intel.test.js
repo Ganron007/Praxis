@@ -92,6 +92,16 @@ describe('intel merge', async () => {
     knownVulnerableConfigs: [],
   };
 
+  it('preserves existing nvdDetails on --only nvd merges (union, not replace)', () => {
+    const withNvd = { ...seed, nvdDetails: { 'CVE-OLD-1': { id: 'CVE-OLD-1' } } };
+    const merged = mergeIntel(withNvd, [{
+      name: 'nvd', ok: true, fetchedAt: new Date().toISOString(),
+      payload: { details: { 'CVE-NEW-1': { id: 'CVE-NEW-1' } }, fetchedCount: 1, requestedCount: 1, complete: true },
+    }]);
+    assert.ok(merged.nvdDetails['CVE-OLD-1'], 'previously enriched CVE must survive a subset update');
+    assert.ok(merged.nvdDetails['CVE-NEW-1'], 'newly enriched CVE must be present');
+  });
+
   it('bumps version and timestamps the merge', () => {
     const merged = mergeIntel(seed, []);
     assert.equal(merged.version, '1.0.1');
