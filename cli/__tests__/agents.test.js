@@ -2117,11 +2117,13 @@ describe('scan-mcp Hermes patterns', async () => {
     const { dir, file } = makeManifestFile([tool]);
     const output = [];
     const origLog = console.log;
+    const prevExit = process.exitCode;
     console.log = (...args) => output.push(args.join(' '));
     try {
       await scanMcpCommand(file, { json: true });
     } catch { /* may throw on critical */ } finally {
       console.log = origLog;
+      process.exitCode = prevExit;
       cleanup(dir);
     }
     const raw = output.find(l => l.startsWith('{'));

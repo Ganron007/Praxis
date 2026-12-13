@@ -813,11 +813,11 @@ describe('canonical rule schema (CODE-06)', async () => {
     }
   });
 
-  it('portable export remains 405 valid rules with stable ids (DES-06: agent-owned code families, patterns.js secrets only)', async () => {
+  it('portable export remains 441 valid rules with stable ids (DES-06: agent-owned code families, patterns.js secrets only; +CONFIG_PATTERNS in v2.0.1)', async () => {
     const { collectPortableRules } = await import('../utils/rule-registry.js');
     const { rules, errors } = await collectPortableRules();
     assert.equal(errors.length, 0);
-    assert.equal(rules.length, 405);
+    assert.equal(rules.length, 441);
     assert.ok(rules.some(r => r.id === 'AWS_ACCESS_KEY_ID'), 'patterns.js portable id slug changed');
     assert.ok(rules.every(r => r.id && r.title), 'normalized rule missing id/title');
   });
