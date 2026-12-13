@@ -37,7 +37,7 @@ import fs from 'fs';
 import path from 'path';
 import writeFileAtomic from 'write-file-atomic';
 import { displayPath } from '../core/paths.js';
-import { redactFinding, isSecretFinding, redactSecret } from '../core/output/redact.js';
+import { redactFinding, isSecretFinding, maskLineSecrets } from '../core/output/redact.js';
 import { validateDir } from '../core/fs.js';
 import { discoverProjectFiles, scanFileSecrets } from '../core/scanner.js';
 import { buildOrchestrator } from '../agents/index.js';
@@ -182,6 +182,7 @@ const TOOLS = [
         file: { type: 'string', description: 'Path to the file containing the finding' },
         line: { type: 'number', description: 'Line number of the finding' },
         rule: { type: 'string', description: 'Rule name or ID' },
+        category: { type: 'string', description: 'Finding category (optional, e.g. secrets); helps snippet redaction context' },
       },
       required: ['file', 'line', 'rule'],
     },
@@ -567,7 +568,7 @@ function buildFixPreview(filePath, lines, line, rule) {
   };
 }
 
-export async function explainAndFix({ file: filePath, line, rule }) {
+export async function explainAndFix({ file: filePath, line, rule, category }) {
   const abs = path.resolve(filePath);
   if (!fs.existsSync(abs)) {
     return { error: `File does not exist: ${filePath}` };
@@ -590,6 +591,7 @@ export async function explainAndFix({ file: filePath, line, rule }) {
       matched: findingLine,
       code: content,
       scopeTree,
+      category: category || null,
     });
 
     const preview = buildFixPreview(filePath, lines, line, rule);
@@ -604,15 +606,20 @@ export async function explainAndFix({ file: filePath, line, rule }) {
       }
     }
 
+    // Unconditional snippet scrubbing: code windows/diffs embed raw source
+    // lines, which may contain the very secret being explained.
+    const safeCodeWindow = (preview.codeWindow || []).map(e => ({ ...e, text: maskLineSecrets(e.text, null) }));
+    const safeDiff = preview.unifiedDiff ? maskLineSecrets(preview.unifiedDiff, null) : preview.unifiedDiff;
     return {
       file: filePath,
       line,
       rule,
+      category: category || (isSecretFinding({ rule }) ? 'secrets' : null),
       enclosingFunction: encFn ? encFn.name : '(top-level)',
       taintAnalysis: taint,
       fixAvailable: preview.fixAvailable,
-      unifiedDiff: preview.unifiedDiff,
-      codeWindow: preview.codeWindow,
+      unifiedDiff: safeDiff,
+      codeWindow: safeCodeWindow,
       suggestedFix,
       isSanitized: taint.isSanitized,
       isStatic: taint.isStatic,
@@ -630,11 +637,10 @@ export async function explainAndFix({ file: filePath, line, rule }) {
 // uphold the same secret-redaction invariant as CLI reports: raw matched
 // secret values never leave the process. Walks the result; objects carrying
 // a `matched` field go through the central redactFinding, and code-bearing
-// string fields under a secret-rule context get token-level scrubbing.
-const SECRET_TOKEN_RE = /\b(?:sk-[A-Za-z0-9_-]{8,}|AKIA[A-Z0-9]{16}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]+|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b/g;
-
+// string fields under a secret-rule context go through maskLineSecrets
+// (the same line masker the HTML/terminal renderers use).
 function scrubSecretTokens(text) {
-  return String(text).replace(SECRET_TOKEN_RE, (m) => redactSecret(m));
+  return maskLineSecrets(String(text), null);
 }
 
 function redactMcpResult(value, secretCtx = false) {

@@ -154,6 +154,13 @@ describe('Track 2 — Central Redaction, Scanner & History Modules', async () =>
     assert.ok(!symbolLine.includes('preliminary_forensic'), 'long quoted values must be masked');
     const assignLine = maskLineSecrets('db_password = Sup3rSecret!99', null);
     assert.ok(!assignLine.includes('Sup3rSecret'), 'unquoted assignment RHS must be masked');
+    assert.equal(isSecretFinding({ rule: 'AWS Access Key ID' }), true, 'AWS access-key titles must classify as secrets');
+    assert.equal(isSecretFinding({ rule: 'GCP Service Account Key' }), true, 'GCP service-account titles must classify as secrets');
+    const spaced = maskLineSecrets('password: "correct horse battery staple"', null);
+    assert.ok(!spaced.includes('correct horse'), 'space-containing secret must be masked');
+    assert.ok(!spaced.includes('""'), 'quoted assignment masking must not leave doubled trailing quotes');
+    const pem = maskLineSecrets('-----BEGIN RSA PRIVATE KEY-----', null);
+    assert.ok(!pem.includes('BEGIN RSA'), 'PEM private-key header must be redacted');
   });
 
   it('scanner.js discovers files deterministically, honors .praxisignore, and scans secrets safely', async () => {

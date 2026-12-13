@@ -21,6 +21,8 @@ import * as output from '../utils/output.js';
 import { AgentConfigScanner } from '../agents/agent-config-scanner.js';
 import { MCPSecurityAgent } from '../agents/mcp-security-agent.js';
 import { PromptInjectionProber } from '../agents/prompt-injection-prober.js';
+import { redactFinding } from '../core/output/redact.js';
+import { discoverProjectFiles } from '../core/scanner.js';
 import { ThreatIntel } from '../utils/threat-intel.js';
 
 // =============================================================================
@@ -132,7 +134,9 @@ export async function openclawCommand(targetPath = '.', options = {}) {
 async function runJsonMode(absolutePath, options) {
   const configScanner = new AgentConfigScanner();
   const mcpScanner = new MCPSecurityAgent();
-  const context = { rootPath: absolutePath, files: [] };
+  // MCPSecurityAgent consumes context.files directly (no self-discovery);
+  // passing [] silently disabled MCP config checks in JSON mode (final-QA).
+  const context = { rootPath: absolutePath, files: await discoverProjectFiles(absolutePath) };
 
   const [configFindings, mcpFindings] = await Promise.all([
     configScanner.analyze(context),
@@ -140,7 +144,9 @@ async function runJsonMode(absolutePath, options) {
   ]);
 
   const findings = [...configFindings, ...mcpFindings];
-  const normFindings = findings.map(f => ({
+  // JSON mode is machine-consumed like report output: redact matched secret
+  // values centrally so config secrets never leak raw (final-QA audit).
+  const normFindings = findings.map(f => redactFinding({
     ...f,
     file: displayPath(f.file, absolutePath),
   }));

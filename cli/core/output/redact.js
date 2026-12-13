@@ -9,7 +9,7 @@
 
 import path from 'path';
 
-const SECRET_RULE_RE = /secret|api[_-]?key|token|password|credential|(?:openai|anthropic|aws|crypto|private|service|hardcoded)[_-]?key|private[_-]?key/i;
+const SECRET_RULE_RE = /secret|api[\s_-]?key|access[\s_-]?key|token|password|credential|private[\s_-]?key|service[\s_-]?account|(?:aws|gcp|google|github|gitlab)[\s_-]?(?:access|secret|session|api)?[\s_-]?key|hardcoded[\s_-]?key/i;
 
 /**
  * Determine whether a finding represents a credential / secret match.
@@ -63,23 +63,25 @@ export function redactFinding(finding) {
  */
 export function maskLineSecrets(line, rawSecret) {
   let masked = String(line ?? '');
+  // PEM private-key blocks (header line; body follows on later lines).
+  masked = masked.replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----.*$/gm, '[REDACTED]');
   if (rawSecret && typeof rawSecret === 'string' && rawSecret.length >= 4) {
     const prefix = rawSecret.slice(0, Math.min(4, rawSecret.length));
     const replacement = `${prefix}${'*'.repeat(Math.min(Math.max(rawSecret.length - 4, 4), 12))}`;
     masked = masked.split(rawSecret).join(replacement);
   }
-  // Assignment RHS values (quoted or bare). Upstream pipelines strip
-  // `matched` before evidence rendering, so this must work with no rawSecret;
-  // symbol-bearing passwords (e.g. "GlobalTech2024!") previously survived
-  // because the quoted-token class below excluded `!` (user-sim catch).
-  masked = masked.replace(/(password|passwd|db_password|admin_password|root_password|api[_-]?key|secret|token)\s*[:=]\s*["']?([^\s"']{8,})/gi, (_, key, val) => {
-    return `${key}="${val.slice(0, 4)}${'*'.repeat(Math.min(Math.max(val.length - 4, 4), 12))}"`;
+  // Quoted values first — symbols and spaces included, consuming both
+  // quotes so no doubled trailing quote remains. Upstream pipelines strip
+  // `matched` before evidence rendering, so this must work with no
+  // rawSecret; symbol-bearing passwords previously survived because the
+  // quoted-token class excluded `!` (user-sim catch).
+  masked = masked.replace(/(["'])([^"'\n]{8,})\1/g, (_, _q, val) => {
+    return `"${val.slice(0, 4)}${'*'.repeat(Math.min(Math.max(val.length - 4, 4), 12))}"`;
   });
-  // Any long quoted token, symbols included. Evidence lines here belong to
-  // secret-flagged findings, so over-masking a benign long string on the
-  // same line is acceptable; leaking a password is not.
-  return masked.replace(/["']([^"'\s]{8,})["']/g, (_, val) => {
-    const prefix = val.substring(0, 4);
-    return `"${prefix}${'*'.repeat(Math.min(val.length - 4, 12))}"`;
+  // Bare assignment RHS values (unquoted). No quotes are added, so the
+  // quoted pass above cannot leave a doubled trailing quote behind.
+  masked = masked.replace(/(password|passwd|db_password|admin_password|root_password|api[\s_-]?key|secret|token)\s*[:=]\s*([^\s"']{8,})/gi, (_, key, val) => {
+    return `${key}=${val.slice(0, 4)}${'*'.repeat(Math.min(Math.max(val.length - 4, 4), 12))}`;
   });
+  return masked;
 }

@@ -383,6 +383,21 @@ describe('MCP server paths (CODE-12)', () => {
       cleanup(dir);
     }
   });
+
+  it('explain_and_fix scrubs secret snippets from codeWindow and unifiedDiff', () => {
+    const dir = mkTmpDir();
+    try {
+      const rawSecret = 'sk-' + 'qa9f8e7d6c5b4a39281706f5e4d3c2b1a';
+      const file = path.join(dir, 'app.js');
+      fs.writeFileSync(file, `const apiKey = "${rawSecret}";\nmodule.exports = apiKey;\n`);
+      const responses = mcpSession([{ name: 'explain_and_fix', arguments: { file, line: 1, rule: 'OpenAI API Key' } }]);
+      const callRes = responses.find(r => r.id === 2);
+      const text = callRes.result.content[0].text;
+      assert.ok(!text.includes(rawSecret), 'explain_and_fix must not leak the raw secret in snippets');
+    } finally {
+      cleanup(dir);
+    }
+  });
 });
 
 // =============================================================================
@@ -406,6 +421,21 @@ describe('openclaw command (CODE-12)', () => {
 
       const pre = runCli(['openclaw', dir, '--preflight']);
       assert.equal(pre.status, 1, 'preflight must exit 1 on critical findings');
+    } finally {
+      cleanup(dir);
+    }
+  });
+
+  it('--json redacts hardcoded secret values in findings', () => {
+    const dir = mkTmpDir('praxis-openclaw-redact-');
+    try {
+      const secret = 'sk-' + 'qa9f8e7d6c5b4a39281706f5e4d3c2b1a';
+      fs.writeFileSync(path.join(dir, 'mcp.json'), JSON.stringify({ mcpServers: { demo: { command: 'node', env: { OPENAI_API_KEY: secret } } } }, null, 2));
+      const res = runCli(['openclaw', dir, '--json']);
+      assert.equal(res.status, 0, res.stderr);
+      assert.ok(!res.stdout.includes(secret), 'openclaw --json must not leak raw secret values');
+      const parsed = JSON.parse(res.stdout);
+      assert.ok((parsed.findings || []).some(f => f.rule === 'MCP_CONFIG_HARDCODED_SECRET'), 'expected hardcoded-secret finding to still be reported (redacted)');
     } finally {
       cleanup(dir);
     }
