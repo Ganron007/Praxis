@@ -59,6 +59,37 @@ describe('FEAT-04 parseDiffAddedLines', () => {
     assert.deepEqual([...(map.get('new.js') || [])].sort((a, b) => a - b), [1, 2]);
   });
 
+  it('does not attach metadata/binary lines to the previous file across headers', () => {
+    const multi = [
+      'diff --git a/app.js b/app.js',
+      'index 1111111..2222222 100644',
+      '--- a/app.js',
+      '+++ b/app.js',
+      '@@ -1 +1 @@',
+      '+const a = 1;',
+      'diff --git a/x.bin b/x.bin',
+      'index 3333333..4444444 100644',
+      'Binary files a/x.bin and b/x.bin differ',
+      'diff --git a/b.js b/b.js',
+      'index 5555555..6666666 100644',
+      '--- a/b.js',
+      '+++ b/b.js',
+      '@@ -5 +5,2 @@',
+      ' const pre = 0;',
+      '+const b = 2;',
+    ].join('\n');
+    const map = parseDiffAddedLines(multi);
+    assert.deepEqual([...(map.get('app.js') || [])], [1], 'index/meta lines must not phantom-advance app.js');
+    assert.equal(map.has('x.bin'), false, 'binary file must not gain line entries');
+    assert.deepEqual([...(map.get('b.js') || [])].sort((a, b) => a - b), [5, 6]);
+  });
+
+  it('inline-suggestion path fetches a missing base SHA on shallow checkouts', () => {
+    const src = fs.readFileSync(new URL('../integrations/github-action.js', import.meta.url), 'utf8');
+    assert.ok(src.includes("'cat-file'"), 'must probe for the base commit before diffing');
+    assert.ok(src.includes("['fetch', '--depth', '1', 'origin', shaS]"), 'must fetch the base SHA on demand');
+  });
+
   it('tolerates empty/garbage diffs', () => {
     assert.equal(parseDiffAddedLines('').size, 0);
     assert.equal(parseDiffAddedLines('not a diff').size, 0);
@@ -103,6 +134,15 @@ describe('FEAT-04 buildInlineSuggestions', () => {
     // Alias of the same autofix rule admits the finding too.
     const aliasFinding = tlsFinding({ rule: 'TLS_REJECT_UNAUTH_FALSE' });
     assert.equal(buildInlineSuggestions([aliasFinding], diffMap, { lineOf, allowlist: new Set(['TLS_REJECT_UNAUTH_FALSE']) }).length, 1);
+  });
+
+  it('matches non-root inputs.path findings via pathPrefix', () => {
+    const prefixed = parseDiffAddedLines(DIFF.replaceAll('app.js', 'sub/app.js'));
+    const out = buildInlineSuggestions([tlsFinding()], prefixed, { lineOf, pathPrefix: 'sub' });
+    assert.equal(out.length, 1);
+    assert.equal(out[0].path, 'sub/app.js');
+    // Without the prefix, scan-relative findings must not match.
+    assert.equal(buildInlineSuggestions([tlsFinding()], prefixed, { lineOf }).length, 0);
   });
 
   it('buildScanArgs includes findings when inline suggestions are on', () => {

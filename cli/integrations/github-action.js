@@ -65,7 +65,13 @@ export function parseDiffAddedLines(diffText) {
       currentFile = p === '/dev/null' ? null : (p.startsWith('b/') ? p.slice(2) : p);
       continue;
     }
-    if (raw.startsWith('diff --git') || raw.startsWith('--- ')) continue;
+    if (raw.startsWith('diff --git') || raw.startsWith('--- ')) {
+      // Header boundary: metadata/binary lines until the next +++ must never
+      // attach to the previous file's line set.
+      currentFile = null;
+      newLine = 0;
+      continue;
+    }
     const hunk = raw.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
     if (hunk) { newLine = Number(hunk[1]); continue; }
     if (!currentFile || newLine === 0) continue;
@@ -90,22 +96,27 @@ export function parseDiffAddedLines(diffText) {
  * out-of-diff lines — those stay summary-only and never crash posting.
  * `lineOf(file, line)` supplies current line text (injectable for tests).
  */
-export function buildInlineSuggestions(findings, diffMap, { allowlist = null, lineOf } = {}) {
+export function buildInlineSuggestions(findings, diffMap, { allowlist = null, lineOf, pathPrefix = '' } = {}) {
   const out = [];
   if (!Array.isArray(findings) || !diffMap || typeof lineOf !== 'function') return out;
+  const prefix = String(pathPrefix || '').replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
   for (const finding of findings) {
     const fixRule = findAutofixRule(finding.rule);
     if (!fixRule) continue;
     if (allowlist && !allowlist.has(finding.rule) && !allowlist.has(fixRule.rule)) continue;
     const relFile = String(finding.file || '').replace(/\\/g, '/').replace(/^\.\//, '');
-    const lines = diffMap.get(relFile);
+    // Findings are relative to the scanned inputs.path root, diff keys are
+    // repo-root relative — try the prefixed key for non-root scans.
+    const candidates = prefix && prefix !== '.' ? [`${prefix}/${relFile}`, relFile] : [relFile];
+    const matchedKey = candidates.find(k => diffMap.has(k));
+    const lines = matchedKey ? diffMap.get(matchedKey) : undefined;
     if (!lines || !lines.has(Number(finding.line))) continue;
     const original = lineOf(finding.file, finding.line);
     if (typeof original !== 'string') continue;
     const fixed = applyAutofix(finding.rule, original);
     if (!fixed || fixed === original) continue;
     out.push({
-      path: relFile,
+      path: matchedKey,
       line: Number(finding.line),
       side: 'RIGHT',
       body: '```suggestion\n' + fixed + '\n```',
@@ -206,17 +217,25 @@ export async function runAction(env = process.env, deps = {}) {
       if (!/^\d+$/.test(prS || '') || !/^[\w.-]+\/[\w.-]+$/.test(repositoryS || '') || !/^[a-f0-9]{40,64}$/i.test(shaS)) {
         console.error('::warning::Inline suggestions skipped: missing or invalid PR context.');
       } else {
+        // Shallow PR checkouts may not contain the base commit locally;
+        // fetch it on demand so the diff can be computed.
+        try {
+          execFileSync('git', ['cat-file', '-e', `${shaS}^{commit}`], { cwd: root, stdio: 'ignore' });
+        } catch {
+          try { execFileSync('git', ['fetch', '--depth', '1', 'origin', shaS], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] }); } catch { /* git diff below will surface the warning path */ }
+        }
         const diffText = execFileSync('git', ['diff', '--unified=0', shaS, 'HEAD'], { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
         const diffMap = parseDiffAddedLines(diffText);
         const rulesRaw = String(env.PRAXIS_INPUT_INLINE_SUGGESTION_RULES || '').trim();
         const allowlist = rulesRaw ? new Set(rulesRaw.split(',').map(s => s.trim()).filter(Boolean)) : null;
+        const pathPrefix = inputs.path && inputs.path !== '.' ? String(inputs.path).replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '') : '';
         const lineOf = (file, line) => {
           try {
-            const lines = fs.readFileSync(path.join(root, file), 'utf8').split('\n');
+            const lines = fs.readFileSync(path.join(root, pathPrefix, file), 'utf8').split('\n');
             return lines[Number(line) - 1] ?? null;
           } catch { return null; }
         };
-        const suggestions = buildInlineSuggestions(head.findings || [], diffMap, { allowlist, lineOf }).slice(0, 50);
+        const suggestions = buildInlineSuggestions(head.findings || [], diffMap, { allowlist, lineOf, pathPrefix: pathPrefix || undefined }).slice(0, 50);
         if (suggestions.length > 0) {
           const reviewPath = path.join(temp, 'review.json');
           fs.writeFileSync(reviewPath, JSON.stringify({
