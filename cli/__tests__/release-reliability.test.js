@@ -625,11 +625,10 @@ describe('scanner discovery boundary', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-plugin-e2e-'));
     try {
       const { scaffoldPlugin } = await import('../utils/plugin-loader.js');
-      const { renderPlugin } = await import('../utils/rule-import.js');
+      const { writePlugin } = await import('../utils/rule-import.js');
       const { LEGAL_FINDING_CATEGORIES } = await import('../agents/base-agent.js');
       scaffoldPlugin(root, 'EvalCheck');
-      const portable = renderPlugin([{ id: 'QA_PORTABLE', title: 'QA portable', jsPattern: 'QA_PORTABLE_MARKER', jsFlags: 'g', severity: 'high', description: 'd', fix: 'f', cwe: null, owasp: null }]);
-      fs.writeFileSync(path.join(root, '.praxis/agents/portable.js'), portable);
+      writePlugin([{ id: 'QA_PORTABLE', title: 'QA portable', jsPattern: 'QA_PORTABLE_MARKER', jsFlags: 'g', severity: 'high', description: 'd', fix: 'f', cwe: null, owasp: null }], path.join(root, '.praxis/agents'));
       const fixture = path.join(root, 'fixture.js');
       fs.writeFileSync(fixture, 'const x = eval(userInput);\nconst m = "QA_PORTABLE_MARKER";\n');
       const plugins = await loadPlugins(root, { quiet: true, trustPlugins: true });

@@ -307,7 +307,7 @@ export default class ${className} extends BaseAgent {
 /** Writes the plugin into a directory, creating it if needed. */
 export function writePlugin(accepted, dir, opts = {}) {
   fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, 'portable-rules.js');
+  const file = path.join(dir, 'portable-rules.mjs');
   fs.writeFileSync(file, renderPlugin(accepted, opts), 'utf8');
   return file;
 }

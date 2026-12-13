@@ -194,7 +194,9 @@ export function scaffoldPlugin(rootPath, pluginName) {
 
   const safeName  = pluginName.replace(/[^a-zA-Z0-9_-]/g, '-');
   const className = safeName.replace(/-([a-z])/g, (_, c) => c.toUpperCase()).replace(/^[a-z]/, c => c.toUpperCase());
-  const filePath  = path.join(pluginDir, `${safeName}.js`);
+  // .mjs so the plugin loads as ESM on every supported Node (Node 18 has no
+  // syntax detection for ambiguous .js in type-less projects).
+  const filePath  = path.join(pluginDir, `${safeName}.mjs`);
 
   if (fs.existsSync(filePath)) {
     throw new Error(`Plugin already exists: ${filePath}`);
