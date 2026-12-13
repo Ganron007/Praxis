@@ -58,7 +58,7 @@ export function mapFinding(finding) {
   const aiCtx = isAiContextFinding(finding);
 
   // A.5 — policy / governance
-  if (cat === 'agentic' || cat === 'agent-config' || /policy|governance|\.cursorrules|claude\.md|agent.?config/.test(text)) ids.add('A.5.2');
+  if (aiCtx && (cat === 'agentic' || cat === 'agent-config' || /policy|governance|\.cursorrules|claude\.md|agent.?config/.test(text))) ids.add('A.5.2');
   if (/no.?policy|missing.?policy/.test(text)) ids.add('A.5.5');
 
   // A.6 — organization, impact, privacy/security by design
@@ -69,7 +69,7 @@ export function mapFinding(finding) {
       || /prompt.?inject|jailbreak/.test(text) || owasp === 'ASI01') {
     ids.add('A.6.2.6');
   }
-  if (/permission|role|segregation|least.?privilege/.test(text)) ids.add('A.6.1.2');
+  if (aiCtx && /permission|role|segregation|least.?privilege/.test(text)) ids.add('A.6.1.2');
 
   // A.7 — resources, data quality, documentation
   if (cat === 'llm' || /inference|compute|gpu/.test(text)) ids.add('A.7.2');
@@ -81,17 +81,17 @@ export function mapFinding(finding) {
 
   // A.9 — lifecycle: info to users, verification, monitoring
   if (owasp === 'ASI08' || owasp === 'ASI09' || /human.?oversight|missing.?confirmation|auto.?accept|yolo/.test(text)) { ids.add('A.9.2'); ids.add('A.12.4'); }
-  if (/no.?verification|no.?validation|unverified/.test(text)) ids.add('A.9.4');
-  if (/no.?monitoring|no.?logging|telemetry|no.?observability/.test(text)) ids.add('A.9.5');
+  if (aiCtx && /no.?verification|no.?validation|unverified/.test(text)) ids.add('A.9.4');
+  if (aiCtx && /no.?monitoring|no.?logging|telemetry|no.?observability/.test(text)) ids.add('A.9.5');
 
   // A.10/A.13 — supply chain, third parties
   if ((cat === 'supply-chain' && aiCtx) || (cat === 'deps' && aiCtx) || owasp === 'ASI04') {
     ids.add('A.10.3'); ids.add('A.10.2'); ids.add('A.13.2');
   }
-  if (/provenance|signature|hash|attestation/.test(text)) ids.add('A.10.4');
+  if (aiCtx && /provenance|signature|hash|attestation/.test(text)) ids.add('A.10.4');
 
   // A.11 — incident communication
-  if (/incident|report/.test(text) && cat !== 'secrets') ids.add('A.11.5');
+  if (aiCtx && /incident|report/.test(text) && cat !== 'secrets') ids.add('A.11.5');
 
   return [...ids];
 }

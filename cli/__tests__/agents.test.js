@@ -1164,10 +1164,12 @@ describe('Vibe Code Detection', async () => {
   const { InjectionTester } = await import('../agents/injection-tester.js');
   const agent = new InjectionTester();
 
-  it('detects TODO to add authentication', async () => {
+  it('detects TODO to add authentication (canonical owner: VibeCodingAgent)', async () => {
+    const { VibeCodingAgent } = await import('../agents/vibe-coding-agent.js');
+    const vibe = new VibeCodingAgent();
     const { dir, file } = writeTempFile('// TODO: add authentication\napp.post("/api/admin", handler);');
     try {
-      const findings = await agent.analyze({ rootPath: dir, files: [file], recon: {}, options: {} });
+      const findings = await vibe.analyze({ rootPath: dir, files: [file], recon: {}, options: {} });
       assert.ok(findings.some(f => f.rule === 'VIBE_TODO_AUTH'), 'Should detect TODO auth');
     } finally { cleanup(dir); }
   });

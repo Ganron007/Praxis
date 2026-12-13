@@ -7,7 +7,7 @@
  * praxis's security tools directly during conversations.
  *
  * USAGE:
- *   npx praxis-sec mcp       Start the MCP server (stdio transport)
+ *   npx praxis-sec agents serve   Start the MCP server (stdio transport)
  *
  * SETUP (Claude Desktop):
  *   Add to ~/Library/Application Support/Claude/claude_desktop_config.json:
@@ -15,7 +15,7 @@
  *     "mcpServers": {
  *       "praxis": {
  *         "command": "npx",
- *         "args": ["praxis", "mcp"]
+ *         "args": ["praxis", "agents", "serve"]
  *       }
  *     }
  *   }

@@ -280,6 +280,7 @@ scan
   .option('--results-dir <dir>', 'Alias for --out-dir')
   .option('--no-deps', 'Skip dependency audit')
   .option('--no-ai', 'Skip AI classification')
+  .option('--no-cache', 'Force full rescan')
   .option('--ai-limit <n>', 'Max findings to send to AI classification, severity-prioritized (default: 100)', parseIntArg('--ai-limit'))
   .option('--keep-ai-fp', 'Keep findings marked FALSE_POSITIVE by AI in scored output')
   .option('--deep', 'LLM-powered taint analysis')
@@ -330,6 +331,7 @@ scan
   .option('--results-dir <dir>', 'Alias for --out-dir')
   .option('--json', 'JSON output')
   .option('--no-deps', 'Skip dependency audit')
+  .option('--no-cache', 'Force full rescan')
   .option('--baseline', 'Only check new findings (not in baseline)')
   .option('--github-pr', 'Post findings as a GitHub PR comment')
   .option('--strict-intel', 'Fail if threat-intel feed is stale')
@@ -766,6 +768,7 @@ legacy('ci [path]', 'CI/CD mode: scan, score, exit 1 on failure (alias of `scan 
   ['--results-dir <dir>', 'Alias for --out-dir'],
   ['--json', 'JSON output'],
   ['--no-deps', 'Skip dependency audit'],
+  ['--no-cache', 'Force full rescan'],
   ['--baseline', 'Only check new findings (not in baseline)'],
   ['--github-pr', 'Post findings as a GitHub PR comment'],
   ['--strict-intel', 'Fail if threat-intel feed is stale'],
@@ -773,9 +776,9 @@ legacy('ci [path]', 'CI/CD mode: scan, score, exit 1 on failure (alias of `scan 
 ]).action(ciCommand);
 
 legacy('audit [path]', 'Audit agent configs (CLAUDE.md, .cursorrules, MCP, skills) — alias of `agents audit`', [
-  ['--trust-plugins', 'Execute trusted local .praxis/agents plugins with your permissions'],
   ['--fix', 'Auto-harden agent configurations'],
   ['--preflight', 'Exit non-zero on critical findings (for CI)'],
+  ['--self-test', 'Run synthetic prompt-injection self-tests against agent configs'],
   ['--red-team', 'Simulate adversarial attacks against agent configs'],
   ['--json', 'Output results as JSON'],
 ]).action(openclawCommand);
@@ -783,6 +786,7 @@ legacy('audit [path]', 'Audit agent configs (CLAUDE.md, .cursorrules, MCP, skill
 legacy('openclaw [path]', 'Agent-config security audit (alias of `agents audit`)', [
   ['--fix', 'Auto-harden agent configurations'],
   ['--preflight', 'Exit non-zero on critical findings (for CI)'],
+  ['--self-test', 'Run synthetic prompt-injection self-tests against agent configs'],
   ['--red-team', 'Simulate adversarial attacks against agent configs'],
   ['--json', 'Output results as JSON'],
 ]).action(openclawCommand);
@@ -805,7 +809,7 @@ legacy('scan-standard [name] [path]', 'Filter findings by AI-security standard (
   ['--control <id>', 'Filter to a single control within the standard'],
   ['--json', 'Output results as JSON'],
   ['--sarif', 'Output results in SARIF format'],
-  ['--format <name>', 'Output format from the registry (json, sarif)'],
+  ['--format <name>', 'Output format from the registry (json, sarif, compliance)'],
 ]).action((name, targetPath, options) => scanStandardCommand(name, targetPath, options));
 
 legacy('update-intel', 'Refresh threat intel feeds (alias of `intel update`)', [
@@ -887,6 +891,8 @@ legacy('env-template', 'Generate .env.example from found secrets (alias of `fix 
 
 legacy('abom [path]', 'Generate Agent Bill of Materials (alias of `agents bom`)', [
   ['-o, --output <file>', 'Output file path', undefined],
+  ['--out-dir <dir>', 'Report/scan-results output directory'],
+  ['--results-dir <dir>', 'Alias for --out-dir'],
   ['--json', 'Output to stdout as JSON'],
 ]).action(abomCommand);
 
@@ -965,8 +971,8 @@ if (process.argv.length === 2 && process.stdin.isTTY) {
   console.log(chalk.white('  praxis vibe .          ') + chalk.gray('# Emoji-graded score'));
   console.log(chalk.white('  praxis --help          ') + chalk.gray('# Show all groups'));
   console.log();
-  console.log(chalk.gray('Migrating from `praxis`? Any legacy command (audit, ci, mcp, ...) still —'));
-  console.log(chalk.gray('the `praxis` binary continues to work with full back-compat.'));
+  console.log(chalk.gray('Migrating from v1? Legacy commands (audit, ci, mcp, …) still work —'));
+  console.log(chalk.gray('the `praxis` binary continues with full back-compat.'));
   console.log();
   process.exit(0);
 } else {

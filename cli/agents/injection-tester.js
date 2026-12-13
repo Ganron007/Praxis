@@ -451,28 +451,9 @@ regex: /`(?:SELECT\s+[\w*`,\s]{1,80}?\b(?:FROM|INTO|SET|VALUES|WHERE)\b|INSERT\s
   },
 
   // ── Vibe Code Detection (AI-generated code with security gaps) ──────────
-  {
-    rule: 'VIBE_TODO_AUTH',
-    title: 'Vibe Code: TODO to Add Authentication',
-    regex: /(?:\/\/|#|\/\*)\s*(?:TODO|FIXME|HACK|XXX)\s*:?\s*(?:add|implement|fix|handle)\s*(?:auth|authentication|authorization|permission|access.?control|login|session)/gi,
-    severity: 'high',
-    cwe: 'CWE-306',
-    owasp: 'A07:2025',
-    confidence: 'high',
-    description: 'TODO comment indicates missing authentication/authorization. Common in AI-generated code that creates endpoints without security.',
-    fix: 'Implement the missing authentication before shipping. Do not leave security TODOs in production code.',
-  },
-  {
-    rule: 'VIBE_TODO_VALIDATION',
-    title: 'Vibe Code: TODO to Add Input Validation',
-    regex: /(?:\/\/|#|\/\*)\s*(?:TODO|FIXME|HACK|XXX)\s*:?\s*(?:add|implement|fix|handle)\s*(?:valid|sanitiz|escap|filter|check.?input|input.?valid)/gi,
-    severity: 'medium',
-    cwe: 'CWE-20',
-    owasp: 'A05:2025',
-    confidence: 'high',
-    description: 'TODO comment indicates missing input validation. AI-generated code often creates the happy path without validation.',
-    fix: 'Implement input validation before shipping. Add schema validation (Zod, Joi) for all user inputs.',
-  },
+  // VIBE_TODO_AUTH / VIBE_TODO_VALIDATION live in VibeCodingAgent (canonical
+  // owner of the VIBE_* namespace); duplicating them here caused rule-id
+  // collisions in the portable registry (v2.0.1 audit).
   {
     rule: 'VIBE_PLACEHOLDER_SECRET',
     title: 'Vibe Code: Placeholder Secret Left in Code',

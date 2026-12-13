@@ -44,7 +44,7 @@ export function mapFinding(finding) {
   const aiCtx = isAiContextFinding(finding);
 
   if ((cat === 'supply-chain' && aiCtx) || (cat === 'deps' && aiCtx) || owasp === 'ASI04') ids.add('AML.T0010');
-  if (owasp === 'ASI06' || /poison|tamper|memory/.test(rule + title)) { ids.add('AML.T0018'); ids.add('AML.T0034'); }
+  if (owasp === 'ASI06' || (aiCtx && /poison|tamper|memory/.test(rule + title))) { ids.add('AML.T0018'); ids.add('AML.T0034'); }
   if (aiCtx && (cat === 'secrets' || cat === 'history' || cat === 'git-history' || cwe === 'CWE-200' || cwe === 'CWE-312')) { ids.add('AML.T0024'); ids.add('AML.T0057'); }
   if (aiCtx && /llm|inference|model/.test(rule + title)) ids.add('AML.T0040');
   if (/jailbreak|dan|roleplay|ignore.?instructions/.test(rule + title)) ids.add('AML.T0054');

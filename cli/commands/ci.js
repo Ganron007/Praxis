@@ -88,10 +88,10 @@ function mergeCiFindings(secretFindings, agentFindings, absolutePath, options) {
 
 function emitCiOutputs({ sarifPath, options, reportsDir, allFindings, absolutePath, scoreResult, depVulns, threshold, failOn, alwaysFailOn, scanComplete, scanErrors, skippedAgents, dependencyAudit, gateFindings, floorFindings, duration }) {
   // ── SARIF Output ─────────────────────────────────────────────────────────
-  if (sarifPath) {
-    const resolvedSarif = (options.outDir || options.resultsDir)
-      ? resolveReportFilePath(reportsDir, sarifPath)
-      : sarifPath;
+  const resolvedSarif = sarifPath
+    ? ((options.outDir || options.resultsDir) ? resolveReportFilePath(reportsDir, sarifPath) : sarifPath)
+    : null;
+  if (resolvedSarif) {
     fs.mkdirSync(path.dirname(path.resolve(resolvedSarif)), { recursive: true });
     fs.writeFileSync(resolvedSarif, renderSARIF(allFindings, absolutePath));
   }
@@ -144,8 +144,8 @@ function emitCiOutputs({ sarifPath, options, reportsDir, allFindings, absolutePa
       }
     }
 
-    if (sarifPath) {
-      console.log(`[praxis] SARIF: ${sarifPath}`);
+    if (resolvedSarif) {
+      console.log(`[praxis] SARIF: ${resolvedSarif}`);
     }
   }
 
@@ -198,7 +198,7 @@ export async function ciCommand(targetPath = '.', options = {}) {
     const intelCheck = checkIntelFreshness(options.maxIntelAge || '7d');
     if (!intelCheck.ok) {
       console.error(`[praxis] STRICT-INTEL FAIL: ${intelCheck.reason}`);
-      console.error(`[praxis] Run 'praxis update-intel' or remove --strict-intel.`);
+      console.error(`[praxis] Run 'praxis intel update' or remove --strict-intel.`);
       process.exitCode = 1;
       return;
     }
@@ -233,7 +233,8 @@ export async function ciCommand(targetPath = '.', options = {}) {
   const scoringEngine = new ScoringEngine();
   const scoreResult = scoringEngine.compute(allFindings, depVulns);
   scoreResult.score = Math.round(scoreResult.score * 10) / 10;
-  scoringEngine.saveToHistory(absolutePath, scoreResult, null, { stateDir });
+  // Incomplete scans must not pollute score history with partial numbers.
+  if (scanComplete) scoringEngine.saveToHistory(absolutePath, scoreResult, null, { stateDir });
 
   const duration = ((Date.now() - startTime) / 1000).toFixed(1);
   const gateFindings = [...allFindings, ...depVulns];
@@ -245,7 +246,9 @@ export async function ciCommand(targetPath = '.', options = {}) {
   const pass = scanComplete && determinePass(scoreResult, gateFindings, threshold, failOn, alwaysFailOn, floorFindings);
   if (!pass) {
     if (!options.json) {
-      if (failOn) {
+      if (!scanComplete) {
+        console.log('[praxis] FAIL: scan incomplete — gate cannot pass on partial results (see scanErrors)');
+      } else if (failOn) {
         console.log(`[praxis] FAIL: Found ${failOn}-severity findings`);
       } else if (alwaysFailOn) {
         console.log(`[praxis] FAIL: Found ${alwaysFailOn}-or-worse findings (--always-fail-on floor)`);

@@ -138,6 +138,23 @@ test('mapFindingToStandards: generic supply-chain finding WITHOUT AI context is 
   assert.ok(taggedAi['mitre-atlas']?.includes('AML.T0010'));
 });
 
+test('mapFindingToStandards: generic keyword triggers gated behind AI context (v2.0.1)', () => {
+  const generic = {
+    category: 'config', rule: 'NO_VERIFICATION', title: 'No verification step',
+    file: 'src/app.js', severity: 'medium', cwe: null, owasp: null,
+  };
+  const tagged = mapFindingToStandards(generic);
+  assert.ok(!tagged['iso-42001']?.includes('A.9.4'), 'generic verification finding must not tag ISO A.9.4');
+  assert.ok(!tagged['iso-42001']?.includes('A.6.1.2'), 'generic permission finding must not tag ISO A.6.1.2');
+
+  const tamperGeneric = { ...generic, rule: 'TAMPERED_IV', title: 'Tampered IV detected' };
+  const taggedTamper = mapFindingToStandards(tamperGeneric);
+  assert.ok(!taggedTamper['mitre-atlas']?.includes('AML.T0018'), 'generic tamper finding must not tag ATLAS T0018');
+
+  const aiContextual = { ...generic, file: 'services/llm-gateway/verify.js' };
+  assert.ok(mapFindingToStandards(aiContextual)['iso-42001']?.includes('A.9.4'), 'AI-contextual finding still tags A.9.4');
+});
+
 test('mapFindingToStandards: supply-chain finding maps to LLM03 + ATLAS T0010', () => {
   const finding = {
     category: 'supply-chain',

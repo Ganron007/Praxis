@@ -195,11 +195,18 @@ const AGENT_MODULES = [
 ];
 
 const EXPORT_NAMES = [
-  'PATTERNS', 'SECRET_PATTERNS', 'BROAD_SCOPE_PATTERNS', 'DOCKERFILE_PATTERNS',
+  'PATTERNS', 'SECRET_PATTERNS', 'CONFIG_PATTERNS', 'BROAD_SCOPE_PATTERNS', 'DOCKERFILE_PATTERNS',
   'OVERSIGHT_PATTERNS', 'HERMES_FILE_PATTERNS', 'STATIC_PATTERNS', 'INJECTION_PATTERNS',
   'CLIENT_PATTERNS', 'SUSPICIOUS_NAME_PATTERNS', 'SANITIZATION_PATTERNS',
   'EVAL_HARNESS_RISK', 'MANAGED_COMPUTE',
 ];
+
+/** A table counts as rules only if some entry is a rule-shaped record. Bare
+ * RegExp/string helper arrays (gitleaks-style indicators, file globs, test-file
+ * matchers) are not portable rules and must not pollute the skipped report. */
+function looksLikeRuleTable(table) {
+  return table.some(e => e && typeof e === 'object' && !(e instanceof RegExp) && (e.regex instanceof RegExp || ('rule' in e && 'title' in e)));
+}
 
 /**
  * Collects every exportable rule. Best-effort: a module that fails to import is
@@ -219,7 +226,7 @@ export async function collectPortableRules() {
       ['SECRET_PATTERNS', patterns.SECRET_PATTERNS],
       ['TEST_FILE_PATTERNS', patterns.TEST_FILE_PATTERNS],
     ]) {
-      if (!Array.isArray(table)) continue;
+      if (!Array.isArray(table) || !looksLikeRuleTable(table)) continue;
       for (const raw of table) {
         const r = normalizeRule(raw, `patterns.js:${name}`);
         if (r) rules.push(r);
@@ -242,7 +249,7 @@ export async function collectPortableRules() {
     }
     for (const name of EXPORT_NAMES) {
       const table = ns[name];
-      if (!Array.isArray(table)) continue;
+      if (!Array.isArray(table) || !looksLikeRuleTable(table)) continue;
       for (const raw of table) {
         const r = normalizeRule(raw, `${mod}:${name}`);
         if (r) rules.push(r);

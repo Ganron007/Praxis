@@ -107,7 +107,7 @@ export async function redTeamCommand(targetPath = '.', options = {}) {
     if (reconSpinner) reconSpinner.succeed(chalk.green('Attack surface mapped'));
 
     const providerLabel = swarm.provider?.name || 'AI';
-    const swarmSpinner = machineOutput ? null : ora({ text: `Deploying ${chalk.cyan('23 swarm agents')} via ${providerLabel}...`, color: 'cyan' }).start();
+    const swarmSpinner = machineOutput ? null : ora({ text: `Deploying ${chalk.cyan('28 swarm agents')} via ${providerLabel}...`, color: 'cyan' }).start();
     try {
       findings = await swarm.run(absolutePath, recon, files);
       if (swarmSpinner) swarmSpinner.succeed(chalk.green(`Swarm complete — ${findings.length} finding(s)`));
