@@ -30,7 +30,7 @@ praxis --version
 
 Requires Node.js 18 or newer. The npm package is **`praxis-sec`**; it installs the **`praxis`** command. Static scanning needs no account or API key. LLM features require a configured cloud or local provider.
 
-GitHub releases and npm publication are separate. The [2.1.0 release notes](docs/RELEASE-2.1.0.md) describe this release; the npm badge shows the version currently published to npm. To use a GitHub release before npm publication, install its attached package tarball, or check out the tag and run `npm ci` followed by `node cli/bin/praxis.js --version`.
+GitHub releases and npm publication are separate. The [2.2.0 release notes](docs/RELEASE-2.2.0.md) describe this release; the npm badge shows the version currently published to npm. To use a GitHub release before npm publication, install its attached package tarball, or check out the tag and run `npm ci` followed by `node cli/bin/praxis.js --version`.
 
 ## Quick start
 
@@ -59,14 +59,14 @@ Scan roots must be directories. Use `praxis --help` and each command's `--help` 
 | Threat intelligence | Cached advisory and exploit data, a bundled AI threatpack with Ed25519-signed remote overlays (fail-closed), and optional keyed providers |
 | Standards mapping | OWASP LLM/ML/Agentic, MITRE ATLAS, NIST AI 600-1, AVID, EU AI Act, ISO 42001, and Google SAIF references, with honest 3-state coverage (`flagged` / `clear` / `not_statically_assessable`) — untestable controls are never shown as passing |
 | Reports | JSON, SARIF, HTML, Markdown, CSV, and print-rendered PDF |
-| CI integration | Severity/score gates, baseline and net-new PR comparison, SARIF upload, PR summaries, and inline autofix suggestions |
+| CI integration | Severity/score gates with optional evidence-tier (`--min-tier`) filtering, baseline and net-new PR comparison, SARIF upload, PR summaries, and inline autofix suggestions |
 | Portable rules | Pattern exports with a manifest describing features that cannot be represented as Semgrep rules |
 
 <p align="center">
   <img src="assets/praxis-architecture.svg" alt="Praxis architecture" width="100%">
 </p>
 
-Measured on public benchmarks at 2.1.0: OWASP BenchmarkPython precision 81.5%, recall 63.3% (FPR 8.4%, Youden J 54.9, off-category 63); CyberSecEval prompt-injection recall 33.1% at 0% benign false-positive rate. See the [2.1.0 release notes](docs/RELEASE-2.1.0.md#measured-impact) for the full record.
+Measured on public benchmarks at 2.2.0: OWASP BenchmarkPython precision 89.3%, recall 68.1% (FPR 4.8%, Youden J 63.4, off-category 62); CyberSecEval prompt-injection recall 33.1% at 0% benign false-positive rate over 119 controls; scoped BenchProctor (7 targets, naming precision 1.0) and a 56-case paired AI ground-truth corpus (precision/recall 100%) guard the LLM surface. See the [2.2.0 release notes](docs/RELEASE-2.2.0.md#measured-impact) for the full record.
 
 ## Commands
 
@@ -94,15 +94,20 @@ A normal full scan can exit successfully while reporting findings. Use `scan ci`
 
 LLM classifications and `--deep` verdicts are **advisory by default**: findings an LLM judges likely false positives are annotated (`aiAdvisory: 'likely_false_positive'`) and retained in the score and SARIF rather than deleted (matching `scan ci`). Pass `--apply-ai-fp` to explicitly suppress them instead; `--keep-ai-fp` retains them without annotation. Findings discovered by `--review`/`--swarm` in the same run are never re-judged by the classifier.
 
+Every finding also carries an `evidenceTier` (`proven` / `heuristic` / `advisory`) in JSON and SARIF describing how it was established — AST/dataflow-confirmed and structural checks are `proven`, pattern matches are `heuristic`, and LLM review/swarm judgments are `advisory`. Scoring weights tiers alongside confidence, and `scan ci --min-tier proven` can gate only on proven findings.
+
 ## LLM configuration
 
-Praxis loads a local `.env` automatically. A configured provider can be used for finding classification; `--no-ai` disables classification. `--deep`, LLM fixes, and swarm analysis are separate features and can still use a provider.
+Praxis loads a local `.env` automatically. **Every** LLM feature — finding classification, `--deep`, `--review`, `--swarm`, `watch --stateful`, and LLM-guided `fix` — uses whichever provider your configuration selects, with **zero hardcoded vendors**: no mode defaults to DeepSeek, Kimi/Moonshot, or any specific model. Precedence is explicit CLI flags (`--provider` / `--local` / `--base-url` / `--model`), then `PRAXIS_LLM_PROVIDER`, then any configured provider key, then `OPENAI_BASE_URL` alone for keyless local OpenAI-compatible servers. `--no-ai` disables classification.
 
 ```dotenv
 OPENAI_API_KEY=replace-with-your-key
 OPENAI_BASE_URL=https://your-gateway.example/v1/chat/completions
+PRAXIS_LLM_PROVIDER=openai
 PRAXIS_LLM_MODEL=your-model
 PRAXIS_LLM_REASONING=high
+OLLAMA_HOST=http://127.0.0.1:11434
+OLLAMA_MODEL=llama3.2:1b
 ```
 
 See [the environment template](.env.example) and [provider configuration](docs/USAGE.md#environment-variables). Keep real credentials out of version control. Check configuration with `praxis project doctor`.
@@ -123,12 +128,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: Ganron007/Praxis@v2.1.0
+      - uses: Ganron007/Praxis@v2.2.0
         with:
           threshold: '80'
           net-new: 'true'
           fail-on-new: 'high'
           always-fail-on: 'critical'
+          min-tier: 'proven'
           sarif: 'true'
           comment: 'true'
 ```
@@ -151,7 +157,7 @@ The export manifest identifies pattern rules and explains limitations for AST/ta
 ## Documentation
 
 - [Usage guide](docs/USAGE.md): commands, options, configuration, and reports
-- [2.1.0 release notes](docs/RELEASE-2.1.0.md): standards integrity & true 3-state reporting, advisory-only LLM verdicts, and signal hygiene — see **Behavior Changes** for the LLM-suppression default change
+- [2.2.0 release notes](docs/RELEASE-2.2.0.md): large-repo completeness, unified taint engine, evidence tiers & rebalanced scoring, provider-agnostic LLM modes, and dual benchmarks — see **Behavior Changes** for the scoring recalibration
 - [Release procedure](docs/RELEASING.md): versioning, gates, tags, and npm handoff
 - [Threat intelligence](docs/THREAT_INTEL.md): sources, caching, and freshness
 - [Third-party notices](docs/THIRD_PARTY_NOTICES.md): vendored data attribution

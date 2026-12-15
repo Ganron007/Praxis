@@ -88,13 +88,15 @@ export async function redTeamCommand(targetPath = '.', options = {}) {
 
     const swarm = SwarmOrchestrator.create(absolutePath, {
       provider: options.provider,
+      baseUrl: options.baseUrl,
+      local: options.local,
       model: options.model,
       verbose: options.verbose,
       budgetCents: options.budget ?? 200,
     });
 
     if (!swarm) {
-      output.error('Swarm mode requires DEEPSEEK_API_KEY or MOONSHOT_API_KEY. Set one and retry.');
+      output.error('Swarm mode requires an LLM provider. Configure OPENAI_API_KEY (or another provider key / OPENAI_BASE_URL) in .env, or pass --provider / --local.');
       process.exitCode = 1;
       return;
     }
@@ -118,7 +120,7 @@ export async function redTeamCommand(targetPath = '.', options = {}) {
       return;
     }
 
-    agentResults = [{ agent: 'KimiSwarm', category: 'swarm', findingCount: findings.length, success: !swarm.budgetExceeded, ...(swarm.budgetExceeded ? { error: `Swarm budget exceeded (estimated ${swarm.estimatedSpendCents}¢)` } : {}) }];
+    agentResults = [{ agent: 'SwarmOrchestrator', category: 'swarm', findingCount: findings.length, success: !swarm.budgetExceeded, ...(swarm.budgetExceeded ? { error: `Swarm budget exceeded (estimated ${swarm.estimatedSpendCents}¢)` } : {}) }];
 
   } else {
     // ── 1b. Standard local orchestration ───────────────────────────────────

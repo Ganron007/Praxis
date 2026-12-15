@@ -1,8 +1,8 @@
 /**
- * StatefulWatcher — Persistent K2.6 Security Session
+ * StatefulWatcher — Persistent LLM Security Session
  * ====================================================
  *
- * Keeps a Kimi K2.6 conversation thread open across file-change events.
+ * Keeps one LLM conversation thread open across file-change events.
  * Each scan sends only the diff — not the full codebase — so the model
  * builds understanding incrementally rather than restarting from scratch.
  *
@@ -10,11 +10,13 @@
  *  - No duplicate findings on repeated scans of unchanged files
  *  - Model understands which files are already clean vs. risky
  *  - Diffs are small → faster, cheaper per event
- *  - K2.6's 12h+ session length handles full work sessions without reset
+ *
+ * The provider is fully configuration-driven (explicit flags >
+ * PRAXIS_LLM_PROVIDER > any configured .env key) — no vendor is hardwired.
  *
  * USAGE (via watch command):
  *   npx praxis-sec watch . --deep --stateful
- *   npx praxis-sec watch . --deep --stateful --provider kimi
+ *   npx praxis-sec watch . --deep --stateful --provider openai
  */
 
 import path from 'path';
@@ -32,7 +34,7 @@ const MAX_DIFF_CHARS = 20_000;
 export class StatefulWatcher {
   /**
    * @param {object} options
-   * @param {object}  options.provider    — LLM provider (Kimi preferred)
+   * @param {object}  options.provider    — LLM provider instance (auto-detected when omitted)
    * @param {string}  options.rootPath
    * @param {boolean} options.verbose
    */
@@ -48,8 +50,14 @@ export class StatefulWatcher {
   }
 
   static create(rootPath, options = {}) {
-    const providerName = typeof options.provider === 'string' ? options.provider : 'kimi';
-    const provider = autoDetectProvider(rootPath, { provider: providerName, model: options.model || 'kimi-k2.6' });
+    // Zero hardwired providers: explicit flags > PRAXIS_LLM_PROVIDER >
+    // any configured .env key (e.g. OpenAI) > OPENAI_BASE_URL alone.
+    const provider = autoDetectProvider(rootPath, {
+      provider: options.provider,
+      baseUrl: options.baseUrl,
+      model: options.model,
+      local: options.local,
+    });
     if (!provider) return null;
     return new StatefulWatcher({ provider, rootPath, verbose: options.verbose });
   }

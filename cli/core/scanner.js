@@ -262,6 +262,7 @@ export function scanFileSecrets(filePath, options = {}) {
             type: pattern.rule,
             severity: pattern.severity,
             confidence: getConfidence(pattern, match[0]),
+            evidenceTier: 'proven',
             description: pattern.description,
             category: pattern.category || defaultCategory,
             fix: 'Move to environment variable. Never commit to source control.',

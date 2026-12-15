@@ -11,6 +11,7 @@
 
 import path from 'path';
 import { BaseAgent } from './base-agent.js';
+import { DataflowAnalyzer } from '../core/ast/dataflow.js';
 
 export const PATTERNS = [
   {
@@ -129,9 +130,26 @@ export class SSRFProber extends BaseAgent {
       return ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.py', '.rb', '.php', '.go'].includes(ext);
     });
 
+    // ENG-01: DataflowAnalyzer-proven-safe sink lines (constant/sanitized
+    // URL argument) suppress the corresponding static URL-fetch rules.
+    // Literal-target rules (metadata/internal-IP/image-proxy) are NOT
+    // suppressible — a hardcoded metadata URL is still flagged by design.
+    const SSRF_SUPPRESSIBLE = new Set([
+      'SSRF_USER_URL_FETCH', 'SSRF_USER_URL_AXIOS', 'SSRF_URL_TEMPLATE',
+      'SSRF_WEBHOOK_URL', 'SSRF_PYTHON_REQUESTS', 'SSRF_REDIRECT_FOLLOW',
+    ]);
+    const { safeLinesByFile } = DataflowAnalyzer.analyzeFiles(codeFiles);
     let findings = [];
     for (const file of codeFiles) {
-      findings = findings.concat(this.scanFileWithPatterns(file, PATTERNS));
+      const safeLines = safeLinesByFile.get(file);
+      const fileFindings = this.scanFileWithPatterns(file, PATTERNS).filter(f => {
+        if (safeLines && SSRF_SUPPRESSIBLE.has(f.rule)
+          && (safeLines.has(f.line) || safeLines.has(f.line - 1) || safeLines.has(f.line + 1))) {
+          return false;
+        }
+        return true;
+      });
+      findings = findings.concat(fileFindings);
     }
     return findings;
   }

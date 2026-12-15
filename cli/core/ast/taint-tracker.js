@@ -9,40 +9,14 @@
 
 import { ASTParser } from './parser.js';
 import { ScopeTree } from './scope-tree.js';
+import { UNTRUSTED_SOURCE_PATTERNS, SANITIZER_PATTERNS, hasUntrustedSource, isSanitizerCall } from './taint-vocab.js';
 
 // =============================================================================
-// PATTERNS & REGEXES
+// PATTERNS & REGEXES (ENG-01: canonical vocabulary lives in taint-vocab.js)
 // =============================================================================
 
-export const UNTRUSTED_SOURCES = [
-  /\breq\.(?:body|query|params|headers|file|files|cookies)\b/,
-  /\brequest\.(?:body|query|params|args|form|json|data|GET|POST|headers|files)\b/,
-  /\bctx\.(?:request|query|params|body)\b/,
-  /\bevent\.(?:body|queryStringParameters|headers)\b/,
-  /\bsearchParams\.get\s*\(/,
-  /\bformData\.(?:get|getAll)\s*\(/,
-  /\bprocess\.argv\b/,
-  /\bsys\.argv\b/,
-  /\binput\s*\(/,
-  /\b(?:userInput|user_input|userPayload|user_payload|userQuery|user_query|userPrompt|user_prompt|userMessage|user_message|rawInput|raw_input)\b/i,
-  // AI/LLM/RAG/Tool untrusted sources (LLM01 / LLM05 / LLM08)
-  /\b(?:completion\.choices|choices\[0\]\.message\.content|response\.output_text|ai_response|llm_output|llmOutput|model_output|modelOutput)\b/,
-  /\b(?:retrieved_chunks|retrievedChunks|retrieved_docs|retrieved_documents|tool_result|toolResult)\b/,
-  /\.(?:similarity_search|similarity_search_with_score|as_retriever|retrieve)\s*\(/,
-  /\.(?:chat\.completions\.create|messages\.create|generate_content)\s*\(/,
-];
-
-export const SANITIZERS = [
-  { name: 'parseInt/parseFloat/Number', regex: /\b(?:parseInt|parseFloat|Number|int|float)\s*\(/ },
-  { name: 'DOMPurify', regex: /\bDOMPurify\.sanitize\s*\(/ },
-  { name: 'sanitizeHtml', regex: /\bsanitize(?:Html)?\s*\(/i },
-  { name: 'validator.escape', regex: /\bvalidator\.escape\s*\(/ },
-  { name: 'encodeURIComponent', regex: /\bencodeURIComponent\s*\(/ },
-  { name: 'shlex.quote', regex: /\bshlex\.quote\s*\(/ },
-  { name: 'html.escape', regex: /\bhtml\.escape\s*\(/ },
-  { name: 'schema.safeParse/Zod', regex: /\b(?:schema\.safeParse|safeParse|schema\.parse|zod|yup|ajv)\b/i },
-  { name: 'parameterized/prepared', regex: /(?:\$\d+|(?:VALUES|WHERE|SET|SELECT|UPDATE|DELETE|INSERT)\b[^?\n:]*\?(?![.:])|Prisma\.sql|prepared|bindValue|bindParam)/i },
-];
+export const UNTRUSTED_SOURCES = UNTRUSTED_SOURCE_PATTERNS;
+export const SANITIZERS = SANITIZER_PATTERNS;
 
 const UNTRUSTED_PARAM_RE = /^(?:req|request|ctx|context|event|evt|input|body|query|params|payload|user|userInput|prompt|cmd|command|url|uri|file|path|arg|args|data|msg|message|raw|untrusted)$/i;
 
@@ -81,10 +55,13 @@ export class TaintTracker {
     }
 
     // ── 3. Check for immediate user input on the finding line ─────────────────
+    // ENG-01: a sanitizer call on the finding line wins even when the same
+    // line also references a source — mirrors DataflowAnalyzer, whose
+    // expression evaluator returns sanitized for any sanitizer-wrapped expr.
     const hasDirectUserInput = UNTRUSTED_SOURCES.some(src => src.test(findingLine));
     const hasDirectSanitization = SANITIZERS.some(s => s.regex.test(findingLine));
 
-    if (hasDirectSanitization && !hasDirectUserInput) {
+    if (hasDirectSanitization) {
       return {
         isTainted: false,
         isSanitized: true,
@@ -113,15 +90,39 @@ export class TaintTracker {
       const upstreamText = upstreamLines.join('\n');
 
       const hasScopeUserInput = UNTRUSTED_SOURCES.some(src => src.test(upstreamText));
-      const matchedSanitizer = SANITIZERS.find(s => s.regex.test(upstreamText));
 
-      if (matchedSanitizer && !hasDirectUserInput) {
+      // ENG-01: per-variable upstream state (last assignment wins). A
+      // sanitizer only suppresses when the variable it sanitized is the
+      // one reaching this sink — an unrelated sanitize() call elsewhere in
+      // scope must not blindly clear a tainted finding.
+      const varStates = new Map();
+      for (const upLine of upstreamLines) {
+        const am = upLine.match(/(?:^|[;,\s])(?:const\s+|let\s+|var\s+)?([A-Za-z_$][\w$]*)\s*\+?=(?!=)\s*(.+)$/);
+        if (!am) continue;
+        const [, varName, rhs] = am;
+        const rhsSanitized = isSanitizerCall(rhs);
+        const rhsIds = rhs.match(/[A-Za-z_$][\w$]*/g) || [];
+        const rhsTainted = !rhsSanitized && (hasUntrustedSource(rhs) || rhsIds.some(id => varStates.get(id)?.tainted));
+        varStates.set(varName, { tainted: rhsTainted, sanitized: rhsSanitized });
+      }
+      // Identifiers reaching the sink: strip literal text (a SQL string
+      // containing the word `name` must not match variable `name`), keeping
+      // template interpolations — same discipline as DataflowAnalyzer.
+      const sinkExprText = findingLine
+        .replace(/`(?:\\.|[^`\\]|\$\{[^}]*\})*`/g, m => [...m.matchAll(/\$\{([^}]*)\}/g)].map(x => x[1]).join(' '))
+        .replace(/'(?:\\.|[^'\\])*'/g, "''")
+        .replace(/"(?:\\.|[^"\\])*"/g, '""');
+      const sinkIds = [...new Set(sinkExprText.match(/[A-Za-z_$][\w$]*/g) || [])];
+      const referenced = sinkIds.map(id => varStates.get(id)).filter(Boolean);
+      const referencedTainted = referenced.some(s => s.tainted);
+      const sanitizedVars = sinkIds.filter(id => varStates.get(id)?.sanitized);
+      if (!referencedTainted && sanitizedVars.length > 0 && !hasDirectUserInput) {
         return {
           isTainted: false,
           isSanitized: true,
           isStatic: false,
-          sanitizer: matchedSanitizer.name,
-          reason: `Sanitization detected in enclosing scope via ${matchedSanitizer.name}`,
+          sanitizer: 'sanitizer-call',
+          reason: `Sink receives sanitized variable(s) [${sanitizedVars.join(', ')}]`,
           confidenceAdjustment: 'downgrade',
         };
       }

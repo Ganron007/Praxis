@@ -481,10 +481,39 @@ regex: /`(?:SELECT\s+[\w*`,\s]{1,80}?\b(?:FROM|INTO|SET|VALUES|WHERE)\b|INSERT\s
 // INJECTION TESTER AGENT
 // =============================================================================
 
+// ENG-01: expanded beyond the original 3 rules — any static sink rule whose
+// line DataflowAnalyzer proved provably constant/sanitized (safeLinesByFile)
+// is a false positive at that line (±1 tolerance for multi-line calls).
 const STATIC_SUPPRESSIBLE_RULES = new Set([
   'PYTHON_SUBPROCESS_SHELL',
   'CODE_INJECTION_EVAL_GENERIC',
   'UNSAFE_DESERIALIZE_PICKLE',
+  'SQL_INJECTION_TEMPLATE_LITERAL',
+  'SQL_INJECTION_CONCAT',
+  'SQL_INJECTION_RAW',
+  'PYTHON_SQL_FSTRING',
+  'NOSQL_INJECTION_WHERE',
+  'NOSQL_INJECTION_DYNAMIC',
+  'CMD_INJECTION_EXEC_TEMPLATE',
+  'CMD_INJECTION_EXEC_CONCAT',
+  'CMD_INJECTION_SHELL_TRUE',
+  'CMD_INJECTION_PYTHON_OS',
+  'CMD_INJECTION_SECRET_INTERPOLATION',
+  'CODE_INJECTION_EVAL',
+  'CODE_INJECTION_NEW_FUNCTION',
+  'CODE_INJECTION_VM',
+  'XSS_DANGEROUS_HTML',
+  'XSS_INNERHTML',
+  'XSS_DOCUMENT_WRITE',
+  'XSS_OUTERHTML',
+  'XSS_JQUERY_HTML',
+  'XSS_V_HTML',
+  'PATH_TRAVERSAL_FS',
+  'PATH_TRAVERSAL_DOTDOT',
+  'TEMPLATE_INJECTION_EJS',
+  'TEMPLATE_INJECTION_UNESCAPED',
+  'UNSAFE_DESERIALIZE_YAML',
+  'UNSAFE_DESERIALIZE_UNSERIALIZE',
 ]);
 
 export class InjectionTester extends BaseAgent {

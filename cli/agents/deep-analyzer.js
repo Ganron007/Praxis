@@ -38,7 +38,7 @@ import { logSwallowed } from '../core/errors.js';
 import path from 'path';
 import { displayPath } from '../core/paths.js';
 import { resolveScanDirs } from '../core/results-dir.js';
-import { createProvider, autoDetectProvider } from '../providers/llm-provider.js';
+import { autoDetectProvider } from '../providers/llm-provider.js';
 import { readFileCapped } from './base-agent.js';
 import { ASTParser, ScopeTree, TaintTracker, GuardrailDetector } from '../core/ast/index.js';
 
@@ -192,6 +192,7 @@ const SINGLE_TIER_SYSTEM = `You are a security code auditor performing taint ana
 2. **Sanitized**: Is there sanitization, validation, or encoding between the source and sink that neutralizes the risk?
 3. **Exploitability**: Rate as "confirmed", "likely", "unlikely", or "false_positive".
 4. **Reasoning**: One sentence explaining your verdict.
+5. **Fix**: For "confirmed" and "likely" findings, provide "fix": "<specific actionable code fix or null>" — a concrete code change (or precise config/library change) that remediates this finding. For "unlikely" and "false_positive" findings, set "fix": null.
 
 Respond with a JSON array ONLY. No markdown, no explanation outside JSON.
 
@@ -200,7 +201,8 @@ Respond with a JSON array ONLY. No markdown, no explanation outside JSON.
   "tainted": true|false,
   "sanitized": true|false,
   "exploitability": "confirmed"|"likely"|"unlikely"|"false_positive",
-  "reasoning": "<one sentence>"
+  "reasoning": "<one sentence>",
+  "fix": "<specific actionable code fix or null>"
 }]
 
 Rules:
@@ -208,7 +210,8 @@ Rules:
 - If there is a validation library (zod, joi, yup, ajv) or sanitization function between input and sink, mark sanitized=true.
 - If the code is in a test file, example, or documentation, mark as false_positive.
 - If you cannot determine taint flow from the provided context, mark exploitability as "unlikely" rather than guessing.
-- Be conservative: only mark "confirmed" when there is a clear, unsanitized path from user input to dangerous sink.`;
+- Be conservative: only mark "confirmed" when there is a clear, unsanitized path from user input to dangerous sink.
+- Only confirmed/likely findings carry a "fix"; keep it specific (exact API/config), not generic advice.`;
 
 // =============================================================================
 // DEEP ANALYZER
@@ -253,17 +256,13 @@ export class DeepAnalyzer {
    * Returns null if no provider is available.
    */
   static create(rootPath, options = {}) {
-    if (options.local) {
-      const provider = createProvider('gemma4', null, {
-        model:   options.model,
-        baseUrl: options.baseUrl || options.ollamaUrl,
-      });
-      return new DeepAnalyzer({ ...options, provider });
-    }
-
+    // Zero hardwired providers: explicit --provider wins (incl. gemma4);
+    // --local delegates to auto-detection (Ollama with the requested
+    // model/baseUrl, never a forced gemma4); otherwise env/.env detection.
     const provider = autoDetectProvider(rootPath, {
       provider: options.provider,
-      baseUrl:  options.baseUrl,
+      local:    options.local,
+      baseUrl:  options.baseUrl || options.ollamaUrl,
       model:    options.model,
     });
     if (!provider) return null;
@@ -788,12 +787,22 @@ export class DeepAnalyzer {
     }
     if (!Array.isArray(parsed)) return [];
 
-    return parsed.filter(item =>
-      item.findingId &&
-      typeof item.tainted === 'boolean' &&
-      typeof item.sanitized === 'boolean' &&
-      ['confirmed', 'likely', 'unlikely', 'false_positive'].includes(item.exploitability)
-    );
+    return parsed
+      .filter(item =>
+        item.findingId &&
+        typeof item.tainted === 'boolean' &&
+        typeof item.sanitized === 'boolean' &&
+        ['confirmed', 'likely', 'unlikely', 'false_positive'].includes(item.exploitability)
+      )
+      .map(item => ({
+        ...item,
+        // Fix suggestions only exist for actionable verdicts; normalize the
+        // rest to null so consumers (fix from-report) never act on them.
+        fix: (item.exploitability === 'confirmed' || item.exploitability === 'likely')
+          && typeof item.fix === 'string' && item.fix.trim()
+          ? item.fix
+          : null,
+      }));
   }
 
   /**

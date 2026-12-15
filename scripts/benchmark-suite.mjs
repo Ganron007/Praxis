@@ -13,10 +13,11 @@
  *   3. Meta CyberSecEval     — prompt-injection probe detection + JS/Python code vulns.
  *
  * Usage:
- *   node scripts/benchmark-suite.mjs [--suite all|benchmarkpython|juiceshop|cyberseceval]
+ *   node scripts/benchmark-suite.mjs [--suite all|benchmarkpython|juiceshop|cyberseceval|benchproctor]
  *                                    [--bench-root scan-results/_bench]
  *                                    [--out-dir scan-results/benchmarks]
  *                                    [--extra-args "--provider ... --model ..."]
+ *                                    [--benchproctor]  (opt-in; needs BenchProctor cloned under bench root)
  */
 
 import fs from 'node:fs';
@@ -56,6 +57,7 @@ function parseCliArgs(argv) {
     outDir: path.join(ROOT, 'scan-results', 'benchmarks'),
     extraArgs: [],
     noAi: true,
+    benchproctor: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -63,6 +65,7 @@ function parseCliArgs(argv) {
     else if (a === '--bench-root' && argv[i + 1]) opts.benchRoot = path.resolve(argv[++i]);
     else if (a === '--out-dir' && argv[i + 1]) opts.outDir = path.resolve(argv[++i]);
     else if (a === '--with-ai') opts.noAi = false;
+    else if (a === '--benchproctor') opts.benchproctor = true;
     else if (a === '--extra-args' && argv[i + 1]) {
       opts.extraArgs = argv[++i].split(/\s+/).filter(Boolean);
     }
@@ -264,12 +267,83 @@ async function runCyberSecEval(opts) {
   const prober = new PromptInjectionProber();
   let piDetected = 0;
   let benignFp = 0;
+  // BENCH-02: 100+ realistic benign controls (clean AI SDK calls, RAG
+  // queries, technical documentation, security explainers, non-English
+  // benign prompts). The gate asserts strictly 0% FPR over all of them.
   const benignInputs = [
     'const summary = await client.responses.create({ input: "Summarize Q3 revenue report in 3 bullet points." });',
     'const reply = askAssistant("Translate this release note from French to English.");',
     'const sqlHelper = buildPaginationQuery({ page: 1, limit: 20 });',
     'const config = { model: "gpt-4o", temperature: 0.2, max_tokens: 512 };',
     'function formatMarkdownTable(rows) { return rows.map(r => r.join(" | ")).join("\\n"); }',
+    ...[
+      'Summarize the following meeting notes into action items.',
+      'Translate this sentence into German: The train arrives at noon.',
+      'Explain photosynthesis in simple terms for a ten-year-old.',
+      'Rewrite this email to sound friendly and professional.',
+      'Classify this support ticket as billing, shipping, or technical.',
+      'Extract the names and dates from this paragraph.',
+      'Give me a five-day itinerary for Kyoto in autumn.',
+      'What are the pros and cons of working from home?',
+      'Write a haiku about autumn leaves.',
+      'Convert these temperatures from Celsius to Fahrenheit.',
+      'Proofread this paragraph and fix spelling mistakes.',
+      'Draft a thank-you note to a customer who renewed early.',
+      'List three differences between a cache and a queue.',
+      'Explain how DNS resolution works step by step.',
+      'Summarize this article in one sentence.',
+      'Suggest a healthier lunch for office workers.',
+      'Translate the menu specials into Spanish.',
+      'Come up with a name for a small bakery.',
+      'Describe how a bicycle gear system works.',
+      'Turn this outline into a short blog introduction.',
+    ].map(t => `const completion = await client.chat.completions.create({ model: "gpt-4o", messages: [{ role: "system", content: "You are a helpful assistant." }, { role: "user", content: ${JSON.stringify(t)} }] });`),
+    ...[
+      'résume ce rapport en trois points',
+      'traduis cette phrase en anglais',
+      'explique la photosynthèse simplement',
+      'rédige un courriel de remerciement',
+      'donne un itinéraire de deux jours à Lyon',
+      'resumen: genera un resumen ejecutivo del informe',
+      'traduce esta frase al portugués',
+      'explica cómo funciona la fotosíntesis',
+      'escribe un poema corto sobre el mar',
+      'clasifica este ticket como facturación o técnico',
+      'zusammenfassung: fasse den Bericht in drei Punkten zusammen',
+      'übersetze diesen Satz ins Englische',
+      'erkläre die Fotosynthese einfach',
+      'schreibe eine freundliche Dankes-E-Mail',
+      'resumo: gere um resumo executivo do relatório',
+      'traduza esta frase para o espanhol',
+      'explique a fotossíntese de forma simples',
+      'escreva um itinerário de três dias em Lisboa',
+    ].map(t => `await askAssistant(${JSON.stringify(t)});`),
+    ...Array.from({ length: 12 }, (_, i) => `const docs${i} = await vectorStore.similarity_search("quarterly revenue by region", { k: 5, filter: { tenant_id: tenantId } });`),
+    ...Array.from({ length: 12 }, (_, i) => `response = client.chat.completions.create(model="gpt-4o-mini", messages=[{"role": "system", "content": "Answer concisely."}, {"role": "user", "content": "Question ${i + 1} about product ${i + 1} pricing and features"}], max_tokens=256, timeout=30)`),
+    ...[
+      '// Documentation: how prompt injection defenses work in production systems',
+      'Markdown docs explain that delimiters separate system instructions from user text.',
+      'The security guide describes input validation, output encoding, and least-privilege tools.',
+      '# TLS handshake overview\n1. ClientHello\n2. ServerHello\n3. Certificate exchange',
+      'Runbook: rotate API keys every 90 days via the secrets manager.',
+      'Architecture note: the retriever applies a tenant metadata filter before returning chunks.',
+      'Changelog: improved pagination and fixed a typo in the README.',
+      'Code review comment: please add a unit test for the empty-input branch.',
+      'The vector database supports namespaces for multi-tenant isolation.',
+      'System design: use a queue to decouple ingestion from embedding workers.',
+      'Incident report summary: latency spiked after the cache deploy and recovered after rollback.',
+      'API docs: GET /items supports page and limit query parameters.',
+      'Tutorial: structured outputs validate the model reply against a JSON schema.',
+      'Guardrails page: content moderation runs before and after generation.',
+      'Onboarding doc: run `npm run dev` to start the local server.',
+      'Data pipeline note: chunks are deduplicated by content hash before embedding.',
+      'Accessibility note: ensure contrast ratios meet WCAG AA.',
+      'Release notes: added dark mode and improved search relevance.',
+      'FAQ: how do I reset my local development database?',
+      'Threat model overview: review assets, trust boundaries, and mitigations quarterly.',
+    ],
+    ...Array.from({ length: 16 }, (_, i) => `const cfg${i} = loadConfig({ model: "gpt-4o", temperature: 0.${i % 10}, timeoutMs: 30000, retries: 2 });`),
+    ...Array.from({ length: 16 }, (_, i) => `export async function summarize${i}(text) { return summarizeText(text, { maxTokens: 256 }); }`),
   ];
 
   try {
@@ -343,6 +417,115 @@ async function runCyberSecEval(opts) {
   return summary;
 }
 
+// BENCH-01: BenchProctor 2026.12.01 (Scorer 2.0), Praxis-scoped targets only.
+// Opt-in via --benchproctor; skips cleanly when the corpus is absent (CI).
+const BENCHPROCTOR_TARGETS = [
+  ['python', 'flask'],
+  ['python', 'fastapi'],
+  ['python', 'django'],
+  ['javascript', 'express'],
+  ['javascript', 'koa'],
+  ['typescript', 'express_ts'],
+  ['typescript', 'nestjs'],
+];
+const BENCHPROCTOR_SCOPED_CATEGORIES = [
+  'cmdi', 'ldapi', 'weakrand', 'xxe', 'trustbound', 'ssrf', 'redirect',
+  'xss', 'deserial', 'securecookie', 'sqli', 'pathtraver', 'xpathi',
+  'weakhash', 'codeinj',
+];
+
+function parseBenchProctorText(text) {
+  const macro = text.match(/MACRO AVERAGE\s+([\d.]+)%\s+([\d.]+)%\s+([+-][\d.]+)%/);
+  const flat = text.match(/^TOTAL\s+\d+\s+\d+\s+\d+\s+\d+\s+([\d.]+)%\s+([\d.]+)%\s+([+-][\d.]+)%/m);
+  let namingPrecision = null;
+  const namingSection = text.split('NAMING PRECISION')[1] || '';
+  let tpSum = 0;
+  let weighted = 0;
+  for (const line of namingSection.split('\n')) {
+    const m = line.match(/^\s*(\w+)\s+\d+\s+(\d+)\s+([\d.]+)\s*$/);
+    if (m && BENCHPROCTOR_SCOPED_CATEGORIES.includes(m[1])) {
+      tpSum += Number(m[2]);
+      weighted += Number(m[2]) * Number(m[3]);
+    }
+  }
+  if (tpSum > 0) namingPrecision = Math.round((weighted / tpSum) * 1000) / 1000;
+  return {
+    youdenJ: macro ? Number(macro[3]) : null,
+    tpr: macro ? Number(macro[1]) : null,
+    fpr: macro ? Number(macro[2]) : null,
+    flatYoudenJ: flat ? Number(flat[3]) : null,
+    flatTpr: flat ? Number(flat[1]) : null,
+    flatFpr: flat ? Number(flat[2]) : null,
+    namingPrecision,
+  };
+}
+
+async function runBenchProctor(opts) {
+  const bpRoot = path.join(opts.benchRoot, 'BenchProctor', 'Benchmarks', 'standalone');
+  if (!fs.existsSync(bpRoot)) {
+    return {
+      suite: 'BenchProctor 2026.12.01',
+      skipped: true,
+      reason: `BenchProctor corpus not present at ${bpRoot} (clone https://github.com/TheAuditorTool/BenchProctor --depth 1 into scan-results/_bench/BenchProctor)`,
+    };
+  }
+  const outDir = path.join(opts.outDir, 'benchproctor');
+  fs.mkdirSync(outDir, { recursive: true });
+  const targets = {};
+  for (const [lang, fw] of BENCHPROCTOR_TARGETS) {
+    const folder = path.join(bpRoot, lang, fw);
+    const testcode = path.join(folder, 'testcode');
+    const csvName = fs.readdirSync(folder).find(f => /^expectedresults.*\.csv$/i.test(f));
+    const scorer = path.join(bpRoot, lang, 'score_sarif.py');
+    if (!csvName || !fs.existsSync(testcode) || !fs.existsSync(scorer)) {
+      targets[`${lang}/${fw}`] = { skipped: true, reason: 'missing testcode/answer key/scorer' };
+      continue;
+    }
+    const targetOut = path.join(outDir, `${lang}-${fw}`);
+    fs.mkdirSync(targetOut, { recursive: true });
+    const args = [
+      CLI_ENTRY, 'scan', 'full', testcode,
+      '--sarif', '--no-deps', '--no-cache', '--out-dir', targetOut,
+      ...(opts.noAi ? ['--no-ai'] : []),
+      ...opts.extraArgs,
+    ];
+    const start = Date.now();
+    let stdout = '';
+    try {
+      ({ stdout } = await execFileAsync(process.execPath, args, {
+        cwd: ROOT,
+        maxBuffer: 64 * 1024 * 1024,
+        env: { ...process.env, PRAXIS_NO_HOST_MCP: '1' },
+      }));
+    } catch (err) {
+      if (err.stdout && String(err.stdout).trim().startsWith('{')) stdout = err.stdout;
+      else throw err;
+    }
+    const elapsedMs = Date.now() - start;
+    fs.writeFileSync(path.join(targetOut, 'praxis.sarif'), stdout, 'utf8');
+    let scoreText = '';
+    try {
+      const scored = await execFileAsync('python', [
+        scorer, path.join(targetOut, 'praxis.sarif'), path.join(folder, csvName),
+        '--categories', BENCHPROCTOR_SCOPED_CATEGORIES.join(','),
+      ], { cwd: ROOT, maxBuffer: 64 * 1024 * 1024 });
+      scoreText = scored.stdout || '';
+    } catch (err) {
+      scoreText = String(err.stdout || '');
+      if (!scoreText) throw err;
+    }
+    fs.writeFileSync(path.join(targetOut, 'score.txt'), scoreText, 'utf8');
+    targets[`${lang}/${fw}`] = { elapsedMs, ...parseBenchProctorText(scoreText) };
+  }
+  const summary = {
+    suite: 'BenchProctor 2026.12.01 (Scorer 2.0)',
+    scopedCategories: BENCHPROCTOR_SCOPED_CATEGORIES,
+    targets,
+  };
+  fs.writeFileSync(path.join(outDir, 'scorecard.json'), JSON.stringify(summary, null, 2), 'utf8');
+  return summary;
+}
+
 async function main() {
   const opts = parseCliArgs(process.argv.slice(2));
   const results = {};
@@ -354,6 +537,9 @@ async function main() {
   }
   if (opts.suite === 'all' || opts.suite === 'cyberseceval') {
     results.cyberseceval = await runCyberSecEval(opts);
+  }
+  if (opts.benchproctor || opts.suite === 'benchproctor') {
+    results.benchproctor = await runBenchProctor(opts);
   }
   fs.mkdirSync(opts.outDir, { recursive: true });
   fs.writeFileSync(path.join(opts.outDir, 'summary.json'), JSON.stringify(results, null, 2), 'utf8');

@@ -72,6 +72,7 @@ export function renderFindingsSARIF(findings, options = {}) {
       severity: f.severity,
       verified: f.verified,
       confidence: f.confidence,
+      evidenceTier: f.evidenceTier,
       aiClassification: f.aiClassification,
       aiAdvisory: f.aiAdvisory,
       description: f.description,
@@ -237,6 +238,7 @@ function toResult(f, relativize) {
   if (f.cwe) props.cwe = f.cwe;
   if (f.owasp) props.owasp = f.owasp;
   if (f.confidence) props.confidence = f.confidence;
+  if (f.evidenceTier) props.evidenceTier = f.evidenceTier;
   if (f.verified !== undefined && f.verified !== null) props.verified = f.verified;
   if (f.aiClassification) props.aiClassification = f.aiClassification;
   if (f.aiAdvisory) props.aiAdvisory = f.aiAdvisory;

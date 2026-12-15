@@ -12,15 +12,13 @@
 import fs from 'fs';
 import path from 'path';
 import { createFinding, ruleTableLineMask } from '../../agents/base-agent.js';
+import { HTTP_SOURCE_RE, AI_LLM_SOURCE_RE, AI_RAG_SOURCE_RE, AI_TOOL_SOURCE_RE, SANITIZER_CALL_RE } from './taint-vocab.js';
 
 const SUPPORTED_EXTS = new Set(['.py', '.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs']);
 
-const HTTP_SOURCE_RE = /\b(?:req\.(?:body|query|params|headers|cookies|file|files)|request\.(?:args|form|values|cookies|headers|json|data|GET|POST|files|params|query|body|get_json|get_data)|flask\.request\.(?:args|form|values|cookies|headers|json|data)|ctx\.(?:request|query|params|body)|event\.(?:body|queryStringParameters|headers)|searchParams\.get|formData\.get)\b/;
-const AI_LLM_SOURCE_RE = /\b(?:completion\.choices|choices\[0\]\.message\.content|response\.output_text|message\.content|ai_response|llm_output|llmOutput|model_output|modelOutput)\b|\.(?:chat\.completions\.create|messages\.create|generate_content)\s*\(/;
-const AI_RAG_SOURCE_RE = /\b(?:page_content|pageContent|retrieved_docs|retrievedDocs|retrieved_chunks|similarity_search|similaritySearch|get_relevant_documents)\b/;
-const AI_TOOL_SOURCE_RE = /\b(?:tool_result|toolResult|tool_output|toolOutput|function_result|mcp_result|call_tool)\b/;
-
-const SANITIZER_CALL_RE = /\b(?:html\.escape|markupsafe\.escape|cgi\.escape|escape_html|escape_for_html|DOMPurify\.sanitize|validator\.escape|shlex\.quote|urllib\.parse\.quote(?:_plus)?|encodeURIComponent|ldap\.filter\.escape_filter_chars|os\.path\.basename|parseInt|parseFloat|Number|int|float|defusedxml)\s*\(/;
+// Process-local analyzeFiles memo (see analyzeFiles): keyed by
+// supported-file path+mtime+size signature, bounded to 8 entries.
+const analyzeFilesCache = new Map();
 
 const RANDOM_CALL_RE = /\b(?:random\.(?:random|randint|randrange|choice|choices|uniform|getrandbits)|Math\.random)\s*\(/;
 const SECURITY_RANDOM_NAME_RE = /(?:token|secret|session|cookie|csrf|nonce|auth|password|passwd|pwd|reset|key|salt|otp|pin|ticket|hash|rand|map\b|remember)/i;
@@ -166,12 +164,48 @@ function mergeStates(a, b) {
  * `base64.b64decode(tmp).decode()` → [tmp(value)].
  */
 function exprValueIdentifiers(s) {
-  const code = String(s)
-    .replace(/`(?:\\.|[^`\\]|\$\{[^}]*\})*`/g, m => [...m.matchAll(/\$\{([^}]*)\}/g)].map(x => x[1]).join(' '))
-    .replace(/f"(?:\\.|[^"\\]|\{[^}]*\})*"/g, m => [...m.matchAll(/\{([^}]*)\}/g)].map(x => x[1]).join(' '))
-    .replace(/f'(?:\\.|[^'\\]|\{[^}]*\})*'/g, m => [...m.matchAll(/\{([^}]*)\}/g)].map(x => x[1]).join(' '))
-    .replace(/'(?:\\.|[^'\\])*'/g, "''")
-    .replace(/"(?:\\.|[^"\\])*"/g, '""');
+  // Single-pass string scanner: literal contents are dropped, interpolation
+  // contents (`${…}`, f-string `{…}`) are kept as code. The previous
+  // regex chain stripped '…' spans before "…" spans, so a double-quoted
+  // literal containing an apostrophe (`"…'" + q + "'"`) deleted the code
+  // between the two apostrophes — including the tainted identifier.
+  const src = String(s);
+  let code = '';
+  let i = 0;
+  while (i < src.length) {
+    const c = src[i];
+    const isFString = (c === 'f' || c === 'F') && (src[i + 1] === '"' || src[i + 1] === "'")
+      && (i === 0 || !/[A-Za-z0-9_$]/.test(src[i - 1]));
+    if (c === '"' || c === "'" || c === '`' || isFString) {
+      const quote = isFString ? src[i + 1] : c;
+      const isTemplate = isFString || quote === '`';
+      i += isFString ? 2 : 1;
+      code += quote === '`' ? '``' : `${quote}${quote}`;
+      let depth = 0;
+      while (i < src.length) {
+        const ch = src[i];
+        if (ch === '\\') { i += 2; continue; }
+        if (isTemplate && depth === 0 && ((quote === '`' && ch === '$' && src[i + 1] === '{') || (isFString && ch === '{'))) {
+          i += quote === '`' ? 2 : 1;
+          depth = 1;
+          code += ' ';
+          continue;
+        }
+        if (isTemplate && depth > 0) {
+          if (ch === '{') depth++;
+          else if (ch === '}') { depth--; if (depth === 0) { i++; continue; } }
+          code += ch;
+          i++;
+          continue;
+        }
+        if (ch === quote) { i++; break; }
+        i++;
+      }
+      continue;
+    }
+    code += c;
+    i++;
+  }
   const out = [];
   for (const m of code.matchAll(/\b([A-Za-z_][A-Za-z0-9_]*)\b/g)) {
     const rest = code.slice(m.index + m[1].length);
@@ -263,7 +297,7 @@ const SINK_SPECS = [
     cwe: 'CWE-89',
     owasp: 'A05:2025',
     severity: 'critical',
-    re: /\b(?:cursor|cur|conn|con|connection|db|pool|sequelize|knex|session)\.(?:execute|executemany|query|raw)\s*\(([^;\n]+)\)/,
+    re: /\b[\w$]*(?:cursor|cur|conn|con|connection|db|database|pool|sequelize|knex|session|client)\w*\.(?:execute|executemany|query|raw)\s*\(([^;\n]+)\)|\.from_statement\s*\(\s*text\s*\(([^;\n]+)\)|\bsql\.raw\s*\(([^;\n]+)\)|\.run\s*\(\s*sql\.raw\s*\(([^;\n]+)\)/,
     checkArg(rawArgs, _line, evalExpr) {
       const args = splitCallArgs(rawArgs);
       if (args.length >= 2) return null; // parameterized bind tuple/array provided
@@ -307,7 +341,7 @@ const SINK_SPECS = [
     cwe: 'CWE-79',
     owasp: 'A05:2025',
     severity: 'high',
-    re: /\b(?:make_response|flask\.make_response|Markup|res\.send|response\.write|document\.write(?:ln)?)\s*\(([^;\n]+)\)/,
+    re: /\b(?:make_response|flask\.make_response|Markup|HTMLResponse|res\.send|response\.write|document\.write(?:ln)?)\s*\(([^;\n]+)\)/,
     checkArg(rawArgs, _line, evalExpr) {
       const args = splitCallArgs(rawArgs);
       const st = evalExpr(args[0] || '');
@@ -336,9 +370,30 @@ const SINK_SPECS = [
     cwe: 'CWE-601',
     owasp: 'A01:2025',
     severity: 'medium',
-    re: /\b(?:flask\.redirect|redirect|res\.redirect)\s*\(([^;\n]+)\)/,
-    checkArg(rawArgs, _line, evalExpr) {
-      const args = splitCallArgs(rawArgs);
+    re: /\b(?:flask\.redirect|redirect|res\.redirect|RedirectResponse)\s*\(([^;\n]+)\)|\bHTTPException\s*\(([^;\n]+)\)/,
+    // URL allowlist guard (urlparse + netloc/hostname check with early
+    // return) before the redirect makes the target provably constrained.
+    guardSafe(rawArgs, codeAround, fullCode, sinkLine) {
+      if (!rawArgs) return false;
+      let text = codeAround || '';
+      if (fullCode && sinkLine) {
+        const pos = fullCode.indexOf(String(sinkLine).trim().slice(0, 60));
+        if (pos > 0) text += '\n' + fullCode.slice(0, pos);
+      }
+      return /\burlparse\s*\(/.test(text)
+        && /\b(?:netloc|hostname)\b/.test(text)
+        && /\breturn\b/.test(text);
+    },
+    checkArg(rawArgs, _line, evalExpr, codeAround, fullCode) {
+      if (this.guardSafe(rawArgs, codeAround, fullCode, _line)) return null;
+      const raw = rawArgs || '';
+      // HTTPException carries the redirect target in a Location header.
+      const loc = raw.match(/Location["']?\s*:\s*([^,}\n]+)/);
+      if (loc) {
+        const st = evalExpr(loc[1]);
+        return st.tainted ? st : null;
+      }
+      const args = splitCallArgs(raw);
       const st = evalExpr(args[0] || '');
       return st.tainted ? st : null;
     },
@@ -368,11 +423,12 @@ const SINK_SPECS = [
     cwe: 'CWE-643',
     owasp: 'A05:2025',
     severity: 'high',
-    re: /(?:\betree\.XPath|\.xpath|\.findall|\.find)\s*\(([^;\n]+)\)/,
+    re: /(?:\betree\.XPath|\.xpath|\.findall|\.find|\.evaluate)\s*\(([^;\n]+)\)/,
     checkArg(rawArgs, line, evalExpr) {
       // Skip JS Array.prototype.find(fn) callbacks
       if (/=>/.test(rawArgs) || /^\s*(?:function\b|\w+\s*=>)/.test(rawArgs)) return null;
       if (/\.(?:find)\s*\(/.test(line) && !/(?:xml|root|tree|doc|elem|xpath)/i.test(line)) return null;
+      if (/\.(?:evaluate)\s*\(/.test(line) && !/(?:xpath|xml|doc|elem)/i.test(line)) return null;
       const args = splitCallArgs(rawArgs);
       const st = evalExpr(args[0] || '');
       return st.tainted ? st : null;
@@ -399,7 +455,7 @@ const SINK_SPECS = [
     cwe: 'CWE-502',
     owasp: 'A08:2025',
     severity: 'critical',
-    re: /\b(?:pickle\.loads?|marshal\.loads?|dill\.loads?|yaml\.unsafe_load|yaml\.load)\s*\(([^;\n]+)\)/,
+    re: /\b(?:pickle\.loads?|marshal\.loads?|dill\.loads?|yaml\.unsafe_load|yaml\.load|jsYaml\.load|jsYaml\.loadAll|yaml\.loadAll)\s*\(([^;\n]+)\)/,
     checkArg(rawArgs, line, evalExpr) {
       if (/\byaml\.load\b/.test(line) && /\bSafeLoader\b/.test(line)) return null;
       const args = splitCallArgs(rawArgs);
@@ -469,8 +525,14 @@ export class DataflowAnalyzer {
         if (!pyFn && line.includes('{')) {
           const rest = line.slice(line.indexOf('{') + 1).replace(/\}\s*;?\s*$/, '');
           if (rest.trim()) bodyLines.push(rest);
+        } else if (arrowFn && line.includes('=>')) {
+          // Brace-less arrow expression body (`const f = () => expr;`) —
+          // the body is exactly this expression, not the following chunk.
+          const expr = line.slice(line.indexOf('=>') + 2).trim();
+          if (expr) bodyLines.push(expr.replace(/;\s*$/, ''));
         }
-        for (let j = i + 1; j < Math.min(lines.length, i + 120); j++) {
+        const capturedExprBody = arrowFn && !line.includes('{') && bodyLines.length > 0;
+        for (let j = i + 1; !capturedExprBody && j < Math.min(lines.length, i + 120); j++) {
           const b = lines[j];
           if (pyFn) {
             if (b.trim() && !b.trim().startsWith('#') && getIndent(b) <= indent) break;
@@ -480,10 +542,17 @@ export class DataflowAnalyzer {
           bodyLines.push(b);
         }
         const bodyText = bodyLines.join('\n');
-        const returnsSource = HTTP_SOURCE_RE.test(bodyText) || AI_LLM_SOURCE_RE.test(bodyText) || AI_RAG_SOURCE_RE.test(bodyText);
         const sanitizes = SANITIZER_CALL_RE.test(bodyText);
         const returnMatch = bodyText.match(/\breturn\s+([^\n;]+)/);
         const retExpr = returnMatch ? returnMatch[1].trim() : '';
+        // Scope source detection to the RETURN expression when one exists:
+        // a source mentioned anywhere in a long captured body (or in the
+        // following chunk a brace-less arrow accidentally swallows) must
+        // not make the function "return source" — e.g. a CLI arg parser
+        // returning its opts object, or a homedir path helper.
+        const returnsSource = retExpr
+          ? (HTTP_SOURCE_RE.test(retExpr) || AI_LLM_SOURCE_RE.test(retExpr) || AI_RAG_SOURCE_RE.test(retExpr))
+          : (HTTP_SOURCE_RE.test(bodyText) || AI_LLM_SOURCE_RE.test(bodyText) || AI_RAG_SOURCE_RE.test(bodyText));
         const returnsConst = Boolean(retExpr && (/^['"][^'"]*['"]$/.test(retExpr) || /^\d+$/.test(retExpr)));
         // Param names may carry Python vararg markers (`*args`, `**kwargs`) or
         // other regex metacharacters — strip/escape before building a RegExp.
@@ -733,6 +802,15 @@ export class DataflowAnalyzer {
       const ce = evalConstExpr(s, constMap);
       if (ce.known) return makeState({ tainted: false, sanitized: true, constVal: ce.val });
 
+      // Constant-folded Python ternary `<a> if <cond> else <b>`: when the
+      // condition is a known constant, only the taken branch contributes
+      // taint (dead-branch discipline, mirroring the if/else tracking).
+      const ternM = s.match(/^(.+)\s+if\s+(.+?)\s+else\s+(.+)$/);
+      if (ternM) {
+        const cond = evalConstExpr(ternM[2], constMap);
+        if (cond.known) return evalExpr(cond.val ? ternM[1] : ternM[3]);
+      }
+
       // Explicit sanitizer call clears taint
       if (SANITIZER_CALL_RE.test(s)) return makeState({ tainted: false, sanitized: true });
 
@@ -868,6 +946,7 @@ export class DataflowAnalyzer {
         description: `Taint analysis traced untrusted ${sourceKind || 'user'} data through variable assignments into ${spec.cwe} sink.`,
         matched: String(matched).slice(0, 120),
         confidence: 'high',
+        evidenceTier: 'proven',
         verified: true,
         verifierNote: `Confirmed ${sourceKind || 'user'} dataflow to sink via intra/cross-module analysis`,
         cwe: spec.cwe,
@@ -912,8 +991,15 @@ export class DataflowAnalyzer {
         }
       }
 
-      // Reset function-local scope at new top-level def/function definitions
-      if (/^(?:async\s+)?(?:def\s+|function\s+|export\s+(?:async\s+)?function\s+)/.test(trimmed) && indent === 0) {
+      // Reset function-local scope at new function definitions (ENG-01):
+      // top-level AND nested Python `def`s, JS `function` declarations, and
+      // JS arrow-function declarations — otherwise taint from an enclosing
+      // scope bleeds into an unrelated inner function that reuses a name.
+      const isScopeReset = ext === '.py'
+        ? /^(?:async\s+)?def\s+[A-Za-z_]\w*\s*\(/.test(trimmed)
+        : (/^(?:export\s+)?(?:async\s+)?function\s+[A-Za-z_$][\w$]*\s*\(/.test(trimmed)
+          || /^(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/.test(trimmed));
+      if (isScopeReset) {
         env = new Map();
         constMap = new Map();
         containers = new Map();
@@ -935,6 +1021,16 @@ export class DataflowAnalyzer {
         if (fnDefM && (toolHandlerNames.has(fnDefM[1]) || isPyDecoratorTarget)) {
           const params = fnDefM[2].split(',').map(p => p.trim().replace(/^\*+/, '').split(/[:=]/)[0].trim()).filter(p => p && p !== 'self' && p !== 'cls');
           if (params[0]) env.set(params[0], makeState({ tainted: true, sourceKind: 'tool' }));
+        }
+        // Seed FastAPI-style dependency params as HTTP-source taint:
+        // `field: str = Form('')`, `q: str = Query(...)` etc. are declared
+        // user input by construction, like req.query in JS handlers.
+        if (fnDefM && ext === '.py') {
+          for (const seg of fnDefM[2].split(',')) {
+            if (!/\b(?:Form|Query|Path|Header|Body|Cookie|File|UploadFile)\s*\(/.test(seg)) continue;
+            const pname = seg.trim().replace(/^\*+/, '').split(/[:=]/)[0].trim();
+            if (pname && pname !== 'self' && pname !== 'cls') env.set(pname, makeState({ tainted: true, sourceKind: 'http' }));
+          }
         }
         if (/^\s*@(?:\w+\.)*(?:mcp\.)?tool\b/.test(raw)) pendingPyToolDecorator = true;
         const inlineParams = inlineToolParams.get(lineNo);
@@ -1026,8 +1122,10 @@ export class DataflowAnalyzer {
         }
       }
 
-      // Trust boundary sink: session[k] = tainted
-      const sessMatch = raw.match(/\b(?:flask\.)?(?:session|req\.session)\s*\[\s*['"][^'"]+['"]\s*\]\s*=\s*(.+)$/);
+      // Trust boundary sink: session[k] = tainted / session.user = tainted /
+      // app.locals.x = tainted (ENG-02/BenchProctor JS form)
+      const sessMatch = raw.match(/\b(?:flask\.)?(?:session|req\.session)\s*\[\s*['"][^'"]+['"]\s*\]\s*=\s*(.+)$/)
+        || raw.match(/\b(?:[\w$]+\.)?(?:session|locals)\.[\w$]+\s*=\s*(.+)$/);
       if (sessMatch) {
         const rhsState = evalExpr(sessMatch[1]);
         if (rhsState.tainted) {
@@ -1070,6 +1168,17 @@ export class DataflowAnalyzer {
         const [, lName, rhs] = listAppend;
         if (!containers.has(lName)) containers.set(lName, { keys: new Map(), items: [] });
         containers.get(lName).items.push(evalExpr(rhs));
+      }
+
+      // Bare list pop/shift statement `lst.pop(0);` — mutates the tracked
+      // container exactly like the assignment form (later index reads must
+      // see the post-pop contents, e.g. pop(0) then lst[1] is the former
+      // third element, not the tainted second one).
+      const barePop = trimmed.match(/^([A-Za-z_]\w*)\.(pop|shift)\s*\((\d*)\s*\)\s*;?$/);
+      if (barePop && containers.has(barePop[1])) {
+        const items = containers.get(barePop[1]).items;
+        const idx = barePop[3] !== '' && ext === '.py' ? Number(barePop[3]) : (barePop[2] === 'shift' ? 0 : Math.max(0, items.length - 1));
+        if (items.length > 0) items.splice(Math.min(idx, items.length - 1), 1);
       }
 
       // List pop `lst.pop(idx)` / `lst.shift()`
@@ -1189,18 +1298,48 @@ export class DataflowAnalyzer {
       }
 
       // Sink checks
+      // ENG-01: bounded multi-line sink-call joining — a sink call whose
+      // parentheses stay unclosed at EOL (max 10 lines, mirroring the
+      // multi-line assignment joining above) is matched as one logical
+      // line so `cursor.execute(\n  q + user\n)` traces like its
+      // single-line form. Continuation lines are consumed, not re-scanned.
+      let sinkRaw = raw;
+      {
+        const opens = (raw.match(/\(/g) || []).length;
+        const closes = (raw.match(/\)/g) || []).length;
+        // Only join when this line actually opens a sink-shaped call —
+        // otherwise any unclosed registration/def line would swallow the
+        // following lines and misattribute their findings to itself.
+        const SINK_HINT_RE = /\b(?:execute|executemany|query|raw|eval|exec|execSync|spawn|spawnSync|execFile|system|popen|subprocess|send|write|fetch|axios|redirect|evaluate|findall|from_statement|sql|HTMLResponse|RedirectResponse|HTTPException|loads|load|from_string|Template)\s*\(/;
+        if (opens > closes && SINK_HINT_RE.test(raw)) {
+          const joined = [raw.trim()];
+          let depth = opens - closes;
+          let k = i + 1;
+          while (k < lines.length && k < i + 10 && depth > 0) {
+            const nt = lines[k].trim();
+            joined.push(nt);
+            depth += (nt.match(/\(/g) || []).length - (nt.match(/\)/g) || []).length;
+            k++;
+          }
+          if (depth === 0) {
+            sinkRaw = joined.join(' ');
+            i = k - 1;
+          }
+        }
+      }
       const codeAround = lines.slice(Math.max(0, i - 10), Math.min(lines.length, i + 3)).join('\n');
       for (const spec of SINK_SPECS) {
-        const sm = raw.match(spec.re);
+        const sm = sinkRaw.match(spec.re);
         if (!sm) continue;
-        const hitState = spec.checkArg(sm[1], raw, evalExpr, codeAround, code);
+        const captured = sm.slice(1).find(g => g !== undefined) ?? '';
+        const hitState = spec.checkArg(captured, sinkRaw, evalExpr, codeAround, code);
         if (hitState) {
           pushFinding(spec, lineNo, sm[0], hitState.sourceKind);
         } else {
           // Track provably constant/sanitized sink lines so coarse regex rules don't FP on them
-          const firstArg = splitCallArgs(sm[1])[0] || '';
+          const firstArg = splitCallArgs(captured)[0] || '';
           const argState = evalExpr(firstArg);
-          if (argState.hasConst || argState.sanitized || spec.guardSafe?.(sm[1], codeAround)) {
+          if (argState.hasConst || argState.sanitized || spec.guardSafe?.(captured, codeAround, code, sinkRaw)) {
             safeCallLines.add(lineNo);
           }
         }
@@ -1211,6 +1350,18 @@ export class DataflowAnalyzer {
   }
 
   static analyzeFiles(files = []) {
+    // ENG-01 perf: InjectionTester, SSRFProber, and LLMIntegrationScanner
+    // each need this pass; memoize per supported-file signature
+    // (path+mtime+size) so a scan pays the dataflow cost once, not 3x.
+    // Long-lived processes (web UI) stay correct because any file change
+    // alters the signature.
+    const cacheKey = [...new Set(files.filter(f => SUPPORTED_EXTS.has(path.extname(f).toLowerCase())))]
+      .sort()
+      .map(f => { try { const st = fs.statSync(f); return `${f}:${st.mtimeMs}:${st.size}`; } catch { return `${f}:?`; } })
+      .join('\n');
+    const cached = analyzeFilesCache.get(cacheKey);
+    if (cached) return cached;
+
     const moduleIndex = DataflowAnalyzer.buildModuleIndex(files);
     const allFindings = [];
     const safeLinesByFile = new Map();
@@ -1225,7 +1376,10 @@ export class DataflowAnalyzer {
       if (safeCallLines.size > 0) safeLinesByFile.set(file, safeCallLines);
     }
 
-    return { findings: allFindings, safeLinesByFile };
+    const result = { findings: allFindings, safeLinesByFile };
+    analyzeFilesCache.set(cacheKey, result);
+    while (analyzeFilesCache.size > 8) analyzeFilesCache.delete(analyzeFilesCache.keys().next().value);
+    return result;
   }
 }
 

@@ -334,7 +334,7 @@ async function handleSlashCommand(line, state, options) {
       const name = args[0];
       if (!name) {
         console.log(chalk.gray(`  Current: ${state.provider?.name ?? 'none'}`));
-        console.log(chalk.gray('  Usage: /provider <deepseek-flash|openai|kimi|anthropic|deepseek>'));
+        console.log(chalk.gray('  Usage: /provider <name> (e.g. openai, anthropic, kimi, deepseek, ollama)'));
         return true;
       }
       try {

@@ -85,23 +85,16 @@ export class SwarmOrchestrator {
   }
 
   static create(rootPath, options = {}) {
-    if (typeof options.provider === 'string') {
-      // Explicit provider requested
-      const provider = autoDetectProvider(rootPath, { provider: options.provider, model: options.model });
-      if (!provider) return null;
-      return new SwarmOrchestrator({ provider, verbose: options.verbose, budgetCents: options.budgetCents });
-    }
-
-    // Auto-select: prefer deepseek-flash (1M ctx, cheap) then kimi as fallback
-    for (const [providerName, swarmModel] of [
-      ['deepseek-flash', 'deepseek-v4-flash'],
-      ['kimi',           'moonshot-v1-128k'],
-    ]) {
-      const provider = autoDetectProvider(rootPath, { provider: providerName, model: swarmModel });
-      if (provider) return new SwarmOrchestrator({ provider, verbose: options.verbose, budgetCents: options.budgetCents });
-    }
-
-    return null;
+    // Zero hardwired providers: honor explicit --provider/--local/--base-url,
+    // then PRAXIS_LLM_PROVIDER, then any configured .env key (e.g. OpenAI).
+    const provider = autoDetectProvider(rootPath, {
+      provider: options.provider,
+      baseUrl: options.baseUrl,
+      model: options.model,
+      local: options.local,
+    });
+    if (!provider) return null;
+    return new SwarmOrchestrator({ provider, verbose: options.verbose, budgetCents: options.budgetCents });
   }
 
   /**
@@ -230,6 +223,7 @@ ${codeBundle}`;
         line: r.line || 0,
         severity,
         confidence: 'medium',
+        evidenceTier: 'advisory',
         rule: r.rule || `swarm:${role.id}`,
         title: r.title,
         description: r.description,

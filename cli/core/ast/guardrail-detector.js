@@ -62,31 +62,39 @@ export class GuardrailDetector {
   /**
    * Scan code content for active guardrail frameworks.
    *
+   * ENG-01: `hasGuardrails`/`frameworks` reflect ACTIVE USAGE only — an
+   * import with no call site protects nothing. Imported-but-unused
+   * frameworks are reported separately as `importedFrameworks`.
+   *
    * @param {string} code — Source code
-   * @returns {object}    — { hasGuardrails: boolean, frameworks: string[], defenses: string[] }
+   * @returns {object}    — { hasGuardrails, frameworks (used), importedFrameworks, defenses }
    */
   static detect(code = '') {
     if (!code || typeof code !== 'string') {
-      return { hasGuardrails: Boolean(false), frameworks: [], defenses: [] }; // praxis-ignore AI_EVAL_HARNESS_DISABLED_GUARDRAILS — detector result, not disabled eval config
+      return { hasGuardrails: Boolean(false), frameworks: [], importedFrameworks: [], defenses: [] }; // praxis-ignore AI_EVAL_HARNESS_DISABLED_GUARDRAILS — detector result, not disabled eval config
     }
 
-    const detectedFrameworks = [];
-    const detectedDefenses = [];
+    const usedFrameworks = [];
+    const usedDefenses = [];
+    const importedFrameworks = [];
 
     for (const fw of GUARDRAIL_FRAMEWORKS) {
       const hasImport = fw.importPatterns.some(p => p.test(code));
       const hasUsage = fw.usagePatterns.some(p => p.test(code));
 
-      if (hasImport || hasUsage) {
-        detectedFrameworks.push(fw.name);
-        detectedDefenses.push(fw.category);
+      if (hasUsage) {
+        usedFrameworks.push(fw.name);
+        usedDefenses.push(fw.category);
+      } else if (hasImport) {
+        importedFrameworks.push(fw.name);
       }
     }
 
     return {
-      hasGuardrails: detectedFrameworks.length > 0,
-      frameworks: detectedFrameworks,
-      defenses: Array.from(new Set(detectedDefenses)),
+      hasGuardrails: usedFrameworks.length > 0,
+      frameworks: usedFrameworks,
+      importedFrameworks,
+      defenses: Array.from(new Set(usedDefenses)),
     };
   }
 

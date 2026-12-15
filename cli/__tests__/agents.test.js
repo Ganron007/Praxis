@@ -1386,6 +1386,36 @@ describe('DeepAnalyzer', async () => {
     assert.strictEqual(result[0].deepAnalysis, undefined, 'Malformed response should not attach result');
   });
 
+  it('single-tier analysis preserves fix on confirmed/likely and drops it elsewhere', async () => {
+    const mockProvider = {
+      name: 'MockLLM',
+      async complete() {
+        return JSON.stringify([
+          { findingId: 'a.js:1:SQLI', tainted: true, sanitized: false, exploitability: 'confirmed', reasoning: 'tainted to sink', fix: 'Use parameterized query with %s placeholder' },
+          { findingId: 'b.js:2:STYLE', tainted: false, sanitized: true, exploitability: 'unlikely', reasoning: 'no path', fix: 'should be dropped' },
+        ]);
+      },
+    };
+    const analyzer = new DeepAnalyzer({ provider: mockProvider, budgetCents: 100 });
+    const findings = [
+      { file: '/x/a.js', line: 1, severity: 'critical', rule: 'SQLI', confidence: 'high', title: 'SQLi', description: 'sqli' },
+      { file: '/x/b.js', line: 2, severity: 'high', rule: 'STYLE', confidence: 'high', title: 'Style', description: 'style' },
+    ];
+    const result = await analyzer.analyze(findings);
+    const a = result.find(f => f.rule === 'SQLI');
+    const b = result.find(f => f.rule === 'STYLE');
+    assert.equal(a.deepAnalysis.fix, 'Use parameterized query with %s placeholder');
+    assert.equal(b.deepAnalysis.fix, undefined, 'fix must be dropped for unlikely verdicts');
+  });
+
+  it('static create() with local:true uses requested Ollama model/baseUrl (no forced gemma4)', () => {
+    const analyzer = DeepAnalyzer.create('/nonexistent/path', { local: true, model: 'llama3.2:1b', baseUrl: 'http://127.0.0.1:11435' });
+    assert.ok(analyzer, 'local analyzer should be created');
+    assert.equal(analyzer.provider.name, 'Ollama');
+    assert.equal(analyzer.provider.model, 'llama3.2:1b');
+    assert.equal(analyzer.provider.baseUrl, 'http://127.0.0.1:11435/api/chat');
+  });
+
   it('static create() returns null when no provider available', () => {
     // Remove all API key env vars temporarily
     const saved = {};
@@ -1403,6 +1433,49 @@ describe('DeepAnalyzer', async () => {
         if (val !== undefined) process.env[key] = val;
       }
     }
+  });
+});
+
+describe('DELTA zero-hardwired-provider factories', async () => {
+  const { SwarmOrchestrator } = await import('../agents/swarm-orchestrator.js');
+  const { StatefulWatcher } = await import('../agents/stateful-watcher.js');
+  const KEYS = ['ANTHROPIC_API_KEY', 'GOOGLE_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_AI_API_KEY', 'GROQ_API_KEY', 'TOGETHER_API_KEY', 'MISTRAL_API_KEY', 'COHERE_API_KEY', 'DEEPSEEK_API_KEY', 'PERPLEXITY_API_KEY', 'XAI_API_KEY', 'MOONSHOT_API_KEY', 'KIMI_API_KEY', 'PRAXIS_LLM_PROVIDER'];
+  async function withOpenAIOnly(fn) {
+    const saved = {};
+    for (const k of KEYS) { saved[k] = process.env[k]; delete process.env[k]; }
+    saved.OPENAI_API_KEY = process.env.OPENAI_API_KEY;
+    process.env.OPENAI_API_KEY = 'sk-test-openai-only';
+    try { return await fn(); } finally {
+      delete process.env.OPENAI_API_KEY;
+      for (const k of KEYS) { if (saved[k] !== undefined) process.env[k] = saved[k]; }
+      if (saved.OPENAI_API_KEY !== undefined) process.env.OPENAI_API_KEY = saved.OPENAI_API_KEY;
+    }
+  }
+
+  it('SwarmOrchestrator.create auto-detects OPENAI_API_KEY with zero DeepSeek/Kimi keys', async () => {
+    await withOpenAIOnly(async () => {
+      const swarm = SwarmOrchestrator.create('/nonexistent/path', {});
+      assert.ok(swarm, 'swarm should construct from OpenAI env alone');
+      assert.equal(swarm.provider.name, 'OpenAI');
+    });
+  });
+
+  it('SwarmOrchestrator.create respects --local/--base-url/model', async () => {
+    await withOpenAIOnly(async () => {
+      const swarm = SwarmOrchestrator.create('/nonexistent/path', { local: true, model: 'llama3.2:1b', baseUrl: 'http://127.0.0.1:11435' });
+      assert.ok(swarm);
+      assert.equal(swarm.provider.name, 'Ollama');
+      assert.equal(swarm.provider.model, 'llama3.2:1b');
+      assert.equal(swarm.provider.baseUrl, 'http://127.0.0.1:11435/api/chat');
+    });
+  });
+
+  it('StatefulWatcher.create auto-detects OPENAI_API_KEY (never defaults to kimi)', async () => {
+    await withOpenAIOnly(async () => {
+      const watcher = StatefulWatcher.create('/nonexistent/path', {});
+      assert.ok(watcher, 'watcher should construct from OpenAI env alone');
+      assert.equal(watcher.provider.name, 'OpenAI');
+    });
   });
 });
 

@@ -83,6 +83,17 @@ export function ruleTableLineMask(lines) {
 export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'];
 
 /**
+ * Canonical evidence tiers (ENG-03): how the finding was established.
+ * `proven` — binary/opcode parsing, AST/dataflow taint, structural
+ * manifest/IaC checks, verified secrets/CVEs, VerifierAgent-confirmed.
+ * `heuristic` — regex/window pattern match without confirmation (the
+ * default for scanFileWithPatterns).
+ * `advisory` — LLM review/swarm judgement and repo-level governance
+ * absence findings.
+ */
+export const EVIDENCE_TIERS = ['proven', 'heuristic', 'advisory'];
+
+/**
  * Deduplicate findings at merge points (DES-06): same file + line + CWE
  * (falling back to rule id when no CWE) collapses to one finding — the
  * highest severity, then highest confidence, then first seen. This stops
@@ -92,6 +103,7 @@ export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'];
 export function deduplicateFindings(findings) {
   const SEV_RANK = { critical: 4, high: 3, medium: 2, low: 1, info: 0 };
   const CONF_RANK = { high: 2, medium: 1, low: 0 };
+  const TIER_RANK = { proven: 2, heuristic: 1, advisory: 0 };
   const byKey = new Map();
   for (const f of findings) {
     const family = f.cwe ? String(f.cwe).toUpperCase() : f.rule;
@@ -101,7 +113,9 @@ export function deduplicateFindings(findings) {
     const sev = SEV_RANK[f.severity] ?? 2;
     const prevSev = SEV_RANK[prev.severity] ?? 2;
     const better = sev > prevSev
-      || (sev === prevSev && (CONF_RANK[f.confidence] ?? 1) > (CONF_RANK[prev.confidence] ?? 1));
+      || (sev === prevSev && (CONF_RANK[f.confidence] ?? 1) > (CONF_RANK[prev.confidence] ?? 1))
+      || (sev === prevSev && (CONF_RANK[f.confidence] ?? 1) === (CONF_RANK[prev.confidence] ?? 1)
+        && (TIER_RANK[f.evidenceTier] ?? 1) > (TIER_RANK[prev.evidenceTier] ?? 1));
     if (better) byKey.set(key, f);
   }
   return [...byKey.values()];
@@ -223,9 +237,13 @@ export function createFinding({
   owasp = null,
   eaa = null,
   fix = null,
+  evidenceTier = 'heuristic',
 }) {
   if (!SEVERITIES.includes(severity)) {
     throw new TypeError(`createFinding: invalid severity ${JSON.stringify(severity)} (expected one of ${SEVERITIES.join('|')})`);
+  }
+  if (!EVIDENCE_TIERS.includes(evidenceTier)) {
+    throw new TypeError(`createFinding (${rule}): invalid evidenceTier ${JSON.stringify(evidenceTier)} (expected one of ${EVIDENCE_TIERS.join('|')})`);
   }
   if (typeof rule !== 'string' || rule.trim() === '') {
     throw new TypeError('createFinding: "rule" must be a non-empty string');
@@ -261,6 +279,7 @@ export function createFinding({
     owasp: normalizedOwasp,
     ...(eaa ? { eaa } : {}),
     fix,
+    evidenceTier,
   };
 }
 
@@ -506,6 +525,7 @@ export class BaseAgent {
               cwe: p.cwe || null,
               owasp: p.owasp || null,
               fix: p.fix || null,
+              evidenceTier: p.evidenceTier || 'heuristic',
             });
             // Attach surrounding code context (3 lines before/after)
             const start = Math.max(0, i - 3);
@@ -548,6 +568,7 @@ export class BaseAgent {
               cwe: p.cwe || null,
               owasp: p.owasp || null,
               fix: p.fix || null,
+              evidenceTier: p.evidenceTier || 'heuristic',
             });
             const start = Math.max(0, lineIdx - 3);
             const end = Math.min(lines.length, lineIdx + 4);

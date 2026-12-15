@@ -20,6 +20,7 @@ import { BaseAgent, createFinding, ruleTableLineMask } from './base-agent.js';
 import { GuardrailDetector } from '../core/ast/guardrail-detector.js';
 import { ASTParser } from '../core/ast/parser.js';
 import { ScopeTree } from '../core/ast/scope-tree.js';
+import { DataflowAnalyzer } from '../core/ast/dataflow.js';
 
 // =============================================================================
 // 1. STATIC SCANNER AGENT & PATTERNS
@@ -161,9 +162,23 @@ export class LLMIntegrationScanner extends BaseAgent {
       return ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.py', '.rb', '.go', '.java'].includes(ext);
     });
 
+    // ENG-01: where a sink line is DataflowAnalyzer-proven safe (constant/
+    // sanitized argument), the static LLM-output-to-sink rules are false
+    // positives there (±1 line, mirroring InjectionTester).
+    const LLM_SUPPRESSIBLE = new Set(['LLM_OUTPUT_TO_EVAL', 'LLM_OUTPUT_TO_SQL_OR_SHELL']);
+    const { safeLinesByFile } = DataflowAnalyzer.analyzeFiles(codeFiles);
+
     let findings = [];
     for (const file of codeFiles) {
-      findings = findings.concat(this.scanFileWithPatterns(file, STATIC_PATTERNS));
+      const safeLines = safeLinesByFile.get(file);
+      const staticFindings = this.scanFileWithPatterns(file, STATIC_PATTERNS).filter(f => {
+        if (safeLines && LLM_SUPPRESSIBLE.has(f.rule)
+          && (safeLines.has(f.line) || safeLines.has(f.line - 1) || safeLines.has(f.line + 1))) {
+          return false;
+        }
+        return true;
+      });
+      findings = findings.concat(staticFindings);
 
       if (isInternalOrTestPath(file)) continue;
       const content = this.readFile(file);
@@ -212,16 +227,26 @@ export class LLMIntegrationScanner extends BaseAgent {
             codeContext: lines.slice(Math.max(0, lineNo - 3), lineNo + 2).join('\n'),
           }));
         };
-        const visitNodes = (nodes) => {
-          for (const node of nodes || []) {
-            if (!node || typeof node !== 'object') continue;
-            if (node.type === 'VariableDeclaration' && Array.isArray(node.declarations)) {
-              for (const decl of node.declarations) checkPromptAssign(decl.name, decl.init, decl.line || node.line);
-            } else if (node.type === 'AssignmentExpression') {
-              checkPromptAssign(node.target, node.value, node.line);
-            }
-            if (Array.isArray(node.body)) visitNodes(node.body);
+        // ENG-02: generic recursive walk — nested function/method/arrow
+        // bodies, class members, and call arguments are all traversed, not
+        // just top-level `node.body` statement lists. Assignments buried in
+        // a route-handler helper or a call argument therefore still resolve
+        // through ScopeTree. Cycle-safe via a visited set.
+        const seenNodes = new Set();
+        const visitNodes = (value) => {
+          if (!value || typeof value !== 'object' || seenNodes.has(value)) return;
+          seenNodes.add(value);
+          if (Array.isArray(value)) {
+            for (const item of value) visitNodes(item);
+            return;
           }
+          const node = value;
+          if (node.type === 'VariableDeclaration' && Array.isArray(node.declarations)) {
+            for (const decl of node.declarations) checkPromptAssign(decl.name, decl.init, decl.line || node.line);
+          } else if (node.type === 'AssignmentExpression') {
+            checkPromptAssign(node.target, node.value, node.line);
+          }
+          for (const child of Object.values(node)) visitNodes(child);
         };
         visitNodes(ast?.body);
       } catch { /* parser is best-effort; static patterns above still apply */ }

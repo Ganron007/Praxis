@@ -17,73 +17,16 @@
 
 import { readFileCapped } from './base-agent.js';
 import { ASTParser, ScopeTree, TaintTracker, GuardrailDetector } from '../core/ast/index.js';
+import { untrustedSourceKind } from '../core/ast/taint-vocab.js';
 
 // =============================================================================
 // HEURISTIC PATTERNS
 // =============================================================================
-
-/** Sources of user input — if a finding's matched code references these, it's more likely real */
-const USER_INPUT_SOURCES = [
-  /req\.body/,
-  /req\.query/,
-  /req\.params/,
-  /req\.headers/,
-  /request\.body/,
-  /request\.query/,
-  /request\.params/,
-  /request\.form/,
-  /request\.args/,
-  /request\.json/,
-  /ctx\.request/,
-  /ctx\.query/,
-  /ctx\.params/,
-  /event\.body/,
-  /event\.queryStringParameters/,
-  /searchParams/,
-  /formData/,
-  /userinput/i,
-  /user_input/i,
-  /input\s*\(/,
-  /argv/,
-  /process\.env/,
-  /getenv/,
-];
-
-/** Sanitization/validation indicators — presence near a finding suggests it's protected */
-export const SANITIZATION_PATTERNS = [
-  /sanitize/i,
-  /validate/i,
-  /escape/i,
-  /purify/i,
-  /DOMPurify/,
-  /xss\s*\(/i,
-  /htmlencode/i,
-  /encodeURI/,
-  /encodeURIComponent/,
-  /parameterized/i,
-  /prepared\s*statement/i,
-  /placeholder/i,
-  /\?\s*,/,
-  /\$\d+/,
-  /bindParam/i,
-  /bindValue/i,
-  /zod/i,
-  /yup/i,
-  /joi\./i,
-  /ajv/i,
-  /schema\.parse/i,
-  /safeParse/i,
-  /validator\./i,
-  /parseInt\s*\(/,
-  /parseFloat\s*\(/,
-  /Number\s*\(/,
-  /\.trim\s*\(/,
-  /\.replace\s*\(/,
-  /allowlist/i,
-  /whitelist/i,
-  /blocklist/i,
-  /blacklist/i,
-];
+//
+// ENG-01: the local USER_INPUT_SOURCES / SANITIZATION_PATTERNS lists are
+// gone — sources and sanitizers come from the shared vocabulary in
+// cli/core/ast/taint-vocab.js. In particular `process.env`/`getenv` are
+// operator config, not attacker input, and no longer confirm findings.
 
 /** Error handling wrappers — findings inside these are less exploitable */
 const ERROR_HANDLING_PATTERNS = [
@@ -131,6 +74,8 @@ export class VerifierAgent {
       const result = this._verifyFinding(finding, fileCache, astCache);
       finding.verified = result.verified;
       finding.verifierNote = result.note;
+      // ENG-03: VerifierAgent-confirmed findings are proven-tier.
+      if (result.verified === true) finding.evidenceTier = 'proven';
 
       // Downgrade unverified findings one confidence level (null means skipped/N/A)
       if (result.verified === false) {
@@ -212,8 +157,6 @@ export class VerifierAgent {
     // Get scope boundaries
     const scope = scopeTree ? scopeTree.getScopeAt(line) : null;
     const startLine = scope ? Math.max(0, scope.range.startLine - 1) : Math.max(0, line - 16);
-    const endLine = scope ? Math.min(lines.length, scope.range.endLine) : Math.min(lines.length, line + 15);
-    const windowText = lines.slice(startLine, endLine).join('\n');
     const beforeText = lines.slice(startLine, Math.max(startLine, line - 1)).join('\n');
 
     // ── Check 3: Is dead code? ──────────────────────────────────────────────
@@ -243,7 +186,11 @@ export class VerifierAgent {
     }
 
     // ── Check 5: Confirmed user input ───────────────────────────────────────
-    if (taintEval.isTainted || USER_INPUT_SOURCES.some(p => p.test(windowText))) {
+    // ENG-01: confirm only on untrusted sources upstream of (or on) the
+    // finding line — never on sources appearing after it, and never on
+    // process.env/getenv (config, not attacker input; excluded from vocab).
+    const upstreamPlusLine = lines.slice(startLine, line).join('\n');
+    if (taintEval.isTainted || untrustedSourceKind(upstreamPlusLine)) {
       return {
         verified: true,
         note: 'User input flows to this sink within enclosing scope',

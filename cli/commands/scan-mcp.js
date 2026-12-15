@@ -608,6 +608,9 @@ async function probeStdioMcpServer(cmdSpec, envOverrides) {
   let stdoutBuf = '';
   let nonJsonLines = 0;
   let procError = null;
+  // Bounded stderr tail for diagnostics (premature exit / handshake timeout
+  // under load is otherwise opaque — the server's own error is the clue).
+  let stderrTail = '';
 
   const rejectAllPending = (err) => {
     for (const [id, { reject, timer }] of pending.entries()) {
@@ -623,11 +626,15 @@ async function probeStdioMcpServer(cmdSpec, envOverrides) {
   });
   proc.on('exit', (code, signal) => {
     if (pending.size > 0) {
-      rejectAllPending(new Error(`Stdio MCP server exited prematurely (${signal || code})`));
+      const tail = stderrTail ? ` — stderr tail: ${stderrTail}` : '';
+      rejectAllPending(new Error(`Stdio MCP server exited prematurely (${signal || code})${tail}`));
     }
   });
   proc.stdin.on('error', () => { /* handled by proc error/exit */ });
-  proc.stderr.resume(); // prevent pipe buffer backpressure deadlock
+  proc.stderr.setEncoding('utf8');
+  proc.stderr.on('data', (chunk) => {
+    stderrTail = (stderrTail + chunk).slice(-512);
+  });
 
   proc.stdout.setEncoding('utf8');
   proc.stdout.on('data', chunk => {
@@ -651,14 +658,15 @@ async function probeStdioMcpServer(cmdSpec, envOverrides) {
     }
   });
 
-  const rpcCall = (id, method, params, timeoutMs = 4000) => new Promise((resolve, reject) => {
+  const rpcCall = (id, method, params, timeoutMs = 10000) => new Promise((resolve, reject) => {
     if (procError) {
       reject(procError);
       return;
     }
     const timer = setTimeout(() => {
       pending.delete(id);
-      reject(new Error(`Timeout waiting for ${method}`));
+      const tail = stderrTail ? ` (stderr tail: ${stderrTail})` : '';
+      reject(new Error(`Timeout waiting for ${method}${tail}`));
     }, timeoutMs);
     pending.set(id, { resolve, timer, reject });
     try {
@@ -672,12 +680,23 @@ async function probeStdioMcpServer(cmdSpec, envOverrides) {
 
   try {
     // Generous initialize budget: Python MCP servers cold-importing ML stacks
-    // routinely exceed the 4s default under load (user-sim catch).
-    const initMsg = await rpcCall(1, 'initialize', {
+    // routinely exceed short defaults under load (user-sim catch). One clean
+    // retry on handshake timeout absorbs cold-start jitter under CPU load.
+    const initParams = {
       protocolVersion: '2024-11-05',
       capabilities: {},
       clientInfo: { name: 'praxis-sec', version: toolVersion() },
-    }, 15000);
+    };
+    let initMsg = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        initMsg = await rpcCall(1, 'initialize', initParams, 20000);
+        break;
+      } catch (err) {
+        if (attempt === 0 && /Timeout waiting for initialize/.test(err?.message || '')) continue;
+        throw err;
+      }
+    }
     if (initMsg?.result) {
       handshake = true;
       protocolVersion = initMsg.result.protocolVersion || null;

@@ -347,6 +347,7 @@ scan
   .option('--threshold <score>', 'Minimum passing score (default: 75)', parseIntArg('--threshold'))
   .option('--fail-on <severity>', 'Fail on findings at this severity or above')
   .option('--always-fail-on <severity>', 'Severity floor that even an accepted baseline cannot suppress')
+  .option('--min-tier <tier>', 'Only gate on findings at this evidence tier or above: proven, heuristic, advisory (default: advisory)')
   .option('--include-findings', 'Include the finding list (file/rule/severity) in JSON output for diffing')
   .option('--deep', 'Enable LLM deep analysis (requires an API key)')
   .option('--sarif <file>', 'Write SARIF output for GitHub Code Scanning')
@@ -638,7 +639,7 @@ project
   .option('--poll-interval <ms>', 'Polling interval in milliseconds (default: 1000)', parseIntArg('--poll-interval'))
   .option('--configs', 'Watch only agent config files')
   .option('--deep', 'Run full agent scanning on changes')
-  .option('--stateful', 'Keep Kimi K2.6 conversation context between scans')
+  .option('--stateful', 'Keep persistent LLM conversation context between scans')
   .option('--model <model>', 'LLM model for stateful watch')
   .option('--provider <name>', 'LLM provider for stateful watch')
   .option('--status', 'Show current watch status and exit')
@@ -784,6 +785,7 @@ legacy('ci [path]', 'CI/CD mode: scan, score, exit 1 on failure (alias of `scan 
   ['--threshold <score>', 'Minimum passing score (default: 75)', parseIntArg('--threshold')],
   ['--fail-on <severity>', 'Fail on findings at this severity or above'],
   ['--always-fail-on <severity>', 'Severity floor that even an accepted baseline cannot suppress'],
+  ['--min-tier <tier>', 'Only gate on findings at this evidence tier or above: proven, heuristic, advisory (default: advisory)'],
   ['--include-findings', 'Include the finding list (file/rule/severity) in JSON output for diffing'],
   ['--deep', 'Enable LLM deep analysis (requires an API key)'],
   ['--sarif <file>', 'Write SARIF output for GitHub Code Scanning'],
@@ -963,7 +965,7 @@ legacy('watch [path]', 'Continuous security monitoring (alias of `project watch`
   ['--poll-interval <ms>', 'Polling interval in milliseconds (default: 1000)', parseIntArg('--poll-interval')],
   ['--configs', 'Watch only agent config files'],
   ['--deep', 'Run full agent scanning on changes'],
-  ['--stateful', 'Keep Kimi K2.6 conversation context between scans'],
+  ['--stateful', 'Keep persistent LLM conversation context between scans'],
   ['--model <model>', 'LLM model for stateful watch'],
   ['--provider <name>', 'LLM provider for stateful watch'],
   ['--status', 'Show current watch status and exit'],

@@ -577,6 +577,28 @@ describe('ci determinePass phase (CODE-01)', async () => {
     assert.equal(determinePass(ok, [{ severity: 'critical' }], 80, 'bogus', null), true);
     assert.equal(determinePass(bad, [], 80, null, 'bogus'), false);
   });
+
+  it('ENG-03 min-tier restricts blocking to findings at/above the tier', () => {
+    const advisoryCrit = [{ severity: 'critical', evidenceTier: 'advisory' }];
+    const heuristicCrit = [{ severity: 'critical', evidenceTier: 'heuristic' }];
+    const provenCrit = [{ severity: 'critical', evidenceTier: 'proven' }];
+    // Default (advisory) = backwards-compatible: everything blocks.
+    assert.equal(determinePass(ok, advisoryCrit, 80, 'high', null), false);
+    assert.equal(determinePass(ok, advisoryCrit, 80, 'high', null, null, 'advisory'), false);
+    // proven-only: advisory/heuristic criticals do not block; proven does.
+    assert.equal(determinePass(ok, advisoryCrit, 80, 'high', null, null, 'proven'), true);
+    assert.equal(determinePass(ok, heuristicCrit, 80, 'high', null, null, 'proven'), true);
+    assert.equal(determinePass(ok, provenCrit, 80, 'high', null, null, 'proven'), false);
+    // heuristic floor: advisory passes, heuristic blocks.
+    assert.equal(determinePass(ok, advisoryCrit, 80, 'high', null, null, 'heuristic'), true);
+    assert.equal(determinePass(ok, heuristicCrit, 80, 'high', null, null, 'heuristic'), false);
+    // Tier also applies to the always-fail-on floor (pre-baseline set).
+    assert.equal(determinePass(ok, [], 80, null, 'critical', advisoryCrit, 'proven'), true);
+    assert.equal(determinePass(ok, [], 80, null, 'critical', provenCrit, 'proven'), false);
+    // Untiered legacy findings count as heuristic.
+    assert.equal(determinePass(ok, [{ severity: 'critical' }], 80, 'high', null, null, 'proven'), true);
+    assert.equal(determinePass(ok, [{ severity: 'critical' }], 80, 'high', null, null, 'heuristic'), false);
+  });
 });
 
 describe('scan ai JSON standards enrichment (E2E regression)', () => {
@@ -830,6 +852,41 @@ describe('agent-fix verifyFile phase (CODE-01)', async () => {
       assert.equal(res.allResolved, true);
       assert.equal(res.failedTier, null);
       assert.equal(res.tiers[0].ok, true);
+    } finally {
+      cleanup(dir);
+    }
+  });
+});
+
+describe('DELTA fix from-report (autofix dry-run)', async () => {
+  const { autofixCommand } = await import('../commands/autofix.js');
+
+  it('dry-run discovers and previews fixable findings from deepAnalysis.fix', async () => {
+    const dir = mkTmpDir('praxis-autofix-');
+    try {
+      fs.writeFileSync(path.join(dir, 'app.py'), 'import pickle\nx = pickle.loads(data)\n');
+      const report = {
+        findings: [{
+          severity: 'critical', file: 'app.py', line: 2, title: 'Unsafe pickle load',
+          deepAnalysis: { tainted: true, sanitized: false, exploitability: 'confirmed', reasoning: 'raw bytes to pickle', fix: 'Replace pickle.loads with json.loads for JSON payloads' },
+        }],
+      };
+      const reportPath = path.join(dir, 'report.json');
+      fs.writeFileSync(reportPath, JSON.stringify(report));
+      const logs = [];
+      const origLog = console.log;
+      const prevExit = process.exitCode;
+      console.log = (...a) => logs.push(a.join(' '));
+      try {
+        await autofixCommand({ path: dir, report: reportPath, dryRun: true });
+      } finally {
+        console.log = origLog;
+        process.exitCode = prevExit;
+      }
+      const out = logs.join('\n');
+      assert.ok(out.includes('fixable finding'), `expected fixable listing, got: ${out.slice(0, 400)}`);
+      assert.ok(out.includes('json.loads'), `expected fix text, got: ${out.slice(0, 400)}`);
+      assert.ok(!out.includes('No fixable findings'), out.slice(0, 400));
     } finally {
       cleanup(dir);
     }

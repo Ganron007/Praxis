@@ -1843,3 +1843,122 @@ describe('SupplyChainAudit symlink policy (QUAL-04)', async () => {
     }
   });
 });
+
+describe('ENG-03 evidenceTier contracts', () => {
+  it('CLI JSON (schemaVersion 3) carries evidenceTier; SARIF properties too', async () => {
+    // Non-example AKIA key (the canonical AWS documentation example is
+    // exempted by isDocumentedSecretExample by design).
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-contracts-tier-'));
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'tier-fixture', version: '1.0.0' }));
+    fs.writeFileSync(path.join(dir, 'app.js'), 'const awsKey = "AKIAZZZZ1234YYYY5678";\nexport default awsKey;\n');
+    try {
+      const res = runCliJson(['scan', 'full', dir, '--json', '--no-ai', '--no-deps', '--no-cache'], dir);
+      const report = res.parsed;
+      assert.equal(report.schemaVersion, 3);
+      assert.ok(report.findings.length > 0, 'fixture secret must be found');
+      for (const f of report.findings) {
+        assert.ok(['proven', 'heuristic', 'advisory'].includes(f.evidenceTier), `finding ${f.rule} missing/invalid evidenceTier: ${f.evidenceTier}`);
+      }
+      const secret = report.findings.find(f => f.rule === 'AWS Access Key ID');
+      assert.equal(secret.evidenceTier, 'proven', 'verified secret findings are proven tier');
+      assert.ok(report.tierCounts && typeof report.tierCounts.proven === 'number');
+
+      const { renderFindingsSARIF } = await import('../core/output/sarif.js');
+      const sarif = JSON.parse(renderFindingsSARIF(report.findings, { rootPath: dir }));
+      const result = sarif.runs[0].results.find(r => r.properties?.cwe === 'CWE-798' || r.properties?.evidenceTier);
+      assert.ok(result, 'SARIF result expected');
+      assert.equal(result.properties.evidenceTier, 'proven');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('ScoringEngine weights sum to 100 with llm elevated and tierCounts returned', async () => {
+    const { ScoringEngine, CATEGORIES } = await import('../agents/scoring-engine.js');
+    const total = Object.values(CATEGORIES).reduce((s, c) => s + c.weight, 0);
+    assert.equal(total, 100);
+    assert.equal(CATEGORIES.secrets.weight, 15);
+    assert.equal(CATEGORIES.llm.weight, 20);
+    const engine = new ScoringEngine();
+    const advisoryOnly = engine.compute([{ severity: 'critical', category: 'llm', confidence: 'high', evidenceTier: 'advisory' }], []);
+    const provenPair = engine.compute([
+      { severity: 'critical', category: 'llm', confidence: 'high', evidenceTier: 'proven' },
+      { severity: 'low', category: 'llm', confidence: 'high', evidenceTier: 'proven' },
+    ], []);
+    assert.ok(advisoryOnly.score > provenPair.score, 'advisory alone must deduct far less than proven');
+    assert.deepEqual(advisoryOnly.tierCounts, { proven: 0, heuristic: 0, advisory: 1 });
+  });
+});
+
+describe('DELTA provider hardening contracts', () => {
+  const KEYS = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GOOGLE_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_AI_API_KEY', 'GROQ_API_KEY', 'TOGETHER_API_KEY', 'MISTRAL_API_KEY', 'COHERE_API_KEY', 'DEEPSEEK_API_KEY', 'PERPLEXITY_API_KEY', 'XAI_API_KEY', 'MOONSHOT_API_KEY', 'KIMI_API_KEY', 'PRAXIS_LLM_PROVIDER', 'OPENAI_BASE_URL', 'OLLAMA_HOST', 'OLLAMA_BASE_URL', 'OLLAMA_MODEL', 'PRAXIS_LLM_MODEL'];
+  async function withEnv(vars, fn) {
+    const saved = {};
+    for (const k of KEYS) { saved[k] = process.env[k]; delete process.env[k]; }
+    Object.assign(process.env, vars);
+    try { return await fn(); } finally {
+      for (const k of KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+    }
+  }
+
+  it('autoDetectProvider returns null (not a broken client) for explicit cloud provider with missing key', async () => {
+    const { autoDetectProvider } = await import('../providers/llm-provider.js');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-delta-'));
+    try {
+      await withEnv({}, async () => {
+        assert.equal(autoDetectProvider(dir, { provider: 'deepseek-flash' }), null);
+        assert.equal(autoDetectProvider(dir, { provider: 'anthropic' }), null);
+        // Keyless local providers still construct without any key.
+        assert.ok(autoDetectProvider(dir, { provider: 'ollama' }), 'ollama is keyless');
+        assert.ok(autoDetectProvider(dir, { local: true }), '--local constructs ollama');
+      });
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('PRAXIS_LLM_PROVIDER is honored below explicit CLI flags', async () => {
+    const { autoDetectProvider } = await import('../providers/llm-provider.js');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-delta-'));
+    try {
+      await withEnv({ PRAXIS_LLM_PROVIDER: 'ollama', OPENAI_API_KEY: 'sk-test' }, async () => {
+        assert.equal(autoDetectProvider(dir, {}).name, 'Ollama');
+        assert.equal(autoDetectProvider(dir, { provider: 'openai' }).name, 'OpenAI');
+      });
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('OPENAI_BASE_URL never leaks into unrelated provider presets', async () => {
+    const { autoDetectProvider } = await import('../providers/llm-provider.js');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-delta-'));
+    try {
+      await withEnv({ OPENAI_BASE_URL: 'http://127.0.0.1:9999/v1/chat/completions', GROQ_API_KEY: 'gsk-test' }, async () => {
+        const groq = autoDetectProvider(dir, { provider: 'groq' });
+        assert.ok(groq, 'groq provider constructed');
+        assert.ok(!String(groq.baseUrl || '').includes('127.0.0.1:9999'), `groq baseUrl must stay preset, got ${groq.baseUrl}`);
+      });
+      await withEnv({ OPENAI_BASE_URL: 'http://127.0.0.1:9999/v1/chat/completions', OPENAI_API_KEY: 'sk-test' }, async () => {
+        const openai = autoDetectProvider(dir, { provider: 'openai' });
+        assert.ok(String(openai.baseUrl || '').includes('127.0.0.1:9999'), `openai should honor OPENAI_BASE_URL, got ${openai.baseUrl}`);
+      });
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('OllamaProvider normalizes root URLs, honors OLLAMA_HOST/OLLAMA_MODEL, surfaces fetch causes', async () => {
+    const { createProvider } = await import('../providers/llm-provider.js');
+    const root = createProvider('ollama', null, { baseUrl: 'http://127.0.0.1:11435' });
+    assert.equal(root.baseUrl, 'http://127.0.0.1:11435/api/chat');
+    const rootSlash = createProvider('ollama', null, { baseUrl: 'http://127.0.0.1:11435/' });
+    assert.equal(rootSlash.baseUrl, 'http://127.0.0.1:11435/api/chat');
+    const explicit = createProvider('ollama', null, { baseUrl: 'http://127.0.0.1:11435/v1/chat/completions' });
+    assert.equal(explicit.baseUrl, 'http://127.0.0.1:11435/v1/chat/completions');
+    await withEnv({ OLLAMA_HOST: '127.0.0.1:11435', OLLAMA_MODEL: 'llama3.2:1b' }, async () => {
+      const p = createProvider('ollama', null, {});
+      assert.equal(p.baseUrl, 'http://127.0.0.1:11435/api/chat');
+      assert.equal(p.model, 'llama3.2:1b');
+    });
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async () => { const e = new Error('fetch failed'); e.cause = { code: 'ECONNREFUSED' }; throw e; };
+    try {
+      await assert.rejects(() => root.complete('sys', 'user'), /127\.0\.0\.1:11435[\s\S]*ECONNREFUSED/);
+    } finally { globalThis.fetch = realFetch; }
+  });
+});

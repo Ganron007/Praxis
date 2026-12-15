@@ -2,7 +2,7 @@
   "name": "praxis",
   "displayName": "Praxis — Security Scanner",
   "description": "Real-time security scanning with 28 AI agents. Find secrets, vulnerabilities, and CVEs as you code.",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "publisher": "praxis",
   "license": "MIT",
   "repository": {

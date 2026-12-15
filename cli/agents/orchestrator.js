@@ -66,16 +66,38 @@ export class Orchestrator {
    * Run a single agent with a timeout.
    */
   async runAgent(agent, context, timeout) {
+    // PERF-01: an agent may declare a longer budget (agent.timeoutMs, e.g.
+    // GitHistoryScanner's 60s) — the granted budget is raised, never lowered,
+    // relative to the caller's timeout. Each agent receives its own
+    // AbortSignal (chained to any caller-supplied context.signal) so a
+    // timeout kills cooperative children immediately instead of orphaning
+    // them behind a lost Promise.race.
+    const budget = Math.max(timeout || DEFAULT_TIMEOUT, agent.timeoutMs || 0);
+    const controller = new AbortController();
+    const parentSignal = context?.signal || null;
+    let onParentAbort = null;
+    if (parentSignal) {
+      if (parentSignal.aborted) controller.abort();
+      else {
+        onParentAbort = () => controller.abort();
+        parentSignal.addEventListener?.('abort', onParentAbort, { once: true });
+      }
+    }
+    const agentContext = { ...context, signal: controller.signal };
     let timer;
     try {
       return await Promise.race([
-        Promise.resolve().then(() => agent.analyze(context)),
+        Promise.resolve().then(() => agent.analyze(agentContext)),
         new Promise((_, reject) => {
-          timer = setTimeout(() => reject(new Error(`timed out after ${timeout / 1000}s`)), timeout);
+          timer = setTimeout(() => {
+            controller.abort();
+            reject(new Error(`timed out after ${budget / 1000}s`));
+          }, budget);
         }),
       ]);
     } finally {
       clearTimeout(timer);
+      if (onParentAbort) parentSignal.removeEventListener?.('abort', onParentAbort);
     }
   }
 
@@ -325,6 +347,20 @@ export class Orchestrator {
       }
       allFindings = allFindings.concat(governance);
     } catch (err) { logSwallowed(err, 'orchestrator:governance'); /* governance audits are additive — never break a scan */ }
+
+    // ── 9.6 Evidence-tier stamping (ENG-03) ─────────────────────────────────
+    // Every finding carries a canonical tier. Producers stamp explicitly
+    // where they can (proven: dataflow/binary/structural/secrets;
+    // advisory: governance absence audits); here we stamp the remainder:
+    // VerifierAgent-confirmed → proven, governance → advisory, else the
+    // heuristic default.
+    for (const f of allFindings) {
+      if (f.evidenceTier) continue;
+      if (f.verified === true) f.evidenceTier = 'proven';
+      else if (f.source === 'Governance Audits' || f.rule === 'NO_HUMAN_OVERSIGHT' || f.rule === 'NO_OBSERVABILITY') f.evidenceTier = 'advisory';
+      else if (f.source === 'Secret Scanner') f.evidenceTier = 'proven';
+      else f.evidenceTier = 'heuristic';
+    }
 
     // ── 10. Sort by severity ──────────────────────────────────────────────────
     const sevOrder = { critical: 0, high: 1, medium: 2, low: 3 };

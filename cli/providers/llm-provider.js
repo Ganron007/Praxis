@@ -465,12 +465,27 @@ class GoogleProvider extends BaseLLMProvider {
 // OLLAMA PROVIDER (Local models)
 // =============================================================================
 
+/** Normalize an Ollama endpoint: root URLs gain `/api/chat`, explicit paths preserved. */
+export function normalizeOllamaUrl(raw) {
+  let url = String(raw || '').trim();
+  if (!url) url = 'http://127.0.0.1:11434/api/chat';
+  if (!/^https?:\/\//i.test(url)) url = `http://${url}`;
+  try {
+    const u = new URL(url);
+    if (u.pathname === '/' || u.pathname === '') u.pathname = '/api/chat';
+    return u.toString().replace(/\/$/, '');
+  } catch {
+    return url.replace(/\/$/, '');
+  }
+}
+
 class OllamaProvider extends BaseLLMProvider {
   constructor(apiKey, options = {}) {
     super('Ollama', null, options);
-    this.model = options.model || 'gemma4:e4b';
-    this.baseUrl = options.baseUrl || 'http://localhost:11434/api/chat';
+    this.model = options.model || process.env.PRAXIS_LLM_MODEL || process.env.OLLAMA_MODEL || 'gemma4:e4b';
+    this.baseUrl = normalizeOllamaUrl(options.baseUrl || process.env.OLLAMA_BASE_URL || process.env.OLLAMA_HOST || 'http://127.0.0.1:11434/api/chat');
     this.contextWindow = options.contextWindow || options.numCtx || options.num_ctx || null;
+    this.timeoutMs = options.timeoutMs ?? 120_000;
   }
 
   async complete(systemPrompt, userPrompt, options = {}) {
@@ -485,15 +500,22 @@ class OllamaProvider extends BaseLLMProvider {
     if (options.jsonMode) body.format = 'json';
     const numCtx = options.numCtx ?? options.num_ctx ?? this.contextWindow;
     if (numCtx) body.options = { num_ctx: Number(numCtx) };
-    const response = await fetch(this.baseUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(options.timeoutMs ?? 60_000),
-    });
+    let response;
+    try {
+      response = await fetch(this.baseUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(options.timeoutMs ?? this.timeoutMs ?? 120_000),
+      });
+    } catch (err) {
+      const cause = err?.cause?.code || err?.cause?.message || err?.message || String(err);
+      throw new Error(`Ollama request to ${this.baseUrl} failed (${cause})`);
+    }
 
     if (!response.ok) {
-      throw new Error(`Ollama error: HTTP ${response.status}`);
+      const detail = await response.text().catch(() => '');
+      throw new Error(`Ollama error: HTTP ${response.status}${detail ? ` ${detail.slice(0, 200)}` : ''}`);
     }
 
     const data = await response.json();
@@ -807,14 +829,16 @@ export function autoDetectProvider(rootPath, options = {}) {
     opts.think = true;
     opts.thinkLevel = process.env.PRAXIS_LLM_REASONING;
   }
-  // OPENAI_BASE_URL applies to OpenAI-shaped providers only
-  // (never to anthropic / google / ollama, and never overriding higher-priority keys when auto-detecting).
+  // Precedence: (1) explicit CLI flags, (2) PRAXIS_LLM_PROVIDER env,
+  // (3) configured provider keys, (4) OPENAI_BASE_URL alone (keyless local).
   const explicitBaseUrl = Boolean(options.baseUrl);
+  if (!opts.provider && !opts.local && process.env.PRAXIS_LLM_PROVIDER) {
+    opts.provider = process.env.PRAXIS_LLM_PROVIDER;
+  }
+  // OPENAI_BASE_URL applies ONLY to openai/gpt (and the keyless-custom path
+  // below) — never overwrite another named preset's baseUrl.
   const requested = (opts.provider || '').toLowerCase();
-  const isOpenAIish =
-    requested === 'openai' ||
-    requested === 'gpt' ||
-    Boolean(OPENAI_COMPATIBLE_PRESETS[requested]);
+  const isOpenAIish = requested === 'openai' || requested === 'gpt';
   if (!opts.baseUrl && isOpenAIish && process.env.OPENAI_BASE_URL) {
     opts.baseUrl = process.env.OPENAI_BASE_URL;
   }
@@ -822,6 +846,16 @@ export function autoDetectProvider(rootPath, options = {}) {
   // Explicit provider name requested
   if (opts.provider) {
     const apiKey = resolveApiKey(opts.provider, rootPath);
+    const KEYLESS_PROVIDERS = new Set(['ollama', 'lmstudio', 'gemma4', 'local']);
+    const knownProvider = requested === 'anthropic' || requested === 'claude'
+      || requested === 'google' || requested === 'gemini'
+      || requested === 'openai' || requested === 'gpt'
+      || Boolean(OPENAI_COMPATIBLE_PRESETS[requested]);
+    if (apiKey === null && knownProvider && !KEYLESS_PROVIDERS.has(requested) && !explicitBaseUrl) {
+      // Missing key for a cloud provider: return null instead of building a
+      // broken client that fires an opaque 401 at first use.
+      return null;
+    }
     return createProvider(opts.provider, apiKey, {
       model:      opts.model,
       baseUrl:    opts.baseUrl,

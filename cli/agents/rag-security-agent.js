@@ -211,49 +211,99 @@ export class RAGSecurityAgent extends BaseAgent {
       const INGEST_SANITIZE_RE = /\b(?:bleach|DOMPurify|sanitize\w*|strip_tags|redact\w*|guardrail\w*|nemo|llama_guard|prompt_guard)\b/i;
       const TENANT_FILTER_RE = /\b(?:tenant_id|org_id|user_id|owner_id|workspace_id|namespace|metadata_filter)\b|(?:where|filter|filters)\s*[:=]\s*[{"'\w]/i;
 
-      // Group by store identity: suppression (sanitizer/tenant filter) is
-      // evaluated per store chain, never repo-globally — a bleach import or
-      // tenant filter for store A must not silence store B's findings.
-      const storeKeyOf = (content) => {
-        const m = content.match(STORE_TOKEN_RE);
-        if (!m) return null;
-        let k = m[1].toLowerCase().replace(/[\s_]/g, '');
-        if (k === 'chromadb') k = 'chroma';
-        return k;
+      // ENG-02: group by store identity with ALL store tokens per file (a
+      // file may use several distinct stores), ALL ingest/query lines (not
+      // just the first), sanitization judged in a window around each ingest
+      // line, and tenant filters judged inside the actual retrieval call
+      // window — never repo-globally, so store A's bleach import or tenant
+      // filter cannot silence store B's findings.
+      const storeKeysOf = (content) => {
+        const keys = new Set();
+        STORE_TOKEN_RE.lastIndex = 0;
+        const globalRe = new RegExp(STORE_TOKEN_RE.source, 'gi');
+        let m;
+        while ((m = globalRe.exec(content)) !== null) {
+          let k = m[1].toLowerCase().replace(/[\s_]/g, '');
+          if (k === 'chromadb') k = 'chroma';
+          keys.add(k);
+        }
+        return keys;
       };
-      const groups = new Map(); // storeKey -> { ingest: [], query: [], sanitized, tenant }
+      // Retrieval call window: from 2 lines before the query line, extending
+      // while parentheses stay unclosed (bounded +8 lines).
+      const queryWindowOf = (lines, idx) => {
+        const out = lines.slice(Math.max(0, idx - 2), idx + 1);
+        let depth = 0;
+        for (const l of out) for (const ch of l) { if (ch === '(') depth++; else if (ch === ')') depth--; }
+        let k = idx + 1;
+        while (depth > 0 && k < lines.length && k < idx + 9) {
+          out.push(lines[k]);
+          for (const ch of lines[k]) { if (ch === '(') depth++; else if (ch === ')') depth--; }
+          k++;
+        }
+        return out.join('\n');
+      };
+      const groups = new Map(); // storeKey -> { ingest: [{file,line,sample,sanitizedNear}], query: [{file,line,sample,tenantInWindow}] }
 
       for (const file of nonTestFiles) {
         const content = this.readFile(file);
         if (!content) continue;
-        const storeKey = storeKeyOf(content);
-        if (!storeKey) continue;
-        if (!groups.has(storeKey)) groups.set(storeKey, { ingest: [], query: [], sanitized: false, tenant: false });
-        const group = groups.get(storeKey);
+        const storeKeys = storeKeysOf(content);
+        if (storeKeys.size === 0) continue;
         const lines = content.split(/\r?\n/);
-
-        const ingestIdx = lines.findIndex(l => INGEST_RE.test(l) && !this.isSuppressed(l));
-        if (ingestIdx !== -1) {
-          group.ingest.push({ file, line: ingestIdx + 1, sample: lines[ingestIdx].trim() });
-          if (INGEST_SANITIZE_RE.test(content)) group.sanitized = true;
+        // First pass: candidate lines + stores named ON each line. A
+        // store-less line (e.g. a bare `WebBaseLoader(...)` feeding the next
+        // `chroma.add_documents`) inherits from the nearest attributed
+        // neighbor within 5 lines (preferring following lines); only if no
+        // neighbor is attributed does it fall back to every store in file.
+        const candidates = [];
+        for (let idx = 0; idx < lines.length; idx++) {
+          const l = lines[idx];
+          if (this.isSuppressed(l)) continue;
+          const isIngest = INGEST_RE.test(l);
+          const isQuery = QUERY_RE.test(l);
+          if (!isIngest && !isQuery) continue;
+          candidates.push({ idx, isIngest, isQuery, stores: storeKeysOf(l) });
         }
-
-        const queryIdx = lines.findIndex(l => QUERY_RE.test(l) && !this.isSuppressed(l));
-        if (queryIdx !== -1) {
-          group.query.push({ file, line: queryIdx + 1, sample: lines[queryIdx].trim() });
-          if (TENANT_FILTER_RE.test(content)) group.tenant = true;
+        for (const cand of candidates) {
+          if (cand.stores.size === 0) {
+            for (let d = 1; d <= 5 && cand.stores.size === 0; d++) {
+              const next = candidates.find(c => c.idx === cand.idx + d && c.stores.size > 0);
+              const prev = candidates.find(c => c.idx === cand.idx - d && c.stores.size > 0);
+              if (next) cand.stores = next.stores;
+              else if (prev) cand.stores = prev.stores;
+            }
+            if (cand.stores.size === 0) cand.stores = storeKeys;
+          }
+        }
+        for (const cand of candidates) {
+          const { idx, isIngest, isQuery } = cand;
+          const l = lines[idx];
+          for (const storeKey of cand.stores) {
+            if (!groups.has(storeKey)) groups.set(storeKey, { ingest: [], query: [] });
+            const group = groups.get(storeKey);
+            if (isIngest) {
+              const near = lines.slice(Math.max(0, idx - 5), Math.min(lines.length, idx + 6)).join('\n');
+              group.ingest.push({ file, line: idx + 1, sample: l.trim(), sanitizedNear: INGEST_SANITIZE_RE.test(near) });
+            }
+            if (isQuery) {
+              group.query.push({ file, line: idx + 1, sample: l.trim(), tenantInWindow: TENANT_FILTER_RE.test(queryWindowOf(lines, idx)) });
+            }
+          }
         }
       }
 
+      const emittedCross = new Set();
       for (const [storeKey, group] of groups) {
-        let crossPair = null;
-        for (const s of group.ingest) {
-          const dst = group.query.find(d => d.file !== s.file);
-          if (dst) { crossPair = { src: s, dst }; break; }
-        }
-        if (!crossPair) continue;
-        const { src, dst } = crossPair;
-        if (!group.sanitized) {
+        const hasCross = group.ingest.some(s => group.query.some(d => d.file !== s.file));
+        if (!hasCross) continue;
+        for (const src of group.ingest) {
+          const ekey = `RAG_CROSS_MODULE_UNSANITIZED_INGEST|${src.file}|${src.line}`;
+          if (emittedCross.has(ekey)) continue;
+          emittedCross.add(ekey);
+          if (src.sanitizedNear) continue;
+          const dst = group.query.find(d => d.file !== src.file);
+          if (!dst) continue;
           findings.push(createFinding({
             file: src.file,
             line: src.line,
@@ -265,13 +315,19 @@ export class RAGSecurityAgent extends BaseAgent {
             description: `Ingestion in ${path.basename(src.file)} indexes unvalidated external documents/chunks without sanitization or injection filtering, consumed downstream by ${path.basename(dst.file)} (store: ${storeKey}; OWASP LLM08 / ASI06).`,
             matched: src.sample.slice(0, 120),
             confidence: 'high',
+            evidenceTier: 'proven',
             cwe: 'CWE-20',
             owasp: 'LLM08:2025',
             fix: 'Strip hidden HTML/script/Unicode payloads and scan ingested chunks for prompt-injection triggers before embedding into the vector store.',
           }));
         }
-
-        if (!group.tenant) {
+        for (const dst of group.query) {
+          if (dst.tenantInWindow) continue;
+          const ekey = `RAG_CROSS_MODULE_NO_TENANT_FILTER|${dst.file}|${dst.line}`;
+          if (emittedCross.has(ekey)) continue;
+          emittedCross.add(ekey);
+          const src = group.ingest.find(s => s.file !== dst.file);
+          if (!src) continue;
           findings.push(createFinding({
             file: dst.file,
             line: dst.line,
@@ -283,6 +339,7 @@ export class RAGSecurityAgent extends BaseAgent {
             description: `Retriever in ${path.basename(dst.file)} queries vector store populated by ${path.basename(src.file)} without tenant_id/namespace/ACL metadata filters, enabling cross-tenant knowledge disclosure (store: ${storeKey}; OWASP LLM08 / LLM02).`,
             matched: dst.sample.slice(0, 120),
             confidence: 'high',
+            evidenceTier: 'proven',
             cwe: 'CWE-284',
             owasp: 'LLM08:2025',
             fix: 'Enforce per-tenant metadata filters (`filter={"tenant_id": current_tenant}`) on every vector similarity search and index write.',

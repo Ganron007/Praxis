@@ -268,6 +268,7 @@ CI/CD pipeline mode: scan, score, exit 1 on failure.
 | `--threshold <score>` | Minimum passing score (default 75) |
 | `--fail-on <severity>` | Fail on findings ≥ this severity |
 | `--always-fail-on <severity>` | Severity floor that even an accepted baseline cannot suppress |
+| `--min-tier <proven\|heuristic\|advisory>` | Only gate (`--fail-on`/`--always-fail-on`) on findings at this evidence tier or above (default `advisory` = all tiers; dependency CVEs count as `proven`) |
 | `--include-findings` | Include finding identities (`file`/`rule`/`severity`) in JSON output — used by the GitHub Action's net-new PR diff |
 | `--sarif <file>` | Write SARIF for GitHub Code Scanning |
 | `--json` | JSON output |
@@ -327,7 +328,7 @@ Deterministic secret fixer: rewrite source + write `.env`. No LLM.
 
 ### `fix from-report [path]`
 
-Apply LLM fixes from a deep-analysis JSON report and open a PR.
+Apply LLM fixes from a deep-analysis JSON report and open a PR. Works with any provider: single-tier deep analysis (e.g. OpenAI) emits actionable `fix` suggestions on confirmed/likely findings, which this command consumes.
 
 | Flag | Description |
 | --- | --- |
@@ -740,6 +741,8 @@ Vibe-graded security score with emoji and shareable badge.
 
 Compute a 0–100 security health score.
 
+Scoring (ENG-03): category weights sum to 100 — `llm: 20, secrets: 15, injection: 15, auth: 13, deps: 11, supply-chain: 11, api: 8, config: 7`. Each finding's deduction is weighted by confidence **and** evidence tier (`proven` 1.0 × `heuristic` 0.85 × `advisory` 0.5), with a bounded `low: 1` deduction per category. `ScoringEngine.compute()` returns `tierCounts {proven, heuristic, advisory}`, also emitted in scan JSON. Scores are not comparable to pre-2.2.0 releases.
+
 | Flag | Description |
 | --- | --- |
 | `--no-deps` | Skip dependency audit |
@@ -878,9 +881,12 @@ Praxis incorporates a pure-ESM scope and dataflow engine (`cli/core/ast/`): Acor
 | `PERPLEXITY_API_KEY` | Perplexity |
 | `XAI_API_KEY` | xAI (Grok) |
 | `MOONSHOT_API_KEY` / `KIMI_API_KEY` | Kimi (Moonshot AI) |
-| `OPENAI_BASE_URL` | Custom OpenAI-compatible endpoint (OpenRouter, LM Studio, vLLM, ...) |
+| `OPENAI_BASE_URL` | Custom OpenAI-compatible endpoint (OpenRouter, LM Studio, vLLM, ...) — applied only to the `openai` provider |
+| `PRAXIS_LLM_PROVIDER` | Preferred provider name (e.g. `openai`, `anthropic`, `ollama`) when no `--provider` flag is given |
 | `PRAXIS_LLM_MODEL` | Default model when no `--model` flag is given |
 | `PRAXIS_LLM_REASONING` | `low`/`medium`/`high` — enables extended thinking (reasoning_effort) |
+| `OLLAMA_HOST` / `OLLAMA_BASE_URL` | Local Ollama endpoint for `--local` (bare host:port gets `/api/chat` appended) |
+| `OLLAMA_MODEL` | Default local Ollama model |
 
 `--local` uses Ollama; no key needed.
 
@@ -1018,8 +1024,8 @@ The output formatter registry lives in `cli/core/output/`. Built-in formats:
 
 | Format | Flag | Notes |
 | --- | --- | --- |
-| `json` | `--json` | Registry formatter (`cli/core/output/json.js`) emits `schemaVersion: 3` + redacted findings; `scan full` JSON exposes `findings[]`, `standardsSummary`, `compliance`, `agenticSummary`, and `fingerprint` |
-| `sarif` | `--sarif` (`--sarif <file>` on `scan ci`) | SARIF 2.1.0 with **`security-severity`** (critical 9.5 / high 7.5 / medium 5.0 / low 2.5); `scan ci --sarif <file>` writes to `<file>`, other scan commands write SARIF to stdout |
+| `json` | `--json` | Registry formatter (`cli/core/output/json.js`) emits `schemaVersion: 3` + redacted findings (each with `evidenceTier`); `scan full` JSON exposes `findings[]`, `tierCounts`, `standardsSummary`, `compliance`, `agenticSummary`, and `fingerprint` |
+| `sarif` | `--sarif` (`--sarif <file>` on `scan ci`) | SARIF 2.1.0 with **`security-severity`** (critical 9.5 / high 7.5 / medium 5.0 / low 2.5) and `result.properties.evidenceTier` (`proven`/`heuristic`/`advisory`); `scan ci --sarif <file>` writes to `<file>`, other scan commands write SARIF to stdout |
 | `compliance` | `--format compliance` (or `scan standard --format compliance`) | GRC compliance audit text report (scoped to OWASP LLM Top 10 + NIST AI 600-1; other frameworks via `scan standard` / Web UI Standards matrix) |
 | `html` | `--html [file]` | **Professional assessment report** — tabbed single-file report: Overview (KPIs, severity distribution, category breakdown, discovered attack surface, OWASP ASI agentic-risk coverage, score trend), **Agent Coverage**, Findings & AST Dataflow (per-finding rule IDs, severity filter, search, evidence + dataflow panels, LLM verdicts), Standards Matrix, Agent BOM (ABOM), Remediation Plan + **Remediation Ledger** |
 | `pdf` | `--pdf [file]` | Print-rendered PDF (requires Chrome/Chromium) |
@@ -1095,7 +1101,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: Ganron007/Praxis@v2.1.0
+      - uses: Ganron007/Praxis@v2.2.0
         with:
           path: '.'
           threshold: '80'
@@ -1133,10 +1139,10 @@ to a workflow warning and never affect the gate.
 
 ### Plain CLI in CI
 
-After 2.1.0 is published to npm, install that exact version in your CI setup:
+After 2.2.0 is published to npm, install that exact version in your CI setup:
 
 ```bash
-npm install -g praxis-sec@2.1.0
+npm install -g praxis-sec@2.2.0
 praxis scan ci . --fail-on high --sarif results.sarif
 ```
 

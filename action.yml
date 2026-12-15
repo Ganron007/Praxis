@@ -50,6 +50,10 @@ inputs:
     description: 'Severity floor that even an accepted baseline cannot suppress'
     required: false
     default: ''
+  min-tier:
+    description: 'Only gate (fail-on / always-fail-on) on findings at this evidence tier or above: proven, heuristic, advisory (default: advisory)'
+    required: false
+    default: ''
   comment:
     description: 'Post scan summary as PR comment'
     required: false
@@ -117,6 +121,7 @@ runs:
         PRAXIS_INPUT_THRESHOLD: ${{ inputs.threshold }}
         PRAXIS_INPUT_FAIL_ON: ${{ inputs.fail-on }}
         PRAXIS_INPUT_ALWAYS_FAIL_ON: ${{ inputs.always-fail-on }}
+        PRAXIS_INPUT_MIN_TIER: ${{ inputs.min-tier }}
         PRAXIS_INPUT_SARIF: ${{ inputs.sarif }}
         PRAXIS_INPUT_DEEP: ${{ inputs.deep }}
         PRAXIS_INPUT_DEPS: ${{ inputs.deps }}

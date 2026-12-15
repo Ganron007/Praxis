@@ -131,7 +131,7 @@
     <!-- Sub-bullets -->
     <g transform="translate(24, 60)">
       <text x="0" y="16" font-family="sans-serif" font-size="14.5" font-weight="600" fill="#f3e8ff">• <tspan font-weight="700">28 Concurrent Agents:</tspan> Prompt Injection · MCP Abuse · Memory Poisoning · RAG · Pickles · Auth</text>
-      <text x="0" y="42" font-family="sans-serif" font-size="14.5" font-weight="600" fill="#f3e8ff">• <tspan font-weight="700">AST &amp; Taint Engine:</tspan> Acorn ESTree AST (JS/TS) &amp; custom Python parser with ScopeTree &amp; Source-to-Sink Taint</text>
+      <text x="0" y="42" font-family="sans-serif" font-size="14.5" font-weight="600" fill="#f3e8ff">• <tspan font-weight="700">AST &amp; Taint Engine:</tspan> Acorn ESTree AST (JS/TS) &amp; custom Python parser, ScopeTree &amp; shared taint vocabulary</text>
       <text x="0" y="68" font-family="sans-serif" font-size="14.5" font-weight="700" fill="#34d399">• <tspan font-weight="700">Offline-First Core:</tspan> 107 secret patterns, 7 cached Threat Intel feeds · Ed25519-signed overlays</text>
     </g>
   </g>
@@ -161,7 +161,7 @@
     <g transform="translate(24, 60)">
       <text x="0" y="16" font-family="sans-serif" font-size="14.5" font-weight="600" fill="#f3e8ff">• <tspan font-weight="700">8 Security Standards:</tspan> OWASP LLM/ML · ATLAS · NIST 600-1 · EU AI Act · ISO 42001 · AVID · SAIF — 3-state</text>
       <text x="0" y="42" font-family="sans-serif" font-size="14.5" font-weight="600" fill="#f3e8ff">• <tspan font-weight="700">CycloneDX 1.5 ABOM:</tspan> Full Agent Bill of Materials (Prompts, Tools, Models, Skills &amp; MCP Trust)</text>
-      <text x="0" y="68" font-family="sans-serif" font-size="14.5" font-weight="700" fill="#38bdf8">• <tspan font-weight="700">Scoring Engine:</tspan> Computes 0–100 Health Score &amp; Letter Grade (A–F) with Category Deductions</text>
+      <text x="0" y="68" font-family="sans-serif" font-size="14.5" font-weight="700" fill="#38bdf8">• <tspan font-weight="700">Scoring Engine:</tspan> Computes 0–100 Health Score &amp; Letter Grade (A–F) with tier-weighted deductions</text>
     </g>
   </g>
 
@@ -188,7 +188,7 @@
 
     <!-- Sub-bullets -->
     <g transform="translate(24, 60)">
-      <text x="0" y="16" font-family="sans-serif" font-size="14.5" font-weight="600" fill="#f3e8ff">• <tspan font-weight="700">Multi-LLM Router:</tspan> Anthropic Claude · OpenAI · DeepSeek · Google Gemini · Local Ollama (`--local`)</text>
+      <text x="0" y="16" font-family="sans-serif" font-size="14.5" font-weight="600" fill="#f3e8ff">• <tspan font-weight="700">Multi-LLM Router:</tspan> Any configured provider via .env — zero hardwired vendors · Local Ollama</text>
       <text x="0" y="42" font-family="sans-serif" font-size="14.5" font-weight="600" fill="#f3e8ff">• <tspan font-weight="700">Exploitability Triage:</tspan> Evaluates reachability — advisory by default (--apply-ai-fp to suppress)</text>
       <text x="0" y="68" font-family="sans-serif" font-size="14.5" font-weight="700" fill="#34d399">• <tspan font-weight="700">Autonomous Code Fix:</tspan> Drafts contextual, multi-file code patches &amp; unit regression tests</text>
     </g>
@@ -298,7 +298,7 @@
   <!-- ========================================================================= -->
   <g transform="translate(480, 1300)">
     <text text-anchor="middle" font-family="'Segoe UI', sans-serif" font-size="13.5" font-weight="600" fill="#c084fc">
-      Node.js ≥ 18 · Pure ESM · 28 Security Agents · 3-Tier Verification Ladder · Multi-LLM Autopilot
+      Node.js ≥ 18 · Pure ESM · 28 Security Agents · 3-Tier Verification Ladder · Provider-Agnostic LLM Autopilot
     </text>
   </g>
 </svg>

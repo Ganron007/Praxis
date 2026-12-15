@@ -120,6 +120,7 @@ async function runSecretPhase({ absolutePath, cache, cacheData, options, machine
           description: f.description,
           matched: f.matched,
           confidence: f.confidence,
+          evidenceTier: f.evidenceTier || 'proven',
           fix: file.match(/\.env(\..*)?$/)
             ? `Ensure .env is in .gitignore and use a secrets manager for production`
             : `Move to environment variable or secrets manager`,
@@ -157,6 +158,7 @@ async function runSecretPhase({ absolutePath, cache, cacheData, options, machine
     secretFindings = [...secretFindings, ...cachedSecretFindings];
     for (const f of secretFindings) {
       if (f && !f.source) f.source = 'Secret Scanner';
+      if (f && !f.evidenceTier) f.evidenceTier = 'proven';
     }
 
     const cacheNote = cacheDiff && cacheDiff.changedFiles.length < allFiles.length
@@ -1184,6 +1186,7 @@ function buildAuditJSONString(scoreResult, findings, depVulns, recon, agentResul
         ...(f.eaa ? { eaa: f.eaa } : {}),
         ...(f.source ? { source: f.source } : {}),
         ...(f.confidence ? { confidence: f.confidence } : {}),
+        ...(f.evidenceTier ? { evidenceTier: f.evidenceTier } : {}),
         ...(f.verified !== undefined ? { verified: f.verified } : {}),
         ...(f.verifierNote ? { verifierNote: f.verifierNote } : {}),
         ...(f.standards ? { standards: f.standards } : {}),
@@ -1226,6 +1229,7 @@ function buildAuditJSONString(scoreResult, findings, depVulns, recon, agentResul
       }
       : {}),
   };
+  if (scoreResult.tierCounts) output.tierCounts = scoreResult.tierCounts;
   if (scoreResult.compliance) output.compliance = scoreResult.compliance;
   if (scoreResult.standardsSummary) output.standardsSummary = scoreResult.standardsSummary;
   if (scoreResult.agenticSummary) output.agenticSummary = scoreResult.agenticSummary;

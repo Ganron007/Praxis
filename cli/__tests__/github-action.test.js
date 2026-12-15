@@ -151,6 +151,15 @@ describe('FEAT-04 buildInlineSuggestions', () => {
     const off = buildScanArgs({});
     assert.ok(!off.includes('--include-findings'));
   });
+
+  it('ENG-03 buildScanArgs wires min-tier (head scan only)', () => {
+    const on = buildScanArgs({ minTier: 'proven' });
+    const idx = on.indexOf('--min-tier');
+    assert.ok(idx >= 0 && on[idx + 1] === 'proven', on.join(' '));
+    const base = buildScanArgs({ minTier: 'proven' }, { base: true });
+    assert.ok(!base.includes('--min-tier'), 'baseline scan must not carry the gate tier');
+    assert.ok(!buildScanArgs({}).includes('--min-tier'));
+  });
 });
 
 describe('FEAT-04 runAction integration (injected gh)', () => {

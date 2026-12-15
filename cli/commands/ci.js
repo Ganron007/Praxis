@@ -86,7 +86,7 @@ function mergeCiFindings(secretFindings, agentFindings, absolutePath, options) {
   return { allFindings, preBaselineFindings };
 }
 
-function emitCiOutputs({ sarifPath, options, reportsDir, allFindings, absolutePath, scoreResult, depVulns, threshold, failOn, alwaysFailOn, scanComplete, scanErrors, skippedAgents, dependencyAudit, gateFindings, floorFindings, duration }) {
+function emitCiOutputs({ sarifPath, options, reportsDir, allFindings, absolutePath, scoreResult, depVulns, threshold, failOn, alwaysFailOn, minTier = 'advisory', scanComplete, scanErrors, skippedAgents, dependencyAudit, gateFindings, floorFindings, duration }) {
   // ── SARIF Output ─────────────────────────────────────────────────────────
   const resolvedSarif = sarifPath
     ? ((options.outDir || options.resultsDir) ? resolveReportFilePath(reportsDir, sarifPath) : sarifPath)
@@ -116,6 +116,7 @@ function emitCiOutputs({ sarifPath, options, reportsDir, allFindings, absolutePa
           file: displayPath(f.file, absolutePath),
           line: f.line, rule: f.rule, severity: f.severity,
           ...(f.source ? { source: f.source } : {}),
+          ...(f.evidenceTier ? { evidenceTier: f.evidenceTier } : {}),
         })),
       } : {}),
       threshold,
@@ -124,8 +125,8 @@ function emitCiOutputs({ sarifPath, options, reportsDir, allFindings, absolutePa
       scanWarnings: (() => { const s = ThreatIntel.getStaleness(); return s.stale ? [{ code: 'intel-stale', message: s.neverUpdated ? 'Threat-intel feed has never been updated (seed-only enrichment)' : `Threat-intel feed is ${Math.max(0, Math.round(s.ageMs / 86_400_000))}d old` }] : []; })(),
       skippedAgents,
       dependencyAudit,
-      floorPass: determinePass(scoreResult, [], 0, null, alwaysFailOn, floorFindings),
-      pass: scanComplete && determinePass(scoreResult, gateFindings, threshold, failOn, alwaysFailOn, floorFindings),
+      floorPass: determinePass(scoreResult, [], 0, null, alwaysFailOn, floorFindings, minTier),
+      pass: scanComplete && determinePass(scoreResult, gateFindings, threshold, failOn, alwaysFailOn, floorFindings, minTier),
       duration: `${duration}s`,
     }, null, 2));
   } else {
@@ -169,11 +170,13 @@ export async function ciCommand(targetPath = '.', options = {}) {
   const threshold = options.threshold ?? 75;
   const failOn = options.failOn || null;
   const alwaysFailOn = options.alwaysFailOn || null;
+  const minTier = options.minTier || 'advisory';
   const sarifPath = options.sarif || null;
 
   if (!Number.isFinite(threshold) || threshold < 0 || threshold > 100 ||
-      [failOn, alwaysFailOn].some(value => value && !['critical', 'high', 'medium', 'low'].includes(value))) {
-    console.error('[praxis] Invalid CI gate: threshold must be 0-100 and severity must be critical, high, medium, or low.');
+      [failOn, alwaysFailOn].some(value => value && !['critical', 'high', 'medium', 'low'].includes(value)) ||
+      !['proven', 'heuristic', 'advisory'].includes(minTier)) {
+    console.error('[praxis] Invalid CI gate: threshold must be 0-100, severity must be critical, high, medium, or low, and --min-tier must be proven, heuristic, or advisory.');
     process.exitCode = 2;
     return;
   }
@@ -237,13 +240,15 @@ export async function ciCommand(targetPath = '.', options = {}) {
   if (scanComplete) scoringEngine.saveToHistory(absolutePath, scoreResult, null, { stateDir });
 
   const duration = ((Date.now() - startTime) / 1000).toFixed(1);
-  const gateFindings = [...allFindings, ...depVulns];
-  const floorFindings = [...preBaselineFindings, ...depVulns];
+  // ENG-03: dependency CVEs are verified findings — proven tier for gating.
+  const provenDepVulns = depVulns.map(v => ({ ...v, evidenceTier: 'proven' }));
+  const gateFindings = [...allFindings, ...provenDepVulns];
+  const floorFindings = [...preBaselineFindings, ...provenDepVulns];
 
-  emitCiOutputs({ sarifPath, options, reportsDir, allFindings, absolutePath, scoreResult, depVulns, threshold, failOn, alwaysFailOn, scanComplete, scanErrors, skippedAgents, dependencyAudit, gateFindings, floorFindings, duration });
+  emitCiOutputs({ sarifPath, options, reportsDir, allFindings, absolutePath, scoreResult, depVulns, threshold, failOn, alwaysFailOn, minTier, scanComplete, scanErrors, skippedAgents, dependencyAudit, gateFindings, floorFindings, duration });
 
   // ── Exit Code ────────────────────────────────────────────────────────────
-  const pass = scanComplete && determinePass(scoreResult, gateFindings, threshold, failOn, alwaysFailOn, floorFindings);
+  const pass = scanComplete && determinePass(scoreResult, gateFindings, threshold, failOn, alwaysFailOn, floorFindings, minTier);
   if (!pass) {
     if (!options.json) {
       if (!scanComplete) {
@@ -271,7 +276,17 @@ export async function ciCommand(targetPath = '.', options = {}) {
 // HELPERS
 // =============================================================================
 
-export function determinePass(scoreResult, findings, threshold, failOn, alwaysFailOn, preBaselineFindings = null) {
+// ENG-03 tier-aware gating: --min-tier proven|heuristic|advisory (default
+// 'advisory' = every tier blocks, backwards-compatible). Findings without
+// a tier (legacy shapes) count as heuristic.
+export const EVIDENCE_TIER_RANK = { proven: 3, heuristic: 2, advisory: 1 };
+export function evidenceTierRank(finding) {
+  return EVIDENCE_TIER_RANK[finding?.evidenceTier] ?? EVIDENCE_TIER_RANK.heuristic;
+}
+
+export function determinePass(scoreResult, findings, threshold, failOn, alwaysFailOn, preBaselineFindings = null, minTier = 'advisory') {
+  const minRank = EVIDENCE_TIER_RANK[minTier] ?? EVIDENCE_TIER_RANK.advisory;
+  const tierOk = (f) => evidenceTierRank(f) >= minRank;
   if (alwaysFailOn) {
     const sevOrder = ['critical', 'high', 'medium', 'low'];
     const floorIndex = sevOrder.indexOf(alwaysFailOn);
@@ -279,14 +294,14 @@ export function determinePass(scoreResult, findings, threshold, failOn, alwaysFa
     const floorSevs = sevOrder.slice(0, floorIndex + 1);
     // Floor beats everything: even an accepted baseline cannot suppress it.
     const floorSet = preBaselineFindings || findings;
-    if (floorSet.some(f => floorSevs.includes(f.severity))) return false;
+    if (floorSet.some(f => tierOk(f) && floorSevs.includes(f.severity))) return false;
   }
   if (failOn) {
     const sevOrder = ['critical', 'high', 'medium', 'low'];
     const failIndex = sevOrder.indexOf(failOn);
     if (failIndex === -1) return scoreResult.score >= threshold;
     const blockingSevs = sevOrder.slice(0, failIndex + 1);
-    return !findings.some(f => blockingSevs.includes(f.severity));
+    return !findings.some(f => tierOk(f) && blockingSevs.includes(f.severity));
   }
   return scoreResult.score >= threshold;
 }

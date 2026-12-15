@@ -14,6 +14,7 @@ import { ScopeTree, Scope, ScopeType } from './scope-tree.js';
 import { TaintTracker, UNTRUSTED_SOURCES, SANITIZERS } from './taint-tracker.js';
 import { GuardrailDetector, GUARDRAIL_FRAMEWORKS } from './guardrail-detector.js';
 import { DataflowAnalyzer } from './dataflow.js';
+import { UNTRUSTED_SOURCE_PATTERNS, SANITIZER_PATTERNS, untrustedSourceKind, hasUntrustedSource, findSanitizer } from './taint-vocab.js';
 
 export {
   ASTParser, Tokenizer, TokenType, NodeType,
@@ -21,6 +22,7 @@ export {
   TaintTracker, UNTRUSTED_SOURCES, SANITIZERS,
   GuardrailDetector, GUARDRAIL_FRAMEWORKS,
   DataflowAnalyzer,
+  UNTRUSTED_SOURCE_PATTERNS, SANITIZER_PATTERNS, untrustedSourceKind, hasUntrustedSource, findSanitizer,
 };
 
 export default {
@@ -37,4 +39,9 @@ export default {
   GuardrailDetector,
   GUARDRAIL_FRAMEWORKS,
   DataflowAnalyzer,
+  UNTRUSTED_SOURCE_PATTERNS,
+  SANITIZER_PATTERNS,
+  untrustedSourceKind,
+  hasUntrustedSource,
+  findSanitizer,
 };

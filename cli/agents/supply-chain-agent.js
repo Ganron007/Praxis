@@ -933,6 +933,9 @@ export class SupplyChainAudit extends BaseAgent {
       } catch (err) { logSwallowed(err, 'supply-chain:entry'); /* skip */ }
     }
 
+    // ENG-03: SupplyChainAudit findings are structural manifest/lockfile/
+    // CVE checks — proven tier.
+    for (const f of findings) f.evidenceTier = 'proven';
     return findings;
   }
 

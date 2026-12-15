@@ -9,6 +9,7 @@ import { TaintTracker } from '../core/ast/taint-tracker.js';
 import { GuardrailDetector } from '../core/ast/guardrail-detector.js';
 import { DataflowAnalyzer } from '../core/ast/dataflow.js';
 import { matchesGhsaRange } from '../agents/supply-chain-agent.js';
+import { VerifierAgent } from '../agents/verifier-agent.js';
 
 describe('Praxis AST & CST Parser', () => {
   it('tokenizes JavaScript code correctly', () => {
@@ -149,7 +150,10 @@ response = rails.generate(messages=[{"role": "user", "content": user_input}])
     const analysis = GuardrailDetector.detect(code);
     assert.equal(analysis.hasGuardrails, true);
     assert.ok(analysis.frameworks.some(f => f.includes('NeMo')));
-    assert.ok(analysis.frameworks.some(f => f.includes('Llama Guard')));
+    // ENG-01: `import llama_guard` with no call site is import-only — it must
+    // NOT count as an active guardrail (reported separately instead).
+    assert.ok(!analysis.frameworks.some(f => f.includes('Llama Guard')));
+    assert.ok(analysis.importedFrameworks.some(f => f.includes('Llama Guard')));
   });
 
   it('detects Instructor structured output and Zod schemas in JS/TS', () => {
@@ -581,5 +585,187 @@ describe('Praxis Parser Scope Completion (CORE-12)', () => {
     assert.ok(fn);
     assert.equal(fn.name, '(callback)');
     assert.deepEqual(fn.params, ['req', 'res']);
+  });
+});
+
+describe('ENG-01 unified taint engine', () => {
+  it('guardrail import-only is NOT protected; active usage IS', () => {
+    const importOnly = [
+      "from nemoguardrails import LLMRails, RailsConfig",
+      "response = client.chat.completions.create(messages=[{'role':'user','content': user_input}])",
+    ].join('\n');
+    const a1 = GuardrailDetector.detect(importOnly);
+    assert.equal(a1.hasGuardrails, false);
+    assert.ok(a1.importedFrameworks.some(f => f.includes('NeMo')));
+    const prot1 = GuardrailDetector.checkProtection({ rule: 'LLM_UNVALIDATED_PROMPT_CONCAT', category: 'llm', line: 2 }, importOnly);
+    assert.equal(prot1.isProtected, false);
+
+    const active = [
+      "from nemoguardrails import LLMRails, RailsConfig",
+      'rails = LLMRails(RailsConfig.from_path("./config"))',
+      "response = rails.generate(messages=[{'role':'user','content': user_input}])",
+    ].join('\n');
+    const a2 = GuardrailDetector.detect(active);
+    assert.equal(a2.hasGuardrails, true);
+    const prot2 = GuardrailDetector.checkProtection({ rule: 'LLM_UNVALIDATED_PROMPT_CONCAT', category: 'llm', line: 3 }, active);
+    assert.equal(prot2.isProtected, true);
+  });
+
+  it('verifier does not confirm on post-line or upstream process.env', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-eng01-'));
+    try {
+      const file = path.join(dir, 'app.js');
+      const verifier = new VerifierAgent();
+      const check = (code, line) => {
+        fs.writeFileSync(file, code);
+        const [f] = verifier.verify([{ file, line, severity: 'high', rule: 'CODE_INJECTION_EVAL', matched: 'eval(x)', title: 't', confidence: 'high' }]);
+        return f.verified;
+      };
+      // process.env AFTER the finding line must not confirm.
+      assert.notEqual(check('const x = "static";\neval(x);\nconst t = process.env.TOKEN;\n', 2), true);
+      // process.env BEFORE the finding line must not confirm either (config ≠ attacker input).
+      assert.notEqual(check('const t = process.env.TOKEN;\nconst x = "static";\neval(x);\n', 3), true);
+      // Positive control: real user input upstream confirms.
+      assert.equal(check('const x = req.body.code;\neval(x);\n', 2), true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('taint tracker: unrelated sanitizer does not clear a tainted sink var', () => {
+    const code = [
+      'function h(req) {',
+      '  const raw = req.query.b;',
+      '  const clean = parseInt(req.query.a);',
+      '  const q = `SELECT * FROM t WHERE x = ${raw}`;',
+      '}',
+    ].join('\n');
+    const result = TaintTracker.evaluateFinding({ file: 'h.js', line: 4, matched: 'SELECT * FROM t WHERE x = ${raw}', code });
+    assert.equal(result.isTainted, true);
+    assert.equal(result.isSanitized, false);
+  });
+
+  it('taint tracker: source + sanitizer on same line is sanitized (dataflow-consistent)', () => {
+    const code = 'const id = parseInt(req.query.id);';
+    const result = TaintTracker.evaluateFinding({ file: 'h.js', line: 1, matched: 'parseInt(req.query.id)', code });
+    assert.equal(result.isSanitized, true);
+    assert.equal(result.isTainted, false);
+  });
+
+  it('dataflow: multi-line sink call joining traces taint', () => {
+    const code = [
+      'function h(req) {',
+      '  const code = req.body.code;',
+      '  eval(',
+      '    code',
+      '  );',
+      '}',
+    ].join('\n');
+    const res = DataflowAnalyzer.analyzeCode(code, 'h.js');
+    assert.ok(res.findings.some(f => f.rule === 'DATAFLOW_CODE_INJECTION'), JSON.stringify(res.findings.map(f => f.rule)));
+  });
+
+  it('dataflow: JS arrow env isolation — outer taint does not bleed into inner arrow', () => {
+    const bleed = [
+      'function outer(req) {',
+      '  const x = req.query.id;',
+      '  const helper = () => {',
+      '    const q = `SELECT * FROM t WHERE id = ${x}`;',
+      '    db.execute(q);',
+      '  };',
+      '  helper();',
+      '}',
+    ].join('\n');
+    const resBleed = DataflowAnalyzer.analyzeCode(bleed, 'outer.js');
+    assert.ok(!resBleed.findings.some(f => f.rule === 'DATAFLOW_SQL_INJECTION'), 'outer-scope taint must not bleed into nested arrow');
+
+    const inside = [
+      'const handler = (req) => {',
+      '  const id = req.query.id;',
+      '  const q = `SELECT * FROM t WHERE id = ${id}`;',
+      '  db.execute(q);',
+      '};',
+    ].join('\n');
+    const resInside = DataflowAnalyzer.analyzeCode(inside, 'handler.js');
+    assert.ok(resInside.findings.some(f => f.rule === 'DATAFLOW_SQL_INJECTION'), 'taint+sink inside one arrow must trace');
+  });
+
+  it('dataflow: nested Python def env isolation', () => {
+    const bleed = [
+      'def outer(request):',
+      '    data = request.args.get("q")',
+      '    def inner():',
+      '        q = f"SELECT * FROM t WHERE x = {data}"',
+      '        cursor.execute(q)',
+      '    inner()',
+    ].join('\n');
+    const res = DataflowAnalyzer.analyzeCode(bleed, 'outer.py');
+    assert.ok(!res.findings.some(f => f.rule === 'DATAFLOW_SQL_INJECTION'), 'outer taint must not bleed into nested def');
+  });
+
+  it('dataflow: function summaries scope source detection to the return expression', () => {
+    // Homedir-formatted helper: body-chunk source mentions must not make it
+    // "return source" (release:check self-scan regression guard).
+    const homedir = [
+      "const path = require('path');",
+      "const os = require('os');",
+      "const feedPath = () => path.join(os.homedir(), '.praxis', 'feed.json');",
+      'function load() { return JSON.parse(fs.readFileSync(feedPath(), "utf-8")); }',
+    ].join('\n');
+    const r1 = DataflowAnalyzer.analyzeCode(homedir, 'feed.js');
+    assert.ok(!r1.findings.some(f => f.rule === 'DATAFLOW_PATH_TRAVERSAL'), `homedir helper must not taint: ${r1.findings.map(f => f.rule).join(',')}`);
+
+    // Arg-parser returning its opts object: process.argv inside the body
+    // must not make the returned opts a "source".
+    const argParser = [
+      'function parseArgs(argv) {',
+      '  const opts = { out: "dist" };',
+      '  for (let i = 0; i < argv.length; i++) { if (argv[i] === "--out") opts.out = argv[i + 1]; }',
+      '  return opts;',
+      '}',
+      'const opts = parseArgs(process.argv.slice(2));',
+      'fs.writeFileSync(opts.out + "/summary.json", "{}");',
+    ].join('\n');
+    const r2 = DataflowAnalyzer.analyzeCode(argParser, 'cli.js');
+    assert.ok(!r2.findings.some(f => f.rule === 'DATAFLOW_PATH_TRAVERSAL'), `arg-parser opts must not taint: ${r2.findings.map(f => f.rule).join(',')}`);
+
+    // Positive control: return-expression source still propagates via the
+    // module index (analyzeFiles path).
+    const srcFn = [
+      'function getQ(req) {',
+      '  return req.query.q;',
+      '}',
+      'function load(req) {',
+      '  const q = getQ(req);',
+      '  return eval(q);',
+      '}',
+    ].join('\n');
+    const srcDir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-dfsum-'));
+    try {
+      const srcFile = path.join(srcDir, 'src.js');
+      fs.writeFileSync(srcFile, srcFn + '\n');
+      const idx = DataflowAnalyzer.buildModuleIndex([srcFile]);
+      const r3 = DataflowAnalyzer.analyzeCode(srcFn, srcFile, idx);
+      assert.ok(r3.findings.some(f => f.rule === 'DATAFLOW_CODE_INJECTION'), `return-source helper must still trace: ${r3.findings.map(f => f.rule).join(',')}`);
+    } finally {
+      fs.rmSync(srcDir, { recursive: true, force: true });
+    }
+  });
+
+  it('dataflow: analyzeFiles memoizes per file signature and invalidates on change', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-dfcache-'));
+    try {
+      const f = path.join(dir, 'a.py');
+      fs.writeFileSync(f, 'def h(request):\n    q = request.args.get("q")\n    cursor.execute(f"SELECT {q}")\n');
+      const r1 = DataflowAnalyzer.analyzeFiles([f]);
+      const r2 = DataflowAnalyzer.analyzeFiles([f]);
+      assert.strictEqual(r1, r2, 'second call with unchanged files must hit the memo');
+      fs.writeFileSync(f, 'def h(request):\n    cursor.execute("SELECT 1")\n');
+      const r3 = DataflowAnalyzer.analyzeFiles([f]);
+      assert.notStrictEqual(r3, r1, 'changed file (mtime/size) must invalidate the memo');
+      assert.equal(r3.findings.length, 0);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

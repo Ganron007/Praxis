@@ -18,21 +18,21 @@ import { CANONICAL_CATEGORIES, CATEGORY_ALIASES, LEGAL_FINDING_CATEGORIES } from
 // SCORING CONFIGURATION
 // =============================================================================
 
-// Weights aligned with OWASP Top 10 2025:
-//   A01 Broken Access Control (auth: 15), A02 Security Misconfiguration (config: 8),
-//   A03 Software Supply Chain Failures (supply-chain: 12, deps: 13),
-//   A05 Injection (injection: 15), A07 Auth Failures (secrets: 15),
-//   A10 Mishandling of Exceptional Conditions (→ injection category)
-//   + API Security (10), AI/LLM Security (12) — weights sum to 100
+// ENG-03 weights (sum strictly 100): llm elevated above its old 12 to 20
+// (AI findings are now the largest single scored surface), secrets kept at
+// 15, injection 15, auth 13, deps 11, supply-chain 11, api 8, config 7.
+// Every category also carries a small `low: 1` deduction so low-severity
+// floods are scored (bounded by the per-category cap) without tanking
+// otherwise-clean repos.
 const CATEGORIES = {
-  secrets:       { weight: 15, label: 'Secrets',                deductions: { critical: 25, high: 15, medium: 5 } },
-  injection:     { weight: 15, label: 'Code Vulnerabilities',   deductions: { critical: 20, high: 10, medium: 3 } },
-  deps:          { weight: 13, label: 'Dependencies',           deductions: { critical: 20, high: 10, medium: 5, moderate: 5 } },
-  auth:          { weight: 15, label: 'Auth & Access Control',  deductions: { critical: 20, high: 10, medium: 3 } },
-  config:        { weight: 8,  label: 'Configuration',          deductions: { critical: 15, high: 8,  medium: 3 } },
-  'supply-chain':{ weight: 12, label: 'Supply Chain',           deductions: { critical: 15, high: 8,  medium: 3 } },
-  api:           { weight: 10, label: 'API Security',           deductions: { critical: 15, high: 8,  medium: 3 } },
-  llm:           { weight: 12, label: 'AI/LLM Security',       deductions: { critical: 15, high: 8,  medium: 3 } },
+  secrets:       { weight: 15, label: 'Secrets',                deductions: { critical: 25, high: 15, medium: 5, low: 1 } },
+  injection:     { weight: 15, label: 'Code Vulnerabilities',   deductions: { critical: 20, high: 10, medium: 3, low: 1 } },
+  deps:          { weight: 11, label: 'Dependencies',           deductions: { critical: 20, high: 10, medium: 5, moderate: 5, low: 1 } },
+  auth:          { weight: 13, label: 'Auth & Access Control',  deductions: { critical: 20, high: 10, medium: 3, low: 1 } },
+  config:        { weight: 7,  label: 'Configuration',          deductions: { critical: 15, high: 8,  medium: 3, low: 1 } },
+  'supply-chain':{ weight: 11, label: 'Supply Chain',           deductions: { critical: 15, high: 8,  medium: 3, low: 1 } },
+  api:           { weight: 8,  label: 'API Security',           deductions: { critical: 15, high: 8,  medium: 3, low: 1 } },
+  llm:           { weight: 20, label: 'AI/LLM Security',        deductions: { critical: 15, high: 8,  medium: 3, low: 1 } },
 };
 
 // Legal non-canonical categories + resolution live in base-agent.js
@@ -105,8 +105,12 @@ export class ScoringEngine {
       categoryResults.deps.counts[sev] = (categoryResults.deps.counts[sev] || 0) + 1;
     }
 
-    // ── Compute deductions per category (confidence-weighted) ─────────────────
+    // ── Compute deductions per category (confidence × evidence-tier weighted) ──
     const CONFIDENCE_MULTIPLIER = { high: 1.0, medium: 0.6, low: 0.3 };
+    // ENG-03: proven findings deduct at full strength; advisory findings
+    // alone cannot tank a repo. Missing tier (legacy/raw findings) counts
+    // as heuristic.
+    const TIER_MULTIPLIER = { proven: 1.0, heuristic: 0.85, advisory: 0.5 };
 
     for (const [key, config] of Object.entries(CATEGORIES)) {
       const result = categoryResults[key];
@@ -126,7 +130,8 @@ export class ScoringEngine {
           const pts = config.deductions[sev] || 0;
           const confidence = finding.confidence || 'high';
           const multiplier = CONFIDENCE_MULTIPLIER[confidence] || 1.0;
-          deduction += pts * multiplier;
+          const tierMultiplier = TIER_MULTIPLIER[finding.evidenceTier] ?? TIER_MULTIPLIER.heuristic;
+          deduction += pts * multiplier * tierMultiplier;
         }
       }
 
@@ -164,10 +169,17 @@ export class ScoringEngine {
       standardsSummary = null;
     }
 
+    const tierCounts = { proven: 0, heuristic: 0, advisory: 0 };
+    for (const f of findings) {
+      const t = f.evidenceTier === 'proven' || f.evidenceTier === 'advisory' ? f.evidenceTier : 'heuristic';
+      tierCounts[t]++;
+    }
+
     return {
       score,
       grade,
       categories: categoryResults,
+      tierCounts,
       totalFindings: findings.length,
       totalDepVulns: depVulns.length,
       compliance,

@@ -141,6 +141,7 @@ export class ModelFileScanner extends BaseAgent {
       const cardPath = this._findModelCardPath(dir);
       if (!cardPath) {
         findings.push(createFinding({
+          evidenceTier: 'proven',
           file: sample,
           line: 0,
           severity: 'low',
@@ -157,6 +158,7 @@ export class ModelFileScanner extends BaseAgent {
         const missing = this._missingCardSections(cardPath);
         if (missing.length >= 2) {
           findings.push(createFinding({
+            evidenceTier: 'proven',
             file: cardPath,
             line: 1,
             severity: 'low',
@@ -321,6 +323,7 @@ export class ModelFileScanner extends BaseAgent {
     const isZip = headBuf.length >= 2 && headBuf[0] === 0x50 && headBuf[1] === 0x4B;
 
     findings.push(createFinding({
+      evidenceTier: 'proven',
       file: filePath,
       line: 0,
       severity: 'high',
@@ -354,6 +357,7 @@ export class ModelFileScanner extends BaseAgent {
 
     if (hits.length > 0) {
       findings.push(createFinding({
+        evidenceTier: 'proven',
         file: filePath,
         line: 0,
         severity: 'critical',
@@ -369,6 +373,7 @@ export class ModelFileScanner extends BaseAgent {
       }));
     } else if (hasReduce && hasGlobal) {
       findings.push(createFinding({
+        evidenceTier: 'proven',
         file: filePath,
         line: 0,
         severity: 'medium',
@@ -389,6 +394,7 @@ export class ModelFileScanner extends BaseAgent {
 
   _informational(filePath, relPath, label, description) {
     return createFinding({
+      evidenceTier: 'proven',
       file: filePath,
       line: 0,
       severity: 'low',

@@ -16,6 +16,7 @@ export function buildScanArgs(inputs, { base = false, sarif = null } = {}) {
   if (!base && inputs.baseline === 'true') args.push('--baseline');
   if (!base && inputs.failOn) args.push('--fail-on', inputs.failOn);
   if (!base && inputs.alwaysFailOn) args.push('--always-fail-on', inputs.alwaysFailOn);
+  if (!base && inputs.minTier) args.push('--min-tier', inputs.minTier);
   if (inputs.netNew === 'true' || inputs.inlineSuggestions === 'true') args.push('--include-findings');
   if (sarif) args.push('--sarif', sarif);
   return args;
@@ -148,6 +149,7 @@ export async function runAction(env = process.env, deps = {}) {
   const inputs = {
     path: env.PRAXIS_INPUT_PATH, threshold: env.PRAXIS_INPUT_THRESHOLD,
     failOn: env.PRAXIS_INPUT_FAIL_ON, alwaysFailOn: env.PRAXIS_INPUT_ALWAYS_FAIL_ON,
+    minTier: env.PRAXIS_INPUT_MIN_TIER,
     deps: env.PRAXIS_INPUT_DEPS, deep: env.PRAXIS_INPUT_DEEP, baseline: env.PRAXIS_INPUT_BASELINE,
     netNew: env.PRAXIS_INPUT_NET_NEW, failOnNew: env.PRAXIS_INPUT_FAIL_ON_NEW,
     inlineSuggestions: env.PRAXIS_INPUT_INLINE_SUGGESTIONS,
