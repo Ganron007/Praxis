@@ -171,3 +171,8 @@ Praxis combines static heuristics, intra- and cross-file taint analysis (includi
 ## License
 
 MIT. See [LICENSE](LICENSE) and [third-party notices](docs/THIRD_PARTY_NOTICES.md).
+
+## Acknowledgments
+
+BenchProctor ([TheAuditorTool/BenchProctor](https://github.com/TheAuditorTool/BenchProctor), Apache-2.0) provides an open, balanced 50/50 ground-truth SAST corpus scored by Scorer 2.0 — judging flows by sink statement, MITRE CWE View 1000 families, realistic JS/TS route mounting, and anti-shortcut safe decoys.
+Praxis evaluates a scoped standalone slice of it (`python/{flask,fastapi,django}`, `javascript/{express,koa}`, `typescript/{express_ts,nestjs}`, filtered via `--categories` to Praxis's supported SAST CWEs) to stress-test its JS/TS and Python taint/SARIF engine alongside Praxis's own AI/LLM/RAG/MCP ground-truth suite; BenchProctor is used externally for evaluation and is not vendored in this package.
