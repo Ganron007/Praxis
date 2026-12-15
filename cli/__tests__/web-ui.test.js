@@ -459,6 +459,13 @@ describe('web — HTTP guards and read-only guarantee', () => {
     assert.ok(html.includes('id="mode-badge"'), 'mode badge element must exist for dynamic mode text');
     assert.ok(html.includes('Fix Enabled (Loopback)'), 'badge label for fix mode must exist');
     assert.ok(html.includes('Remote Auth'), 'badge label for remote mode must exist');
+    // v2.1.0 E2E defect: refreshAll cached the first /api/config response
+    // forever, leaving the mode badge stuck on "Loopback · Read-Only" in
+    // remote-auth mode after the token-prompt flow. Config must be
+    // re-fetched on every refresh so the badge always reflects the server.
+    assert.equal(html.includes('state.config ? Promise.resolve(state.config)'), false,
+      'refreshAll must not serve a cached /api/config forever (stale mode badge)');
+    assert.ok(html.includes("api('GET', '/api/config')"), 'refreshAll must fetch /api/config on every refresh');
     assert.match(html, /p\.jobId\s*\?\s*'<td><button/, 'heatmap cells without a baseline job must render non-interactive');
     assert.ok(html.includes('applyBtn.disabled = true'), 'approve button must disable while apply is in flight');
     assert.ok(html.includes('AML.T0034'));

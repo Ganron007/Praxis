@@ -19,6 +19,7 @@
 
 import path from 'path';
 import { readFileCapped } from './base-agent.js';
+import { stripCommentsForPresence } from '../utils/strip-comments.js';
 
 // Approval-gate patterns — presence of any of these near high-risk agent
 // actions counts as a human-oversight control.
@@ -38,7 +39,7 @@ const HIGH_RISK_ACTION = /financial|refund|payment|charge|transfer|withdraw|payo
 // AI observability/tracing wiring indicators.
 const OBSERVABILITY_INDICATORS = [
   /langsmith/i, /langfuse/i, /helicone/i, /traceloop/i, /openllmetry/i,
-  /openinference/i, /opentelemetry/i, /otel/i, /wandb\b/i, /weave\b/i,
+  /openinference/i, /opentelemetry/i, /\botel\b/i, /wandb\b/i, /weave\b/i,
   /mlflow/i, /logfire/i, /arize/i, /phoenix\.arize/i, /braintrust/i,
   /langtrace/i, /agentops/i, /lunary/i, /promptfoo/i, /deepeval/i,
 ];
@@ -51,8 +52,15 @@ const OBSERVABILITY_EXCLUDE = /(?:package-lock\.json|yarn\.lock|pnpm-lock\.yaml|
 // dependencies even when nothing is wired.
 const MANIFEST_FILES = /(?:package\.json|requirements[^/]*\.txt|pyproject\.toml|Cargo\.toml|go\.mod|Gemfile)$/i;
 
+// Doc files are prose, not wiring evidence: an oversight/observability
+// keyword mentioned in documentation must never suppress a governance
+// absence-audit for the whole repo (METH-04).
+const DOC_FILE_RE = /\.(?:md|mdx|txt|rst|adoc|rdoc)$/i;
+
 function readFileSafe(file) {
-  return readFileCapped(file) ?? '';
+  // Presence suppressions run on comment-stripped text: a commented-out
+  // "guardrail" must not count as an active control (METH-04).
+  return stripCommentsForPresence(readFileCapped(file) ?? '', file);
 }
 
 /**
@@ -72,7 +80,9 @@ export function runGovernanceAudits({ rootPath, files = [], findings = [] }) {
   );
 
   if (riskyActions.length > 0) {
-    const repoHasOversight = files.some(f => OVERSIGHT_PATTERNS.some(re => re.test(readFileSafe(f))));
+    const repoHasOversight = files
+      .filter(f => !DOC_FILE_RE.test(f))
+      .some(f => OVERSIGHT_PATTERNS.some(re => re.test(readFileSafe(f))));
     if (!repoHasOversight) {
       const example = riskyActions[0];
       audits.push({
@@ -105,6 +115,7 @@ export function runGovernanceAudits({ rootPath, files = [], findings = [] }) {
       const rel = path.relative(rootPath, f).replace(/\\/g, '/');
       if (OBSERVABILITY_EXCLUDE.test(rel)) return false;
       if (MANIFEST_FILES.test(path.basename(f))) return false;
+      if (DOC_FILE_RE.test(rel)) return false;
       return true;
     });
     const wired = evidenceFiles.some(f =>

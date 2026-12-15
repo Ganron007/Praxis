@@ -15,7 +15,7 @@ export default function renderComplianceReport(report, _options = {}) {
   lines.push('================================================================================');
   lines.push(`Scanned At:     ${report.scannedAt || new Date().toISOString()}`);
   lines.push(`Total Findings: ${findings.length}`);
-  lines.push(`Security Score: ${report.score || 100}/100 (Grade: ${report.grade || 'A'})`);
+  lines.push(`Security Score: ${report.score ?? 100}/100 (Grade: ${report.grade || 'A'})`);
   lines.push('');
 
   lines.push('--------------------------------------------------------------------------------');
@@ -42,7 +42,7 @@ export default function renderComplianceReport(report, _options = {}) {
     lines.push('');
     const flagged = (std.controls || []).filter(c => c.findingCount > 0);
     if (flagged.length === 0) {
-      lines.push('  ✔ All controls in this standard are compliant (no findings).');
+      lines.push('  ○ No findings mapped in statically assessable controls (not a compliance certification).');
       lines.push('');
       return;
     }

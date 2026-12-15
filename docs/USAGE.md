@@ -126,6 +126,7 @@ no assurance for that part of the project.
 | `--exclude-tests` | Exclude test directories and files from agent & history scans |
 | `--ai-limit <n>` | Maximum findings sent to LLM classification (default `100`) |
 | `--keep-ai-fp` | Keep AI-flagged false positives in output (tagged rather than dropped) |
+| `--apply-ai-fp` | Suppress findings judged FALSE_POSITIVE by AI before scoring/SARIF (explicit opt-in; default is advisory annotation + retention) |
 | `--trust-plugins` | Execute trusted local `.praxis/agents` plugins with your permissions |
 | `--pdf [file]` | Generate PDF (requires Chrome/Chromium) |
 | `--compare` | Detailed comparison with last scan |
@@ -234,6 +235,7 @@ Credential health check: `.env` coverage, source cross-ref, git history.
 | `--no-ai` | Skip AI classification |
 | `--ai-limit <n>` | Max findings sent to AI classification, severity-prioritized (default: 100) |
 | `--keep-ai-fp` | Keep findings marked FALSE_POSITIVE by AI in scored output |
+| `--apply-ai-fp` | Suppress findings judged FALSE_POSITIVE by AI before scoring (explicit opt-in; default is advisory annotation + retention) |
 | `--deep` | LLM-powered taint analysis with AST scope evaluation |
 | `--review` | Opt-in LLM whole-file architectural review for top AI orchestration, RAG, MCP, and authz modules |
 | `--review-limit <n>` | Max files sent to whole-file LLM review (default: 6) |
@@ -831,11 +833,11 @@ praxis scan standard nist-ai-600-1 . --format compliance
 
 In the JSON / SARIF / HTML reports:
 - Each finding carries `standards: { 'owasp-llm': ['LLM01'], ... }`.
-- The top-level `standardsSummary` shows per-standard coverage (e.g. `4/10`) with per-control `status` and `detectable` flags.
+- The top-level `standardsSummary` shows per-standard coverage (e.g. `4/10`) with per-control `status` and `detectable` flags. Statuses are 3-state: `flagged` (findings mapped), `clear` (statically assessable, zero findings mapped), and `not_statically_assessable` (`detectable: false` — no deterministic static producer; never a pass).
 - `mitre-atlas` JSON reports include an `atlas` block hydrating flagged techniques with tactics, mitigations, and case studies.
 - SARIF embeds standards as `result.properties.standards` plus a flat `tags`
   array — GitHub Code Scanning will display them as labels.
-- HTML reports render a "Standards Compliance" section with the 3-state coverage map and a reading legend.
+- HTML reports render a "Standards Compliance" section with the 3-state coverage map (`FLAGGED` / `NO FINDINGS MAPPED` / `NOT STATICALLY ASSESSABLE`) and a reading legend; “no findings mapped” is explicitly not a pass or compliance assertion.
 
 **Adding a new standard**: drop a module under
 `cli/utils/standards/sources/<name>.js` exporting `name`, `version`, `title`,
@@ -1093,7 +1095,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: Ganron007/Praxis@v2.0.1
+      - uses: Ganron007/Praxis@v2.1.0
         with:
           path: '.'
           threshold: '80'
@@ -1131,10 +1133,10 @@ to a workflow warning and never affect the gate.
 
 ### Plain CLI in CI
 
-After 2.0.1 is published to npm, install that exact version in your CI setup:
+After 2.1.0 is published to npm, install that exact version in your CI setup:
 
 ```bash
-npm install -g praxis-sec@2.0.1
+npm install -g praxis-sec@2.1.0
 praxis scan ci . --fail-on high --sarif results.sarif
 ```
 

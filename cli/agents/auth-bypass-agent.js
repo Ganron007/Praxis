@@ -330,6 +330,10 @@ export const PATTERNS = [
   },
 ];
 
+// METH-04: comment lines are prose describing the risk, not code — enable
+// BaseAgent's opt-in comment lane for every pattern in this table.
+for (const p of PATTERNS) p.skipComments = true;
+
 export class AuthBypassAgent extends BaseAgent {
   constructor() {
     super('AuthBypassAgent', 'Detect authentication and authorization vulnerabilities', 'auth');

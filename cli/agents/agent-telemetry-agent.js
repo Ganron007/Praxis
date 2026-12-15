@@ -275,6 +275,18 @@ export class AgentTelemetryAgent extends BaseAgent {
       const content = this.readFile(filePath);
       if (!content) continue;
 
+      // METH-03: a generic .json file outside a telemetry directory is only
+      // transcript evidence when it actually carries transcript schema
+      // markers — otherwise ordinary app JSON (e.g. provider-metadata)
+      // FP-fires the URL/base64 exfil patterns below. Unparseable .json
+      // (free-text transcript dumps) stays eligible.
+      const hasTranscriptSchema = isTelemetryDir || isTelemetryExt || /"(?:sessionId|parentUuid|tool_use_id|toolUseResult|isSidechain)"/.test(content);
+      if (normalized.endsWith('.json') && !isTelemetryDir && !hasTranscriptSchema) {
+        let parsesAsJson = true;
+        try { JSON.parse(content); } catch { parsesAsJson = false; }
+        if (parsesAsJson) continue;
+      }
+
       const lines = content.split(/\r?\n/);
       const push = (p, lineNo, matched) => {
         findings.push(createFinding({
@@ -298,7 +310,7 @@ export class AgentTelemetryAgent extends BaseAgent {
       // A rule table's own prose/patterns would otherwise match the very rules
       // looking for them; `ruleTable` is null for anything that is not a table.
       const ruleTable = ruleTableLineMask(lines);
-      const hasTranscriptSchema = isTelemetryDir || isTelemetryExt || /"(?:sessionId|parentUuid|tool_use_id|toolUseResult|isSidechain)"/.test(content);
+      // hasTranscriptSchema computed above (METH-03 eligibility gate).
       for (const group of [SECRET_PATTERNS, HAZARDOUS_CMD_PATTERNS, PROMPT_INJECTION_PATTERNS, EXFIL_PATTERNS]) {
         for (const pattern of group) {
           if (pattern.rule === 'AGENT_LOG_BASE64_BLOCK' && !hasTranscriptSchema) continue;

@@ -30,7 +30,7 @@ praxis --version
 
 Requires Node.js 18 or newer. The npm package is **`praxis-sec`**; it installs the **`praxis`** command. Static scanning needs no account or API key. LLM features require a configured cloud or local provider.
 
-GitHub releases and npm publication are separate. The [2.0.1 release notes](docs/RELEASE-2.0.1.md) describe this release; the npm badge shows the version currently published to npm. To use a GitHub release before npm publication, install its attached package tarball, or check out the tag and run `npm ci` followed by `node cli/bin/praxis.js --version`.
+GitHub releases and npm publication are separate. The [2.1.0 release notes](docs/RELEASE-2.1.0.md) describe this release; the npm badge shows the version currently published to npm. To use a GitHub release before npm publication, install its attached package tarball, or check out the tag and run `npm ci` followed by `node cli/bin/praxis.js --version`.
 
 ## Quick start
 
@@ -57,7 +57,7 @@ Scan roots must be directories. Use `praxis --help` and each command's `--help` 
 | Fix workflow | Proposed diffs, approval, atomic writes, available project checks, complete re-scans, failed-fix rollback, and an undo ledger |
 | Live testing | `praxis agents mcp <target> --test-live` for MCP server manifest/fuzzing checks (runtime pentesting lives in RedStrike) |
 | Threat intelligence | Cached advisory and exploit data, a bundled AI threatpack with Ed25519-signed remote overlays (fail-closed), and optional keyed providers |
-| Standards mapping | OWASP LLM/ML/Agentic, MITRE ATLAS, NIST AI 600-1, AVID, EU AI Act, ISO 42001, and Google SAIF references |
+| Standards mapping | OWASP LLM/ML/Agentic, MITRE ATLAS, NIST AI 600-1, AVID, EU AI Act, ISO 42001, and Google SAIF references, with honest 3-state coverage (`flagged` / `clear` / `not_statically_assessable`) — untestable controls are never shown as passing |
 | Reports | JSON, SARIF, HTML, Markdown, CSV, and print-rendered PDF |
 | CI integration | Severity/score gates, baseline and net-new PR comparison, SARIF upload, PR summaries, and inline autofix suggestions |
 | Portable rules | Pattern exports with a manifest describing features that cannot be represented as Semgrep rules |
@@ -66,7 +66,7 @@ Scan roots must be directories. Use `praxis --help` and each command's `--help` 
   <img src="assets/praxis-architecture.svg" alt="Praxis architecture" width="100%">
 </p>
 
-Measured on public benchmarks at 2.0.1: OWASP BenchmarkPython precision 81.5%, recall 63.3% (FPR 8.4%, Youden J 54.9, off-category 288); CyberSecEval prompt-injection recall 33.1% at 0% benign false-positive rate. See the [2.0.1 release notes](docs/RELEASE-2.0.1.md#measured-impact) for the full record.
+Measured on public benchmarks at 2.1.0: OWASP BenchmarkPython precision 81.5%, recall 63.3% (FPR 8.4%, Youden J 54.9, off-category 63); CyberSecEval prompt-injection recall 33.1% at 0% benign false-positive rate. See the [2.1.0 release notes](docs/RELEASE-2.1.0.md#measured-impact) for the full record.
 
 ## Commands
 
@@ -91,6 +91,8 @@ praxis hooks      install | remove | status for Claude Code hooks
 Full-scan JSON exposes `scanComplete`, `scanErrors`, and `dependencyAudit`. An incomplete scan exits unsuccessfully and cannot verify a fix. A deliberately skipped dependency audit is reported as `skipped`; it provides no dependency assurance.
 
 A normal full scan can exit successfully while reporting findings. Use `scan ci` or `--fail-below` to enforce a gate. `scan ai` additionally exits non-zero when its score is below 75 or the scan is incomplete. A score summarizes detected findings; it does not establish that a project is secure or compliant. Review evidence, false positives, exclusions, and enabled checks.
+
+LLM classifications and `--deep` verdicts are **advisory by default**: findings an LLM judges likely false positives are annotated (`aiAdvisory: 'likely_false_positive'`) and retained in the score and SARIF rather than deleted (matching `scan ci`). Pass `--apply-ai-fp` to explicitly suppress them instead; `--keep-ai-fp` retains them without annotation. Findings discovered by `--review`/`--swarm` in the same run are never re-judged by the classifier.
 
 ## LLM configuration
 
@@ -121,7 +123,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: Ganron007/Praxis@v2.0.1
+      - uses: Ganron007/Praxis@v2.1.0
         with:
           threshold: '80'
           net-new: 'true'
@@ -149,7 +151,7 @@ The export manifest identifies pattern rules and explains limitations for AST/ta
 ## Documentation
 
 - [Usage guide](docs/USAGE.md): commands, options, configuration, and reports
-- [2.0.1 release notes](docs/RELEASE-2.0.1.md): stabilization patch — post-2.0.0 audit fixes, no breaking changes
+- [2.1.0 release notes](docs/RELEASE-2.1.0.md): standards integrity & true 3-state reporting, advisory-only LLM verdicts, and signal hygiene — see **Behavior Changes** for the LLM-suppression default change
 - [Release procedure](docs/RELEASING.md): versioning, gates, tags, and npm handoff
 - [Threat intelligence](docs/THREAT_INTEL.md): sources, caching, and freshness
 - [Third-party notices](docs/THIRD_PARTY_NOTICES.md): vendored data attribution
@@ -158,7 +160,7 @@ The export manifest identifies pattern rules and explains limitations for AST/ta
 
 ## Scope and limitations
 
-Praxis combines static heuristics, intra- and cross-file taint analysis (including MCP tool-handler flows), optional LLM judgments, and live probes. Findings need review; a completed scan can miss vulnerabilities and can report false positives. Standards tags provide control references and evidence, not compliance certification. LLM verdicts are advisory, and verification depends on the available checks in the target project.
+Praxis combines static heuristics, intra- and cross-file taint analysis (including MCP tool-handler flows), optional LLM judgments, and live probes. Findings need review; a completed scan can miss vulnerabilities and can report false positives. Standards tags provide control references and evidence, not compliance certification — controls with no deterministic static producer are reported as `not_statically_assessable`, never as passing. LLM verdicts are advisory by default (annotate, never silently delete; `--apply-ai-fp` opts into suppression), and verification depends on the available checks in the target project.
 
 ## License
 

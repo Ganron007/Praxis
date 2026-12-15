@@ -280,9 +280,17 @@ export class AgentAttestationAgent extends BaseAgent {
       // Skip huge source files that are unlikely to contain manifest loading
       if (isSourceWithLoad && content.length > 200_000) continue;
 
-      const patterns = isPackageJson
-        ? PATTERNS.filter(p => p.rule !== 'AGENT_NO_INTEGRITY_HASH')
-        : PATTERNS;
+      // METH-03: author/changelog absence patterns run ONLY on real
+      // AI/agent manifests — a generic package.json (or tsconfig/config)
+      // opening with "name" is not an agent manifest and must never
+      // self-certify ASI-10 provenance findings on ordinary Node repos.
+      const isAgentManifestName = MANIFEST_EXTENSIONS.has(ext)
+        && /(?:agent[-_]manifest|agents|hermes\.config|openclaw)/i.test(basename);
+      const patterns = PATTERNS.filter(p => {
+        if (isPackageJson && p.rule === 'AGENT_NO_INTEGRITY_HASH') return false;
+        if ((p.rule === 'AGENT_NO_AUTHOR_FIELD' || p.rule === 'AGENT_NO_CHANGELOG_REFERENCE') && !isAgentManifestName) return false;
+        return true;
+      });
       // The author/changelog absence patterns fire on the opening brace
       // alone; suppress them when the field actually exists anywhere in
       // the file (otherwise every well-formed package.json FP-fires).

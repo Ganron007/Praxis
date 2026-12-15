@@ -65,7 +65,10 @@ export function renderFrontend() {
     title: s.title,
     description: s.description || '',
     url: s.url || '',
-    controls: (s.controls || []).map(c => ({ id: c.id, title: c.title, description: c.description || '' })),
+    // METH-01: preserve detectable/reason so the Standards tab can render
+    // the true 3-state model instead of collapsing assessable-clean and
+    // not-statically-assessable controls into one indistinguishable state.
+    controls: (s.controls || []).map(c => ({ id: c.id, title: c.title, description: c.description || '', detectable: c.detectable !== false, reason: c.reason || '' })),
   }));
   const standardsJson = JSON.stringify(standardsCatalog).replace(/</g, '\\u003c');
   const standardsShells = standardsCatalog.map(s => `
@@ -1440,7 +1443,7 @@ tr:hover td {
       <div class="card-header-row">
         <div>
           <div class="card-title"><span>AI &amp; Security Standards Matrix</span></div>
-          <div class="card-subtitle">Findings mapped per scan and per source against all eight AI-security standards. “No findings mapped” means no finding in this scan maps to the control — it is not a pass assertion.</div>
+          <div class="card-subtitle">Findings mapped per scan and per source against all eight AI-security standards. “No findings mapped” means no finding in this scan maps to the control — it is not a pass assertion. “Not statically assessable” controls have no deterministic static producer and are never shown as clean.</div>
           <div class="card-subtitle" id="standards-scan-context" style="margin-top:0.3rem"></div>
         </div>
         <select id="standards-scan-select" onchange="onStandardsSelectorChange(this.value)" title="Select scan (synced with Findings tab)"></select>
@@ -1452,6 +1455,7 @@ tr:hover td {
           <option value="all">All statuses</option>
           <option value="flagged">Flagged only</option>
           <option value="clean">No findings mapped</option>
+          <option value="na">Not statically assessable</option>
         </select>
         <select id="standards-source-select" onchange="onStandardsFilterChange()">
           <option value="all">All Sources</option>
@@ -2330,9 +2334,12 @@ function renderStandardsMatrix() {
       }
       mapped.forEach(f => mappedAll.add(f));
       const isFlagged = mapped.length > 0;
+      // METH-01 3-state: assessable-clear vs not-statically-assessable.
+      const isAssessable = c.detectable !== false;
       if (isFlagged) flagged++;
       if (statusFilter === 'flagged' && !isFlagged) continue;
-      if (statusFilter === 'clean' && isFlagged) continue;
+      if (statusFilter === 'clean' && (isFlagged || !isAssessable)) continue;
+      if (statusFilter === 'na' && (isAssessable || isFlagged)) continue;
       if (search && !(c.id + ' ' + c.title).toLowerCase().includes(search)) continue;
 
       const detailId = 'std-detail-' + std.name.replace(/[^a-z0-9]+/gi, '-') + '-' + c.id.replace(/[^a-z0-9]+/gi, '-');
@@ -2357,7 +2364,7 @@ function renderStandardsMatrix() {
             <span style="color:var(--text-body);margin-left:0.4rem">\${esc(c.title)}</span>
             \${isFlagged ? '<button type="button" class="ghost" style="padding:0.1rem 0.45rem;font-size:0.72rem;margin-left:0.5rem" data-action="toggle-std-detail" data-target="' + detailId + '">Breakdown ▾</button>' : ''}
           </div>
-          \${isFlagged ? '<span class="sev-badge sev-critical">' + mapped.length + ' flagged</span>' : '<span class="sev-badge sev-info">NO FINDINGS MAPPED</span>'}
+          \${isFlagged ? '<span class="sev-badge sev-critical">' + mapped.length + ' flagged</span>' : (!isAssessable ? '<span class="sev-badge sev-info">NOT STATICALLY ASSESSABLE</span>' : '<span class="sev-badge sev-info">NO FINDINGS MAPPED</span>')}
         </div>\` + detail);
     }
 
@@ -2409,7 +2416,11 @@ async function refreshAll() {
     const [{ projects }, { jobs }, cfg] = await Promise.all([
       api('GET', '/api/projects'),
       api('GET', '/api/jobs'),
-      state.config ? Promise.resolve(state.config) : api('GET', '/api/config').catch(() => null),
+      // Always re-fetch config: caching the first successful response left
+      // the mode badge stuck on the pre-auth default ("Loopback ·
+      // Read-Only") in remote-auth mode after the token prompt flow
+      // (v2.1.0 E2E defect). The endpoint is tiny; correctness > 1 fetch.
+      api('GET', '/api/config').catch(() => null),
     ]);
 
     state.projects = projects || [];

@@ -42,17 +42,23 @@ export function mapFinding(finding) {
   // secrets finding, not LLM sensitive-information disclosure (ALIGN-02).
   if (aiCtx && (cat === 'secrets' || cat === 'git-history' || cat === 'history' || cwe === 'CWE-200' || cwe === 'CWE-312' || cwe === 'CWE-522' || cwe === 'CWE-798')) ids.add('LLM02');
   if ((cat === 'supply-chain' && aiCtx) || (cat === 'deps' && aiCtx) || owasp === 'ASI04' || /unpinned.?(?:model|revision)|incomplete.?model.?card/.test(text)) ids.add('LLM03');
-  if (owasp === 'ASI06' || /poison|tamper|memory|unpinned.?dataset|trust_remote_code/.test(text)) ids.add('LLM04');
+  // METH-03: keyword branches require AI context — generic "memory" in a
+  // non-AI finding (e.g. a data-model field) must not tag LLM04 poisoning.
+  if (owasp === 'ASI06' || (aiCtx && /poison|tamper|memory|unpinned.?dataset|trust_remote_code/.test(text))) ids.add('LLM04');
   // LLM05 is about *LLM output* handling: require AI context or an explicit
   // LLM/tool-output signal. Bare "unescaped"/"output handling" wording on a
   // generic CWE-79 finding (plain XSS in a non-AI app) must not tag LLM05.
   if (owasp === 'ASI05' || ((aiCtx || /llm.?output|llm_output_to|tool.?output/.test(text)) && (cwe === 'CWE-78' || cwe === 'CWE-79' || cwe === 'CWE-94' || cwe === 'CWE-116'))) ids.add('LLM05');
   if (owasp === 'ASI02' || owasp === 'ASI03' || (aiCtx && (cwe === 'CWE-269' || cwe === 'CWE-250'))) ids.add('LLM06');
   if (/system.?prompt|prompt.?leak/.test(text)) ids.add('LLM07');
-  if (/vector|embedding|rag\b|retrieval/.test(text) || owasp === 'ASI06') ids.add('LLM08');
+  // METH-03: gated on AI context — "vectors" in a generic SSRF description
+  // (SSRF_IMAGE_PROXY) must not tag LLM08 vector/embedding weaknesses.
+  if ((aiCtx && /vector|embedding|rag\b|retrieval/.test(text)) || owasp === 'ASI06') ids.add('LLM08');
   if (owasp === 'ASI08' || owasp === 'ASI10' || /halluc|misinform|grounding|no.?output.?schema|missing.?output.?guardrail/.test(text)) ids.add('LLM09');
-  // LLM10 requires AI token/cost/recursion/consumption signals — never plain Express API headers
-  if (/max.?tokens|token.?budget|recursion.?limit|max.?iterations|unbounded.?consum|no.?cost.?limit|streaming.?timeout|eval.?harness.?broad.?egress|(?:llm|ai|chat|embed|inference|agent).*rate.?limit|rate.?limit.*(?:llm|ai|chat|embed|inference|agent)/.test(text)) ids.add('LLM10');
+  // LLM10 requires AI token/cost/recursion/consumption signals — never plain Express API headers.
+  // METH-03: the keyword branch is AI-context gated; explicit LLM10 owasp
+  // tags above (llmCodeMatch) still map regardless.
+  if (aiCtx && /max.?tokens|token.?budget|recursion.?limit|max.?iterations|unbounded.?consum|no.?cost.?limit|streaming.?timeout|eval.?harness.?broad.?egress|(?:llm|ai|chat|embed|inference|agent).*rate.?limit|rate.?limit.*(?:llm|ai|chat|embed|inference|agent)/.test(text)) ids.add('LLM10');
 
   return [...ids];
 }

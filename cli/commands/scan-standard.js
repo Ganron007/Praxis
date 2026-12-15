@@ -164,7 +164,8 @@ function buildStandardSummary(standard, findings, controlFilter) {
     .map(c => ({
       ...c,
       findingCount: counts[c.id] || 0,
-      status: counts[c.id] ? 'flagged' : 'clear',
+      // METH-01 3-state model (mirrors getStandardsSummary).
+      status: counts[c.id] ? 'flagged' : (c.detectable === false ? 'not_statically_assessable' : 'clear'),
     }));
   const flaggedControls = controls.filter(c => c.findingCount > 0).length;
   return {
@@ -196,7 +197,10 @@ async function printHumanReport(standard, report) {  console.log(chalk.white.bol
   console.log();
 
   for (const ctrl of report.controls) {
-    const statusIcon = ctrl.findingCount > 0 ? chalk.red('●') : chalk.green('○');
+    // METH-01: not-statically-assessable controls get a neutral gray dash,
+    // never the green assessed-clear circle.
+    const statusIcon = ctrl.findingCount > 0 ? chalk.red('●')
+      : (ctrl.detectable === false || ctrl.status === 'not_statically_assessable') ? chalk.gray('–') : chalk.green('○');
     const head = ctrl.findingCount > 0
       ? chalk.white.bold(`${ctrl.id} — ${ctrl.title}`) + chalk.yellow(`  (${ctrl.findingCount})`)
       : chalk.gray(`${ctrl.id} — ${ctrl.title}`);

@@ -30,6 +30,7 @@
 import path from 'path';
 import { BaseAgent, createFinding, ruleTableLineMask } from './base-agent.js';
 import { loadThreatPackState, compileSafeProbeRegex } from '../utils/threatpack-loader.js';
+import { stripCommentsForPresence } from '../utils/strip-comments.js';
 
 // =============================================================================
 // LANE 1 — MODEL GATEWAYS
@@ -224,10 +225,14 @@ export class AiInfraInventoryAgent extends BaseAgent {
       if (!content) continue;
 
       const runtimeMatch = RUNTIME_IMAGE_RE.exec(content);
-      if (runtimeMatch) {
+      // METH-04: suppression is presence-gating here too — if every runtime
+      // image match sits on a `praxis-ignore` line, no finding is emitted
+      // (previously the `|| 1` fallback reported it at line 1 regardless).
+      const runtimeLine = runtimeMatch ? realMatchLine(content, RUNTIME_IMAGE_RE, l => this.isSuppressed(l)) : 0;
+      if (runtimeMatch && runtimeLine) {
         findings.push(createFinding({
           file,
-          line: realMatchLine(content, RUNTIME_IMAGE_RE) || 1,
+          line: runtimeLine,
           severity: 'medium',
           category: this.category,
           rule: 'AI_INFRA_RUNTIME_DEPLOYMENT',
@@ -242,7 +247,7 @@ export class AiInfraInventoryAgent extends BaseAgent {
       }
 
       for (const mc of MANAGED_COMPUTE) {
-        const mcLine = mc.regex.test(content) ? realMatchLine(content, mc.regex) : 0;
+        const mcLine = mc.regex.test(content) ? realMatchLine(content, mc.regex, l => this.isSuppressed(l)) : 0;
         if (mcLine) {
           findings.push(createFinding({
             file,
@@ -266,7 +271,9 @@ export class AiInfraInventoryAgent extends BaseAgent {
         || (/\.(?:ya?ml)$/i.test(rel) && /^\s*(?:services:|apiVersion:|containers:)/m.test(content));
       if (isDeploymentIaC) {
         const isTf = /\.tf$/i.test(rel);
-        const aiAuthConfigured = /\b(?:AUTH|TOKEN|API_KEY|MASTER_KEY|PASSWORD|SECRET|BASIC_AUTH|OAUTH|TLS|MTLS|NETWORK_POLICY|X-API-KEY)\b/i.test(content);
+        // Presence suppressions run on comment-stripped text (METH-04): an
+        // auth keyword inside a comment is not an auth control.
+        const aiAuthConfigured = /\b(?:AUTH|TOKEN|API_KEY|MASTER_KEY|PASSWORD|SECRET|BASIC_AUTH|OAUTH|TLS|MTLS|NETWORK_POLICY|X-API-KEY)\b/i.test(stripCommentsForPresence(content, file));
         // Terraform: security-group ingress open to the world on an AI service port.
         const tfIngressLine = isTf
           ? realMatchLine(content, /(?:cidr_blocks|ipv6_cidr_blocks)\s*=\s*\[[^\]]*0\.0\.0\.0\/0[^\]]*\][\s\S]{0,400}?(?:from_port|to_port)\s*=\s*(?:11434|8000|8001|8081|8080|5000|6333|19530)\b|(?:from_port|to_port)\s*=\s*(?:11434|8000|8001|8081|8080|5000|6333|19530)\b[\s\S]{0,400}?(?:cidr_blocks|ipv6_cidr_blocks)\s*=\s*\[[^\]]*0\.0\.0\.0\/0/i, l => this.isSuppressed(l))
@@ -332,7 +339,9 @@ export class AiInfraInventoryAgent extends BaseAgent {
             }));
           }
           const hostPortLine = realMatchLine(content, /hostPort\s*:\s*\d+/i, l => this.isSuppressed(l));
-          if (hostPortLine) {
+          // METH-04: hostPort alone is a generic K8s binding, not AI risk —
+          // require AI workload/service context in the same manifest.
+          if (hostPortLine && (aiServiceRe.test(content) || aiAgentContainerRe.test(content))) {
             findings.push(createFinding({
               file,
               line: hostPortLine,
@@ -361,7 +370,7 @@ export class AiInfraInventoryAgent extends BaseAgent {
             ? realMatchLine(content, /ports:\s*\n[\s\S]{0,160}-\s*["']?(?!127\.0\.0\.1:)(?:0\.0\.0\.0:)?\d{4,5}:\d{4,5}/i, l => this.isSuppressed(l))
             : 0;
           const exposureLine = publicBindLine || publishedComposePortLine;
-          if (exposureLine && !authRe.test(content)) {
+          if (exposureLine && !authRe.test(stripCommentsForPresence(content, file))) {
             findings.push(createFinding({
               file,
               line: exposureLine,
@@ -483,7 +492,7 @@ export class AiInfraInventoryAgent extends BaseAgent {
       if (!repoHasAiSignals && !AI_SIGNAL_RE.test(content)) continue;
 
       for (const fr of FRAMEWORK_ROUTE_RE) {
-        const hitLine = realMatchLine(content, fr.regex);
+        const hitLine = realMatchLine(content, fr.regex, l => this.isSuppressed(l));
         if (hitLine === 0) continue;
         fr.regex.lastIndex = 0;
         let m;
@@ -551,7 +560,7 @@ export class AiInfraInventoryAgent extends BaseAgent {
       const rel = path.relative(rootPath, file).replace(/\\/g, '/');
 
       // Remote-code dataset loader
-      const dataset_remote_loader_line = DATASET_REMOTE_LOADER.test(content) ? realMatchLine(content, DATASET_REMOTE_LOADER) : 0;
+      const dataset_remote_loader_line = DATASET_REMOTE_LOADER.test(content) ? realMatchLine(content, DATASET_REMOTE_LOADER, l => this.isSuppressed(l)) : 0;
       if (dataset_remote_loader_line) {
         findings.push(createFinding({
           file,
@@ -570,7 +579,7 @@ export class AiInfraInventoryAgent extends BaseAgent {
       }
 
       // Unsafe trust_remote_code flag (companion)
-      const unsafe_dataset_flag_line = UNSAFE_DATASET_FLAG.test(content) ? realMatchLine(content, UNSAFE_DATASET_FLAG) : 0;
+      const unsafe_dataset_flag_line = UNSAFE_DATASET_FLAG.test(content) ? realMatchLine(content, UNSAFE_DATASET_FLAG, l => this.isSuppressed(l)) : 0;
       if (unsafe_dataset_flag_line) {
         findings.push(createFinding({
           file,
@@ -589,7 +598,7 @@ export class AiInfraInventoryAgent extends BaseAgent {
       }
 
       // Template injection in dataset config
-      const dataset_template_injection_line = DATASET_TEMPLATE_INJECTION.test(content) ? realMatchLine(content, DATASET_TEMPLATE_INJECTION) : 0;
+      const dataset_template_injection_line = DATASET_TEMPLATE_INJECTION.test(content) ? realMatchLine(content, DATASET_TEMPLATE_INJECTION, l => this.isSuppressed(l)) : 0;
       if (dataset_template_injection_line) {
         findings.push(createFinding({
           file,

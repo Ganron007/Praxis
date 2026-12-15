@@ -129,7 +129,10 @@ export const PATTERNS = [
   {
     rule: 'AGENT_MEMORY_NO_EXPIRY',
     title: 'Agent: Persistent Memory Without Expiration',
-    regex: /(?:memory|longTermMemory|persistentState)[\s\S]{0,200}(?:save|store|persist|write)(?![\s\S]{0,200}(?:ttl|expir|maxAge|retention|cleanup|prune))/g,
+    // METH-03: require agent/LLM context before the memory write — a bare
+    // `memory.save(...)` in ordinary web/data code is not agent memory.
+    regex: /(?:agent|llm|assistant|chatbot|prompt|conversation)[\s\S]{0,200}(?:memory|longTermMemory|persistentState)[\s\S]{0,200}(?:save|store|persist|write)(?![\s\S]{0,200}(?:ttl|expir|maxAge|retention|cleanup|prune))/g,
+    skipComments: true,
     severity: 'medium',
     cwe: 'CWE-404',
     owasp: 'A06:2025',
@@ -163,7 +166,10 @@ export const PATTERNS = [
   {
     rule: 'AGENT_NO_COST_LIMIT',
     title: 'Agent: No Spending/Token Limit',
-    regex: /(?:agent|completion|chat)[\s\S]{0,300}(?:model|engine)\s*[:=](?![\s\S]{0,300}(?:max_tokens|maxTokens|budget|cost|limit|cap))/g,
+    // METH-03: anchor on an actual LLM inference call — the bare word
+    // "chat" (e.g. a `chatBot.` config key or comment) within 300 chars of
+    // any `model:` assignment is not an unbounded LLM call.
+    regex: /(?:chat\.completions\.create|completions\.create|messages\.create|generateContent|generate_content|responses\.create|llm\.(?:invoke|chat|generate)|\brunAgent\b|\bagent\.run\b)[\s\S]{0,300}(?:model|engine)\s*[:=](?![\s\S]{0,300}(?:max_tokens|maxTokens|budget|cost|limit|cap))/g,
     skipComments: true,
     severity: 'medium',
     cwe: 'CWE-770',
@@ -250,7 +256,11 @@ export const PATTERNS = [
   {
     rule: 'AGENT_ENV_FORWARDED_TO_TOOL',
     title: 'Agent: Environment Variables Forwarded to Tool',
-    regex: /(?:process\.env|os\.environ|ENV)\s*(?:\[|\.)[\s\S]{0,100}(?:tool|function|action|invoke|call|execute)/g,
+    // METH-03: require the env reference inside a tool-invocation statement
+    // (same line, before any `;`) — reading an env var for an LLM client
+    // `apiKey:` near unrelated "tool" text is not env-to-tool forwarding.
+    regex: /\b(?:tool|invokeTool|executeTool|callTool|toolCall|functionCall)\b[^\n;]{0,120}(?:process\.env|os\.environ)|\{\s*\.\.\.(?:process\.env|os\.environ)[^\n;]{0,120}\b(?:tool|invoke|call|execute)\b/g,
+    skipComments: true,
     severity: 'high',
     cwe: 'CWE-522',
     owasp: 'A04:2025',
@@ -263,7 +273,12 @@ export const PATTERNS = [
   {
     rule: 'AGENT_NO_AUDIT_LOG',
     title: 'Agent: Tool Invocations Not Logged',
-    regex: /(?:tool_call|function_call|executeTool|callTool|tool\.run)[\s\S]{0,300}(?![\s\S]{0,300}(?:log|audit|record|track|monitor|trace|emit|publish))/g,
+    // METH-03: require an actual invocation (`name(` — bare identifiers like
+    // `show_tool_calls` cookies or metric names are not invocations), with
+    // the negative lookahead immediately after the match (the previous
+    // leading `[\s\S]{0,300}` let the engine skip past logging calls).
+    regex: /\b(?:tool_call|function_call|executeTool|callTool|tool\.run)\s*\((?![\s\S]{0,300}(?:\blog\b|audit|record|track|monitor|trace|emit|publish))/g,
+    skipComments: true,
     severity: 'medium',
     cwe: 'CWE-778',
     owasp: 'A09:2025',

@@ -280,16 +280,18 @@ export class MemoryPoisoningAgent extends BaseAgent {
       }
     }
 
-    // Check hidden content patterns (full content, not per-line)
+    // Check hidden content patterns (full content, not per-line).
+    // METH-04: loop ALL matches (not just the first) and honour
+    // `praxis-ignore` on each match's own line, matching the injection lane.
     for (const pattern of HIDDEN_CONTENT_PATTERNS) {
       pattern.regex.lastIndex = 0;
-      const match = pattern.regex.exec(content);
-      if (match) {
+      let match;
+      while ((match = pattern.regex.exec(content)) !== null) {
         // Find approximate line number
         const beforeMatch = content.slice(0, match.index);
         const lineNum = (beforeMatch.match(/\n/g) || []).length + 1;
-
-        findings.push(createFinding({
+        if (!this.isSuppressed(lines[lineNum - 1] || '')) {
+          findings.push(createFinding({
           file: filePath,
           line: lineNum,
           severity: pattern.severity,
@@ -302,7 +304,9 @@ export class MemoryPoisoningAgent extends BaseAgent {
           cwe: pattern.cwe,
           owasp: pattern.owasp,
           fix: pattern.fix,
-        }));
+          }));
+        }
+        if (match[0].length === 0) pattern.regex.lastIndex++;
       }
     }
 

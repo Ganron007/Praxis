@@ -10,6 +10,11 @@ const AI_CONTEXT_RE = /(?:^|[/_.\-\s])(?:llm|ai|ml|mcp|rag|agent|agentic|prompt|
 const AI_CATEGORIES = new Set([
   'llm',
   'agentic',
+  // Canonical alias categories legalized in base-agent.js CATEGORY_ALIASES
+  // (METH-01): findings carrying the raw alias must still count as AI
+  // context before ScoringEngine resolves them to 'llm'.
+  'agentic-security',
+  'memory-poisoning',
   'agent-config',
   'mcp',
   'rag',

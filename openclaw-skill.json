@@ -1,6 +1,6 @@
 {
   "name": "praxis-sec-scan",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "description": "Scan AI agent configuration for prompt injection, MCP and skill risks, missing authentication, and insecure agent settings.",
   "command": "npx --no-install praxis-sec agents audit . --preflight --json",
   "permissions": [

@@ -218,3 +218,22 @@ test('flags incomplete model card and skips complete EU AI Act model card', asyn
   const compFindings = await scanner.analyze({ rootPath: completeDir });
   assert.equal(compFindings.filter(f => f.rule === 'MODEL_FILE_INCOMPLETE_CARD').length, 0);
 });
+
+test('METH-04: ZIP PyTorch checkpoint without dangerous symbols still gets PICKLE_REDUCE', async () => {
+  const dir = mkTmp();
+  fs.writeFileSync(path.join(dir, 'README.md'), '# model card\n');
+  // benign data.pkl: GLOBAL collections.OrderedDict + REDUCE opcode, no
+  // known-dangerous symbol — previously ZIPs skipped the opcode scan.
+  const benignPkl = Buffer.from('\x80\x02ccollections\nOrderedDict\n)\x52.', 'binary');
+  writeStoreZip(path.join(dir, 'checkpoint.pt'), [
+    { name: 'checkpoint/data.pkl', data: benignPkl },
+    { name: 'checkpoint/data/0', data: Buffer.from('tensor-bytes', 'binary') },
+  ]);
+
+  const scanner = new ModelFileScanner();
+  const findings = await scanner.analyze({ rootPath: dir });
+  const reduce = findings.find(f => f.rule === 'MODEL_FILE_PICKLE_REDUCE' && f.file.endsWith('checkpoint.pt'));
+  assert.ok(reduce, 'ZIP checkpoint must receive MODEL_FILE_PICKLE_REDUCE when GLOBAL+REDUCE present');
+  assert.equal(reduce.severity, 'medium');
+  assert.equal(findings.some(f => f.rule === 'MODEL_FILE_PICKLE_DANGEROUS_IMPORT' && f.file.endsWith('checkpoint.pt')), false);
+});

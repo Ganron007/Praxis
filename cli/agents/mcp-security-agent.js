@@ -22,6 +22,7 @@ import os from 'os';
 import { BaseAgent } from './base-agent.js';
 import { lookupTrust, listKnown } from '../utils/mcp-trust.js';
 import { displayPath } from '../core/paths.js';
+import { stripCommentsForPresence } from '../utils/strip-comments.js';
 
 // =============================================================================
 // MCP SECURITY PATTERNS
@@ -370,8 +371,10 @@ export class MCPSecurityAgent extends BaseAgent {
 
     const findings = [];
 
-    // Check if server file has any auth patterns
-    const hasAuth = /(?:auth|authenticate|authorization|bearer|jwt|token|apiKey|session|passport|middleware)/i.test(content);
+    // Check if server file has any auth patterns. Presence runs on
+    // comment-stripped text: a commented-out "token" is not an auth control
+    // and must not suppress MCP_SERVER_NO_AUTH (METH-04).
+    const hasAuth = /(?:auth|authenticate|authorization|bearer|jwt|token|apiKey|session|passport|middleware)/i.test(stripCommentsForPresence(content, filePath));
 
     if (!hasAuth) {
       findings.push({

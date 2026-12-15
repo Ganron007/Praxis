@@ -340,7 +340,10 @@ export class ModelFileScanner extends BaseAgent {
 
     let hasReduce = false;
     let hasGlobal = false;
-    if (!isZip && pickleBuf) {
+    // METH-04: also opcode-scan ZIP PyTorch checkpoints (pickleBuf holds the
+    // extracted .pkl entries) — previously ZIPs without a known dangerous
+    // symbol silently skipped the REDUCE check entirely.
+    if (pickleBuf) {
       for (let i = 0; i < pickleBuf.length; i++) {
         const b = pickleBuf[i];
         if (b === PICKLE_OPCODE_REDUCE) hasReduce = true;

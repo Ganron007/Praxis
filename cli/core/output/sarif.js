@@ -73,6 +73,7 @@ export function renderFindingsSARIF(findings, options = {}) {
       verified: f.verified,
       confidence: f.confidence,
       aiClassification: f.aiClassification,
+      aiAdvisory: f.aiAdvisory,
       description: f.description,
       cwe: f.cwe,
       owasp: f.owasp,
@@ -177,6 +178,13 @@ function collectRules(findings) {
     const ruleTags = ['praxis'];
     if (f.category) ruleTags.push(f.category);
     if (f.owasp) ruleTags.push(f.owasp);
+    // GitHub Code Scanning groups by CWE tags; preparing SARIF 2.1.0 for
+    // BenchProctor Scorer 2.0 consumers (v2.2.0) — additive only (METH-01).
+    if (f.cwe) {
+      ruleTags.push(f.cwe);
+      const cweNum = String(f.cwe).match(/(\d+)/)?.[1];
+      if (cweNum) ruleTags.push(`external/cwe/cwe-${cweNum}`);
+    }
     if (f.standards) {
       for (const [, ids] of Object.entries(f.standards)) {
         for (const sid of ids) ruleTags.push(sid);
@@ -231,6 +239,7 @@ function toResult(f, relativize) {
   if (f.confidence) props.confidence = f.confidence;
   if (f.verified !== undefined && f.verified !== null) props.verified = f.verified;
   if (f.aiClassification) props.aiClassification = f.aiClassification;
+  if (f.aiAdvisory) props.aiAdvisory = f.aiAdvisory;
   if (f.source) props.source = f.source;
   if (f.standards && Object.keys(f.standards).length > 0) {
     props.standards = f.standards;

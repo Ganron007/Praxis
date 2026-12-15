@@ -1,6 +1,6 @@
 ---
 name: praxis-sec
-version: 2.0.1
+version: 2.1.0
 description: Run Praxis security scans from within a Hermes Agent workflow. Detects vulnerabilities in codebases, MCP servers, agent manifests, and Hermes deployments.
 author: Praxis contributors
 tools:

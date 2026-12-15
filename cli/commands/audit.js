@@ -419,6 +419,7 @@ export async function auditCommand(targetPath = '.', options = {}) {
     if (options.baseUrl) orchestratorOpts.baseUrl = options.baseUrl;
     if (options.budget) orchestratorOpts.budget = options.budget;
     if (options.verbose) orchestratorOpts.verbose = true;
+    if (options.hygiene) orchestratorOpts.hygiene = true;
     // Deliberately NOT passing `changedFiles` to the orchestrator.
     //
     // BaseAgent.getFilesToScan() returns `context.changedFiles || context.files`,
@@ -503,6 +504,7 @@ export async function auditCommand(targetPath = '.', options = {}) {
     evaluatedCount: 0,
     cachedCount: 0,
     suppressedFalsePositiveCount: 0,
+    advisoryFalsePositiveCount: 0,
     memorySuppressedCount: memSuppressed,
     skippedDueToLimit: 0,
   };
@@ -542,7 +544,13 @@ export async function auditCommand(targetPath = '.', options = {}) {
         const uncachedFindings = [];
         let cachedCount = 0;
 
-        for (const finding of filteredFindings) {
+        // METH-02: LLM-discovered findings (--review/--swarm) are never
+        // submitted to the same-run classifier — an LLM must not judge its
+        // own same-run discoveries out of the scored set.
+        const classifiableFindings = filteredFindings.filter(f =>
+          f.source !== 'LLM Whole-File Review' && f.source !== 'SwarmOrchestrator');
+
+        for (const finding of classifiableFindings) {
           const key = cache.getLLMCacheKey(finding, llmTag);
           const cached = llmCache[key];
           if (cached) {
@@ -610,28 +618,49 @@ export async function auditCommand(targetPath = '.', options = {}) {
     }
   }
 
-  // Exclude AI/Deep-verified FALSE_POSITIVE findings from scored results & active SARIF
-  // unless --keep-ai-fp is explicitly requested. Suppressed items remain recorded in aiSuppressedFindings.
+  // METH-02 (advisory-only LLM verdicts): by default an LLM/Deep
+  // FALSE_POSITIVE verdict ANNOTATES the finding (`aiAdvisory`) and retains
+  // it in scoring + SARIF — aligned with `scan ci` and the README's
+  // "LLM verdicts are advisory". Suppression now requires the explicit
+  // opt-in `--apply-ai-fp`. `--keep-ai-fp` retains without annotation
+  // (backwards-compatible). LLM-discovered findings (--review/--swarm) are
+  // never annotated or suppressed by same-run verdicts. Suppressed items
+  // remain recorded in aiSuppressedFindings.
   const isAiFalsePositive = (f) =>
     String(f.aiClassification || '').toUpperCase() === 'FALSE_POSITIVE'
     || String(f.deepAnalysis?.exploitability || f.deepAnalysis?.verdict || '').toLowerCase() === 'false_positive'
     || f.deepAnalysis?.triage === 'skip';
+  const isLlmDiscovered = (f) =>
+    f.source === 'LLM Whole-File Review' || f.source === 'SwarmOrchestrator';
 
   if (options.deep) {
     const deepEvaluated = filteredFindings.filter(f => f.deepAnalysis).length;
     if (deepEvaluated > aiStats.evaluatedCount) aiStats.evaluatedCount = deepEvaluated;
   }
 
-  if (options.ai !== false && !options.noAi && !options.keepAiFp) {
+  if (options.ai !== false && !options.noAi && !options.keepAiFp && options.applyAiFp) {
     const kept = [];
     for (const f of filteredFindings) {
-      if (isAiFalsePositive(f)) aiSuppressedFindings.push(f);
+      if (isAiFalsePositive(f) && !isLlmDiscovered(f)) aiSuppressedFindings.push(f);
       else kept.push(f);
     }
     filteredFindings = kept;
     aiStats.suppressedFalsePositiveCount = aiSuppressedFindings.length;
     if (aiSuppressedFindings.length > 0 && !machineOutput) {
-      console.log(chalk.gray(`  AI filter: ${aiSuppressedFindings.length} false positive(s) suppressed from score & SARIF (pass --keep-ai-fp to retain)`));
+      console.log(chalk.gray(`  AI filter: ${aiSuppressedFindings.length} false positive(s) suppressed from score & SARIF (--apply-ai-fp)`));
+    }
+  } else if (options.ai !== false && !options.noAi && !options.keepAiFp) {
+    let advisoryCount = 0;
+    for (const f of filteredFindings) {
+      if (isAiFalsePositive(f) && !isLlmDiscovered(f)) {
+        f.aiAdvisory = 'likely_false_positive';
+        advisoryCount++;
+      }
+    }
+    aiStats.advisoryFalsePositiveCount = advisoryCount;
+    aiStats.suppressedFalsePositiveCount = 0;
+    if (advisoryCount > 0 && !machineOutput) {
+      console.log(chalk.gray(`  AI advisory: ${advisoryCount} finding(s) annotated likely_false_positive (retained in score & SARIF; pass --apply-ai-fp to suppress)`));
     }
   }
 
@@ -1164,6 +1193,7 @@ function buildAuditJSONString(scoreResult, findings, depVulns, recon, agentResul
           ...(f.aiReason ? { aiReason: f.aiReason } : {}),
           ...(f.aiFix ? { aiFix: f.aiFix } : {}),
         } : {}),
+        ...(f.aiAdvisory ? { aiAdvisory: f.aiAdvisory } : {}),
       };
     }),
     depVulns: depVulns.map(d => ({

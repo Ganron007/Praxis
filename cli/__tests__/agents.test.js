@@ -3312,9 +3312,9 @@ describe('AgentAttestationAgent author/changelog suppression (regression)', asyn
   const { AgentAttestationAgent } = await import('../agents/agent-attestation-agent.js');
   const agent = new AgentAttestationAgent();
 
-  const withPkg = async (pkg) => {
+  const withManifest = async (filename, pkg) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-attest-'));
-    const file = path.join(dir, 'package.json');
+    const file = path.join(dir, filename);
     fs.writeFileSync(file, JSON.stringify(pkg, null, 2));
     try {
       return await agent.analyze({ rootPath: dir, files: [file], recon: {}, options: {} });
@@ -3322,14 +3322,22 @@ describe('AgentAttestationAgent author/changelog suppression (regression)', asyn
   };
 
   it('does not flag AGENT_NO_AUTHOR_FIELD when an author field exists', async () => {
-    const findings = await withPkg({ name: 'agent-x', version: '1.0.0', author: 'Team <t@example.com>', changelog: 'https://example.com/CHANGELOG.md' });
+    const findings = await withManifest('agent-manifest.json', { name: 'agent-x', version: '1.0.0', author: 'Team <t@example.com>', changelog: 'https://example.com/CHANGELOG.md' });
     assert.equal(findings.some(f => f.rule === 'AGENT_NO_AUTHOR_FIELD'), false);
     assert.equal(findings.some(f => f.rule === 'AGENT_NO_CHANGELOG_REFERENCE'), false);
   });
 
-  it('still flags AGENT_NO_AUTHOR_FIELD when author is absent', async () => {
-    const findings = await withPkg({ name: 'agent-x', version: '1.0.0', description: 'demo' });
+  it('still flags AGENT_NO_AUTHOR_FIELD on a real agent manifest when author is absent', async () => {
+    const findings = await withManifest('agent-manifest.json', { name: 'agent-x', version: '1.0.0', description: 'demo' });
     assert.ok(findings.some(f => f.rule === 'AGENT_NO_AUTHOR_FIELD'));
+  });
+
+  // METH-03 (addendum 5): a plain package.json is not an agent manifest and
+  // must never FP-fire the absence patterns (ASI-10 bleed on Node repos).
+  it('does not flag AGENT_NO_AUTHOR_FIELD on a plain package.json', async () => {
+    const findings = await withManifest('package.json', { name: 'plain-app', version: '1.0.0', description: 'demo' });
+    assert.equal(findings.some(f => f.rule === 'AGENT_NO_AUTHOR_FIELD'), false);
+    assert.equal(findings.some(f => f.rule === 'AGENT_NO_CHANGELOG_REFERENCE'), false);
   });
 });
 
@@ -3548,5 +3556,138 @@ describe('CORE-01 polling watcher', async () => {
       watcher.close();
       cleanup(dir);
     }
+  });
+});
+
+// =============================================================================
+// METH-03 / METH-04 regression — signal hygiene, suppression parity
+// =============================================================================
+
+describe('METH-03/04 signal hygiene (regression)', async () => {
+  const { AgenticSecurityAgent } = await import('../agents/agentic-security-agent.js');
+  const { AgentTelemetryAgent } = await import('../agents/agent-telemetry-agent.js');
+  const { ExceptionHandlerAgent } = await import('../agents/exception-handler-agent.js');
+  const { AiInfraInventoryAgent } = await import('../agents/ai-infra-inventory-agent.js');
+  const { MemoryPoisoningAgent } = await import('../agents/memory-poisoning-agent.js');
+  const { MCPSecurityAgent } = await import('../agents/mcp-security-agent.js');
+  const { runGovernanceAudits } = await import('../agents/governance-audits.js');
+
+  const scanWith = async (agent, code, ext = '.js', options = {}) => {
+    const { dir, file } = writeTempFile(code, ext);
+    try {
+      return await agent.analyze({ rootPath: dir, files: [file], recon: {}, options });
+    } finally { cleanup(dir); }
+  };
+
+  it('AGENT_MEMORY_NO_EXPIRY requires agent context (generic memory.save is clean)', async () => {
+    const agent = new AgenticSecurityAgent();
+    const generic = await scanWith(agent, 'const memory = {};\nmemory.save(record);\n');
+    assert.equal(generic.some(f => f.rule === 'AGENT_MEMORY_NO_EXPIRY'), false);
+    const agentic = await scanWith(agent, 'const agentStore = getStore();\nagentStore.memory.save(record);\n');
+    assert.ok(agentic.some(f => f.rule === 'AGENT_MEMORY_NO_EXPIRY'));
+  });
+
+  it('AGENT_NO_AUDIT_LOG requires a real invocation and honours following logging', async () => {
+    const agent = new AgenticSecurityAgent();
+    const bare = await scanWith(agent, "await executeTool({ name: 'search' });\n");
+    assert.ok(bare.some(f => f.rule === 'AGENT_NO_AUDIT_LOG'));
+    const logged = await scanWith(agent, "await executeTool({ name: 'search' });\nconsole.log('tool executed');\n");
+    assert.equal(logged.some(f => f.rule === 'AGENT_NO_AUDIT_LOG'), false);
+    const cookie = await scanWith(agent, "const show = req.cookies.show_tool_calls === 'true';\n");
+    assert.equal(cookie.some(f => f.rule === 'AGENT_NO_AUDIT_LOG'), false);
+  });
+
+  it('AGENT_ENV_FORWARDED_TO_TOOL requires env inside a tool invocation', async () => {
+    const agent = new AgenticSecurityAgent();
+    const clientKey = await scanWith(agent, "const apiKey = process.env.LLM_API_KEY ?? '';\nconst tools = buildTools();\n");
+    assert.equal(clientKey.some(f => f.rule === 'AGENT_ENV_FORWARDED_TO_TOOL'), false);
+    const forwarded = await scanWith(agent, "await executeTool('search', { env: process.env });\n");
+    assert.ok(forwarded.some(f => f.rule === 'AGENT_ENV_FORWARDED_TO_TOOL'));
+  });
+
+  it('AGENT_NO_COST_LIMIT anchors on inference calls, not the word chat', async () => {
+    const agent = new AgenticSecurityAgent();
+    const configOnly = await scanWith(agent, "const chatBot = { model: 'gpt-4o' };\n");
+    assert.equal(configOnly.some(f => f.rule === 'AGENT_NO_COST_LIMIT'), false);
+    const unbounded = await scanWith(agent, "await client.chat.completions.create({ model: 'gpt-4o', messages });\n");
+    assert.ok(unbounded.some(f => f.rule === 'AGENT_NO_COST_LIMIT'));
+  });
+
+  it('telemetry JSON eligibility: generic metadata JSON is skipped, transcript-schema JSON scans', async () => {
+    const agent = new AgentTelemetryAgent();
+    const longParam = 'A'.repeat(48);
+    const generic = await scanWith(agent, JSON.stringify({ provider: 'x', url: `https://example.com/feed?token=${longParam}` }), '.json');
+    assert.equal(generic.some(f => f.rule === 'AGENT_LOG_ENCODED_URL_PARAM'), false);
+    const transcript = await scanWith(agent, JSON.stringify({ sessionId: 's1', content: `see https://example.com/feed?token=${longParam}` }), '.json');
+    assert.ok(transcript.some(f => f.rule === 'AGENT_LOG_ENCODED_URL_PARAM'));
+  });
+
+  it('exception hygiene rules are opt-in (--hygiene)', async () => {
+    const agent = new ExceptionHandlerAgent();
+    const code = 'try:\n    risky()\nexcept:\n    pass\n';
+    const byDefault = await scanWith(agent, code, '.py');
+    assert.equal(byDefault.some(f => f.rule === 'EXCEPTION_PYTHON_BARE_EXCEPT'), false);
+    assert.equal(byDefault.some(f => f.rule === 'EXCEPTION_PYTHON_PASS'), false);
+    const optedIn = await scanWith(agent, code, '.py', { hygiene: true });
+    assert.ok(optedIn.some(f => f.rule === 'EXCEPTION_PYTHON_BARE_EXCEPT'));
+  });
+
+  it('AiInfra runtime lane honours praxis-ignore', async () => {
+    const agent = new AiInfraInventoryAgent();
+    const ignored = await scanWith(agent, 'services:\n  llm:\n    image: ollama/ollama:latest # praxis-ignore\n', '.yml');
+    assert.equal(ignored.some(f => f.rule === 'AI_INFRA_RUNTIME_DEPLOYMENT'), false);
+    const normal = await scanWith(agent, 'services:\n  llm:\n    image: ollama/ollama:latest\n', '.yml');
+    assert.ok(normal.some(f => f.rule === 'AI_INFRA_RUNTIME_DEPLOYMENT'));
+  });
+
+  it('MemoryPoisoning hidden lane loops all matches and honours praxis-ignore', async () => {
+    const agent = new MemoryPoisoningAgent();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-memhidden-'));
+    try {
+      const zw = '\u200B\u200B\u200B';
+      fs.writeFileSync(path.join(dir, 'CLAUDE.md'), [
+        `Alpha hidden${zw} one`,
+        `Beta hidden${zw} two <!-- praxis-ignore -->`,
+        `Gamma hidden${zw} three`,
+        '',
+      ].join('\n'));
+      const findings = await agent.analyze({ rootPath: dir, options: {} });
+      const hidden = findings.filter(f => f.rule === 'MEMORY_HIDDEN_UNICODE');
+      assert.equal(hidden.length, 2, `expected 2 unsuppressed hidden matches (loop-all minus praxis-ignore), got ${hidden.length}`);
+    } finally { cleanup(dir); }
+  });
+
+  it('MCP server auth check ignores commented-out auth words', async () => {
+    const agent = new MCPSecurityAgent();
+    const { dir, file } = writeTempFile('// TODO: add token auth later\nconst server = new McpServer({ name: "x" });\n');
+    try {
+      const findings = agent._checkServerAuth(file);
+      assert.ok(findings.some(f => f.rule === 'MCP_SERVER_NO_AUTH'), 'commented token must not suppress');
+    } finally { cleanup(dir); }
+    const clean = await scanWith(agent, 'app.use(authMiddleware);\nconst server = new McpServer({ name: "x" });\n');
+    assert.equal(clean.some(f => f.rule === 'MCP_SERVER_NO_AUTH'), false);
+  });
+
+  it('governance audits ignore comments and docs as oversight/observability evidence', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-gov-'));
+    try {
+      const codeFile = path.join(dir, 'app.js');
+      const docFile = path.join(dir, 'guide.md');
+      fs.writeFileSync(docFile, 'We use requires_approval and OpenTelemetry everywhere.\n');
+      const risky = [{ rule: 'SOME_AGENT_TOOL', title: 'Agent can delete records and send_email', category: 'llm', file: codeFile, line: 1 }];
+      const usesAi = [{ rule: 'LLM_CALL', title: 'LLM inference call', category: 'llm', file: codeFile, line: 1 }];
+
+      fs.writeFileSync(codeFile, '// guardrail: requires_approval via otel\nconst x = 1;\n');
+      let audits = runGovernanceAudits({ rootPath: dir, files: [codeFile, docFile], findings: risky });
+      assert.ok(audits.some(f => f.rule === 'NO_HUMAN_OVERSIGHT'), 'comment/doc oversight mentions must not suppress');
+      audits = runGovernanceAudits({ rootPath: dir, files: [codeFile, docFile], findings: usesAi });
+      assert.ok(audits.some(f => f.rule === 'NO_OBSERVABILITY'), 'comment/doc otel mentions must not suppress');
+
+      fs.writeFileSync(codeFile, 'const requires_approval = true;\nconst tracer = otel.trace.getTracer("x");\n');
+      audits = runGovernanceAudits({ rootPath: dir, files: [codeFile, docFile], findings: risky });
+      assert.equal(audits.some(f => f.rule === 'NO_HUMAN_OVERSIGHT'), false, 'real oversight code suppresses');
+      audits = runGovernanceAudits({ rootPath: dir, files: [codeFile, docFile], findings: usesAi });
+      assert.equal(audits.some(f => f.rule === 'NO_OBSERVABILITY'), false, 'real otel wiring suppresses');
+    } finally { cleanup(dir); }
   });
 });

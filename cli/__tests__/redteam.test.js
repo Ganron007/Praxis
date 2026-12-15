@@ -3,7 +3,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { LLMIntegrationScanner } from '../agents/llm-redteam.js';
+
+const CLI_ENTRY = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'praxis.js');
 
 describe('LLMIntegrationScanner (STD-01 & STD-04)', () => {
   it('flags Python prompt interpolation, system prompt secret, unsafe SQL sink, unbounded calls, and missing guardrails', async () => {
@@ -143,4 +147,21 @@ describe('LLMIntegrationScanner (STD-01 & STD-04)', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+});
+
+// CORE-10 removed surface (v2.1.0 E2E regression): every removed redteam
+// spelling must exit 1 with migration guidance — never Commander's
+// misleading "Did you mean team?" suggestion for the top-level spellings.
+describe('removed redteam spellings fail with migration guidance', () => {
+  for (const argv of [['redteam', '.'], ['red-team', '.'], ['scan', 'redteam', '.']]) {
+    it(`praxis ${argv.join(' ')} exits 1 with scan ai guidance`, () => {
+      const res = spawnSync(process.execPath, [CLI_ENTRY, ...argv], { encoding: 'utf8', timeout: 60000 });
+      const text = `${res.stdout || ''}${res.stderr || ''}`;
+      assert.equal(res.status, 1, text);
+      assert.match(text, /unknown command/);
+      assert.match(text, /scan ai/);
+      assert.match(text, /RedStrike/);
+      assert.doesNotMatch(text, /Did you mean team\?/);
+    });
+  }
 });

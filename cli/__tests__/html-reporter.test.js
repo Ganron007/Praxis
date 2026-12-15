@@ -220,13 +220,15 @@ describe('HTMLReporter — agent coverage', () => {
 // =============================================================================
 
 describe('HTMLReporter — OWASP ASI coverage', () => {
-  it('renders flagged and clear risk classes with the tally', () => {
+  it('renders flagged and unmapped risk classes with the tally', () => {
     const reporter = new HTMLReporter();
     const html = reporter.renderAsiSection(SCORE_WITH_ASI);
     assert.ok(html.includes('ASI01'));
     assert.ok(html.includes('Agent Goal Hijacking'));
     assert.ok(html.includes('REVIEW'), 'flagged class marked for review');
-    assert.ok(html.includes('CLEAR'), 'clear class marked clear');
+    // METH-01: neutral wording — unmapped is explicitly not a pass/CLEAR.
+    assert.ok(html.includes('NO FINDINGS MAPPED'), 'unmapped class uses neutral label');
+    assert.ok(!html.includes('No findings — CLEAR'), 'old pass-style CLEAR label removed');
     assert.ok(html.includes('1/2'), 'flagged/total tally');
   });
 

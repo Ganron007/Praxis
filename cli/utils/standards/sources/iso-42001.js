@@ -29,7 +29,7 @@ export const controls = [
   { id: 'A.8.4',   title: 'Tooling for AI systems',                description: 'Tools used in AI development, validation, and operation are evaluated and controlled.' },
   // A.9 — AI system lifecycle
   { id: 'A.9.2',   title: 'Information for users of AI systems',   description: 'Intended use, limitations, and risks communicated to users and interested parties.' },
-  { id: 'A.9.3',   title: 'AI system design and development', detectable: false,      description: 'Lifecycle objectives, processes, and acceptance criteria defined and followed.' },
+  { id: 'A.9.3',   title: 'AI system design and development', detectable: false, reason: 'Lifecycle process governance; not statically assessable', description: 'Lifecycle objectives, processes, and acceptance criteria defined and followed.' },
   { id: 'A.9.4',   title: 'AI system verification and validation', description: 'Verification and validation against acceptance criteria before deployment.' },
   { id: 'A.9.5',   title: 'AI system operation and monitoring',    description: 'Deployed AI systems operated per policy and monitored for drift, misuse, and incidents.' },
   // A.10 — Data for AI systems
@@ -37,8 +37,8 @@ export const controls = [
   { id: 'A.10.3',  title: 'Suppliers',                             description: 'AI-relevant supplier relationships governed by defined requirements and controls.' },
   { id: 'A.10.4',  title: 'Data provenance and preparation',       description: 'Origin, transformation, and preparation of AI data is recorded and controlled.' },
   // A.11 — Information for interested parties
-  { id: 'A.11.2',  title: 'Reporting concerns', detectable: false,                    description: 'Concerns about AI system impacts can be raised, reviewed, and resolved.' },
-  { id: 'A.11.5',  title: 'Communication of incidents',            description: 'AI incidents communicated to relevant interested parties, including authorities where required.' },
+  { id: 'A.11.2',  title: 'Reporting concerns', detectable: false, reason: 'Organizational reporting channel; not statically assessable', description: 'Concerns about AI system impacts can be raised, reviewed, and resolved.' },
+  { id: 'A.11.5',  title: 'Communication of incidents', detectable: false, reason: 'Incident-communication conduct; no static producer', description: 'AI incidents communicated to relevant interested parties, including authorities where required.' },
   // A.12 — Use of AI systems
   { id: 'A.12.4',  title: 'Human oversight of AI use',             description: 'Appropriate human oversight applied to AI use to limit unintended consequences.' },
   // A.13 — Third-party and customer relationships
@@ -54,12 +54,18 @@ export function mapFinding(finding) {
   const cat = finding.category || '';
   const rule = (finding.rule || '').toLowerCase();
   const title = (finding.title || '').toLowerCase();
-  const text = rule + title;
+  const text = `${rule} ${title}`;
   const aiCtx = isAiContextFinding(finding);
 
   // A.5 — policy / governance
   if (aiCtx && (cat === 'agentic' || cat === 'agent-config' || /policy|governance|\.cursorrules|claude\.md|agent.?config/.test(text))) ids.add('A.5.2');
-  if (/no.?policy|missing.?policy/.test(text)) ids.add('A.5.5');
+  // METH-01: deterministic AI-gated producers — missing human oversight
+  // (governance audit), missing agent audit logging, and AI-context
+  // NetworkPolicy absence. Pure organizational policy review stays
+  // unassessed via the controls not mapped here.
+  if (/no.?policy|missing.?policy/.test(text)
+    || rule.includes('no_human_oversight') || rule.includes('agent_no_audit_log')
+    || (aiCtx && rule.includes('k8s_no_network_policy'))) ids.add('A.5.5');
 
   // A.6 — organization, impact, privacy/security by design
   if (/poison|rag\b|retrieval|embedding|memory/.test(text) || owasp === 'ASI06') {
@@ -73,7 +79,8 @@ export function mapFinding(finding) {
 
   // A.7 — resources, data quality, documentation
   if (cat === 'llm' || /inference|compute|gpu/.test(text)) ids.add('A.7.2');
-  if (/no.?model.?card|missing.?documentation/.test(text)) ids.add('A.7.6');
+  // METH-01: match emitted MODEL_FILE_NO_CARD / INCOMPLETE_CARD findings.
+  if (/model_file_(?:no|incomplete)_card|without a model card|incomplete model card|no.?model.?card|missing.?documentation/.test(text)) ids.add('A.7.6');
 
   // A.8 — tooling
   if (/mcp|tool.?poison|tool.?registry/.test(text) || (aiCtx && cat === 'config')) ids.add('A.8.4');

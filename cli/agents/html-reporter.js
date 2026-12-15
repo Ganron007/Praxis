@@ -107,6 +107,7 @@ export class HTMLReporter {
       .tag{display:inline-block;padding:2px 7px;border-radius:4px;font-size:0.72rem;font-weight:700;margin:2px}
       .tag-flagged{background:#450a0a;color:#fca5a5;border:1px solid #991b1b}
       .tag-clear{background:#064e3b;color:#6ee7b7;border:1px solid #047857}
+      .tag-na{background:#1e293b;color:#cbd5e1;border:1px solid #475569}
       .tag-gap{background:#422006;color:#fde047;border:1px solid #854d0e}
 
       .sev-bar{display:flex;height:26px;border-radius:6px;overflow:hidden;border:1px solid #1e293b;background:#0a0f1d}
@@ -118,7 +119,7 @@ export class HTMLReporter {
       .asi-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:0.9rem}
       .asi-card{background:#0a1120;border:1px solid #1e293b;border-left:3px solid #334155;border-radius:8px;padding:0.9rem 1rem}
       .asi-card.flagged{border-left-color:#ef4444;background:#150c0c}
-      .asi-card.clear{border-left-color:#22c55e}
+      .asi-card.clear{border-left-color:#64748b}
       .asi-id{font-size:0.72rem;font-weight:800;color:#7dd3fc;letter-spacing:0.6px}
       .asi-title{font-size:0.92rem;font-weight:700;color:#f8fafc;margin:0.15rem 0 0.3rem}
       .asi-desc{font-size:0.78rem;color:#94a3b8;line-height:1.5}
@@ -496,8 +497,8 @@ function toggleDetail(id) {
         <div class="asi-id">${this.esc(risk.id || '')}</div>
         <div class="asi-title">${this.esc(risk.title || '')}</div>
         <div class="asi-desc">${this.esc(risk.description || '')}</div>
-        <div class="asi-count" style="color:${flagged ? '#fca5a5' : '#6ee7b7'}">
-          ${flagged ? `${count} finding(s) — REVIEW` : 'No findings — CLEAR'}
+        <div class="asi-count" style="color:${flagged ? '#fca5a5' : '#94a3b8'}">
+          ${flagged ? `${count} finding(s) — REVIEW` : 'NO FINDINGS MAPPED'}
         </div>
       </div>`;
     }).join('\n');
@@ -514,8 +515,8 @@ function toggleDetail(id) {
         </div>
         <p style="font-size:0.9rem;color:#cbd5e1;line-height:1.6;margin-bottom:1rem">
           Agentic risk classes assessed by this scan. A <span style="color:#fca5a5">flagged</span>
-          class means at least one finding mapped to it; <span style="color:#6ee7b7">clear</span> means the
-          class was evaluated and produced nothing.
+          class means at least one finding mapped to it; <span style="color:#94a3b8">NO FINDINGS MAPPED</span> means
+          no finding in this scan mapped to the class — it is not a pass or compliance assertion.
         </p>
         <div class="asi-grid">${cards}</div>
       </div>`;
@@ -771,13 +772,17 @@ function toggleDetail(id) {
     const cards = Object.entries(standardsSummary).map(([stdKey, std]) => {
       const total = std.totalControls || (std.controls || []).length || 1;
       const flagged = (std.controls || []).filter(c => c.status === 'flagged');
-      const clear = (std.controls || []).filter(c => c.status === 'clear' && c.detectable !== false);
-      const gap = (std.controls || []).filter(c => c.detectable === false);
+      // METH-01 3-state: assessable-clear vs not-statically-assessable are
+      // distinct counts; a flagged detectable:false control (LLM-review
+      // free text) still counts as flagged, never as a gap.
+      const clear = (std.controls || []).filter(c => c.status === 'clear');
+      const gap = (std.controls || []).filter(c => c.status === 'not_statically_assessable' || (c.detectable === false && c.status !== 'flagged'));
 
       const color = flagged.length > 0 ? '#ef4444' : '#22c55e';
 
       const controlsHTML = (std.controls || []).map(c => {
-        const cls = c.status === 'flagged' ? 'tag tag-flagged' : c.detectable === false ? 'tag tag-gap' : 'tag tag-clear';
+        const cls = c.status === 'flagged' ? 'tag tag-flagged'
+          : (c.detectable === false || c.status === 'not_statically_assessable') ? 'tag tag-gap' : 'tag tag-na';
         const label = c.status === 'flagged' ? `${c.id} (${c.findingCount || 1} hits)` : c.id;
         return `<span class="${cls}" title="${this.esc(c.title || '')}">${this.esc(label)}</span>`;
       }).join(' ');
@@ -789,9 +794,9 @@ function toggleDetail(id) {
             <div class="std-stat" style="color:${color}">${flagged.length} / ${total} Flagged</div>
           </div>
           <div style="font-size:0.75rem;color:#94a3b8;margin-bottom:0.75rem">
-            Coverage: <strong style="color:#f8fafc">${std.coverage || `${flagged.length}/${total}`}</strong> · 
-            Clear: <span style="color:#6ee7b7">${clear.length}</span> · 
-            Gaps: <span style="color:#fde047">${gap.length}</span>
+            Coverage: <strong style="color:#f8fafc">${std.coverage || `${flagged.length}/${total}`}</strong> ·
+            No findings mapped: <span style="color:#cbd5e1">${clear.length}</span> ·
+            Not statically assessable: <span style="color:#fde047">${gap.length}</span>
           </div>
           <div style="line-height:1.8">
             ${controlsHTML}
@@ -805,7 +810,7 @@ function toggleDetail(id) {
         <div class="card-title">8 AI Security Standards Compliance &amp; Gap Matrix</div>
         <p style="font-size:0.9rem;color:#94a3b8;margin-bottom:1rem">
           Every finding is crosswalked across 8 recognized standards: OWASP LLM Top 10 (2025), MITRE ATLAS, NIST AI 600-1, EU AI Act, ISO/IEC 42001, Google SAIF, AVID, and OWASP ML.
-          Status legend: <span class="tag tag-flagged">FLAGGED (Vulnerability Found)</span> <span class="tag tag-clear">NO EVIDENCE (Pass)</span> <span class="tag tag-gap">NO DETECTION RULE (Gap)</span>.
+          Status legend: <span class="tag tag-flagged">FLAGGED (Vulnerability Found)</span> <span class="tag tag-na">NO FINDINGS MAPPED</span> <span class="tag tag-gap">NOT STATICALLY ASSESSABLE</span> — “no findings mapped” is not a pass or compliance assertion.
         </p>
         <div class="std-grid">
           ${cards}

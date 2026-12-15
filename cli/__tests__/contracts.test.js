@@ -405,6 +405,7 @@ describe('Phase A, B & D — Precision, Differential AI/SARIF & Standards Contra
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-phase-b-'));
     const outNoAi = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-b-noai-'));
     const outAi = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-b-ai-'));
+    const outApply = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-b-apply-'));
     const mockServer = http.createServer((req, res) => {
       let body = '';
       req.on('data', c => { body += c; });
@@ -429,8 +430,10 @@ describe('Phase A, B & D — Precision, Differential AI/SARIF & Standards Contra
 
     try {
       fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'phase-b-fixture' }));
-      // Generate > 55 findings to verify the old <= 50 silent cutoff is gone
-      const lines = Array.from({ length: 60 }, (_, i) => `const ip_${i} = "10.0.0.${i + 1}";`).join('\n');
+      // Generate > 55 findings to verify the old <= 50 silent cutoff is gone.
+      // METH-03: SSRF_INTERNAL_IP now requires outbound-URL context, so the
+      // fixture uses URL literals (bare bind/config literals no longer fire).
+      const lines = Array.from({ length: 60 }, (_, i) => `const ip_${i} = "http://10.0.0.${i + 1}/admin";`).join('\n');
       fs.writeFileSync(path.join(dir, 'ips.js'), lines + '\n');
 
       const { stdout: noAiSarifRaw } = await execFileAsync(process.execPath, [
@@ -452,17 +455,47 @@ describe('Phase A, B & D — Precision, Differential AI/SARIF & Standards Contra
       const aiJson = JSON.parse(fs.readFileSync(path.join(outAi, 'praxis-report.json'), 'utf8'));
 
       assert.ok(noAiSarif.runs[0].results.length >= 60);
-      assert.ok(aiSarif.runs[0].results.length < noAiSarif.runs[0].results.length,
-        'LLM FALSE_POSITIVE classifications must reduce active SARIF results vs --no-ai');
+      // METH-02 default (advisory-only): LLM FALSE_POSITIVE verdicts annotate
+      // and RETAIN findings — SARIF/score keep them; nothing is suppressed.
+      assert.equal(aiSarif.runs[0].results.length, noAiSarif.runs[0].results.length,
+        'default advisory mode must retain LLM-judged findings in SARIF (matching --no-ai count)');
       assert.equal(aiJson.aiStats.mode, 'llm');
       assert.ok(aiJson.aiStats.evaluatedCount > 50, 'must classify beyond old 50-finding cutoff');
-      assert.ok(aiJson.aiStats.suppressedFalsePositiveCount > 0);
-      assert.ok(Array.isArray(aiJson.aiSuppressedFindings) && aiJson.aiSuppressedFindings.length > 0);
+      assert.ok(aiJson.aiStats.advisoryFalsePositiveCount > 0,
+        'default mode must count advisory annotations');
+      assert.equal(aiJson.aiStats.suppressedFalsePositiveCount, 0,
+        'default mode must not suppress any finding');
+      assert.equal((aiJson.aiSuppressedFindings ?? []).length, 0, 'default mode must not record suppressed findings (field omitted when empty)');
+      assert.ok(aiJson.findings.some(f => f.aiAdvisory === 'likely_false_positive'),
+        'retained findings must carry aiAdvisory metadata');
+      assert.ok(aiSarif.runs[0].results.some(r => r.properties?.aiAdvisory === 'likely_false_positive'),
+        'advisory metadata must surface in SARIF properties');
+
+      // METH-02 opt-in (--apply-ai-fp): suppression before scoring/SARIF.
+      const { stdout: applySarifRaw } = await execFileAsync(process.execPath, [
+        CLI_ENTRY, 'scan', 'full', dir, '--sarif', '--no-deps', '--no-cache',
+        '--apply-ai-fp',
+        '--provider', 'openai', '--model', 'mock-model',
+        '--base-url', `http://127.0.0.1:${port}/v1/chat/completions`,
+        '--out-dir', outApply,
+      ], {
+        cwd: ROOT,
+        env: { ...process.env, OPENAI_API_KEY: 'sk-test-mock-key-only' },
+        maxBuffer: 16 * 1024 * 1024,
+      });
+      const applySarif = JSON.parse(applySarifRaw);
+      const applyJson = JSON.parse(fs.readFileSync(path.join(outApply, 'praxis-report.json'), 'utf8'));
+      assert.ok(applySarif.runs[0].results.length < noAiSarif.runs[0].results.length,
+        '--apply-ai-fp must reduce active SARIF results vs --no-ai');
+      assert.ok(applyJson.aiStats.suppressedFalsePositiveCount > 0);
+      assert.equal(applyJson.aiStats.advisoryFalsePositiveCount, 0);
+      assert.ok(Array.isArray(applyJson.aiSuppressedFindings) && applyJson.aiSuppressedFindings.length > 0);
     } finally {
       mockServer.close();
       fs.rmSync(dir, { recursive: true, force: true });
       fs.rmSync(outNoAi, { recursive: true, force: true });
       fs.rmSync(outAi, { recursive: true, force: true });
+      fs.rmSync(outApply, { recursive: true, force: true });
     }
   });
 
@@ -665,10 +698,54 @@ describe('Phase A, B & D — Precision, Differential AI/SARIF & Standards Contra
       assert.ok(report.aiStats.reviewStats.filesReviewed >= 1);
       assert.ok(report.findings.some(f => f.rule === 'AI_ARCH_REVIEW_FINDING'),
         'expected LLM whole-file review finding in report');
-      assert.ok(report.aiStats.suppressedFalsePositiveCount >= 1,
-        `expected DeepAnalyzer false_positive to increment suppressedFalsePositiveCount, got ${report.aiStats.suppressedFalsePositiveCount}`);
-      assert.ok(Array.isArray(report.aiSuppressedFindings) && report.aiSuppressedFindings.length >= 1,
-        'expected DeepAnalyzer false_positive to appear in aiSuppressedFindings');
+      // METH-02 default (advisory-only): DeepAnalyzer false_positive verdicts
+      // annotate and RETAIN the deterministic finding; nothing is suppressed.
+      assert.ok(report.aiStats.advisoryFalsePositiveCount >= 1,
+        `expected DeepAnalyzer false_positive to increment advisoryFalsePositiveCount, got ${report.aiStats.advisoryFalsePositiveCount}`);
+      assert.equal(report.aiStats.suppressedFalsePositiveCount, 0,
+        'default advisory mode must not suppress DeepAnalyzer-judged findings');
+      assert.equal((report.aiSuppressedFindings ?? []).length, 0,
+        'default advisory mode must leave aiSuppressedFindings empty');
+      assert.ok(report.findings.some(f => f.aiAdvisory === 'likely_false_positive'),
+        'DeepAnalyzer-judged deterministic finding must be retained with aiAdvisory annotation');
+      // METH-02: the same-run LLM review finding is never submitted to the
+      // classifier (its title must not appear in any classifier request).
+      const classifierBodies = seenBodies.filter(b => b.includes('Classify each finding'));
+      assert.ok(classifierBodies.length >= 0);
+      assert.ok(!classifierBodies.join('\n').includes('Cross-tenant retrieval'),
+        'LLM Whole-File Review findings must be excluded from same-run classification');
+
+      // METH-02 opt-in (--apply-ai-fp): DeepAnalyzer false positives suppress.
+      // Fresh fixture dir: run 1's verdicts were learned by SecurityMemory
+      // (.praxis in `dir`), which would memory-suppress them before the
+      // apply stage on a re-run of the same directory.
+      const outApplyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-ai-apply-'));
+      const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-ai-rev2-'));
+      try {
+        fs.writeFileSync(path.join(dir2, 'package.json'), JSON.stringify({ name: 'ai-rev-fixture' }));
+        fs.copyFileSync(path.join(dir, 'rag_worker.py'), path.join(dir2, 'rag_worker.py'));
+        const { stdout: applyStdout } = await execFileAsync(process.execPath, [
+          CLI_ENTRY, 'scan', 'full', dir2, '--json', '--no-deps', '--no-cache',
+          '--deep', '--review', '--apply-ai-fp',
+          '--provider', 'openai', '--model', 'mock-model',
+          '--base-url', `http://127.0.0.1:${port}/v1/chat/completions`,
+          '--out-dir', outApplyDir,
+        ], {
+          cwd: ROOT,
+          env: { ...process.env, OPENAI_API_KEY: 'sk-test-mock-key-only' },
+          maxBuffer: 16 * 1024 * 1024,
+        });
+        const applyReport = JSON.parse(applyStdout);
+        assert.ok(applyReport.aiStats.suppressedFalsePositiveCount >= 1,
+          `expected --apply-ai-fp to suppress DeepAnalyzer false positives, got ${applyReport.aiStats.suppressedFalsePositiveCount}`);
+        assert.ok(Array.isArray(applyReport.aiSuppressedFindings) && applyReport.aiSuppressedFindings.length >= 1,
+          'expected suppressed DeepAnalyzer false positives in aiSuppressedFindings under --apply-ai-fp');
+        assert.ok(applyReport.findings.some(f => f.rule === 'AI_ARCH_REVIEW_FINDING'),
+          'LLM review findings are never suppressed by same-run verdicts, even under --apply-ai-fp');
+      } finally {
+        fs.rmSync(outApplyDir, { recursive: true, force: true });
+        fs.rmSync(dir2, { recursive: true, force: true });
+      }
       const reviewBodies = seenBodies.filter(b => b.includes('Review these'));
       assert.ok(reviewBodies.length >= 1, 'expected at least one whole-file review request');
       assert.ok(!reviewBodies.join('\n').includes('sk-REVTESTSECRET1234567890'),

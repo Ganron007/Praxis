@@ -132,6 +132,20 @@ describe('Bugfix Regressions', () => {
       const ssrfRes = await ssrf.analyze({ rootPath: dir, files: [netFile], recon: {}, options: {} });
       assert.equal(ssrfRes.filter(f => f.rule === 'SSRF_INTERNAL_IP').length, 2);
 
+      // METH-03: bare bind/listen/host-default literals and commented-out
+      // URLs are not SSRF surface and must not fire SSRF_INTERNAL_IP.
+      const bindFile = path.join(dir, 'bind.js');
+      fs.writeFileSync(bindFile, [
+        'server.listen(8080, "127.0.0.1");',
+        'const cfg = { host: "0.0.0.0", port: 3000 };',
+        '// const old = "http://192.168.1.10/internal";',
+        'const dc = process.env.DC_IP || "192.168.77.10";',
+        '',
+      ].join('\n'));
+      const bindRes = await ssrf.analyze({ rootPath: dir, files: [bindFile], recon: {}, options: {} });
+      assert.equal(bindRes.filter(f => f.rule === 'SSRF_INTERNAL_IP').length, 0,
+        'bind/listen/host defaults, env defaults, and comments must not fire SSRF_INTERNAL_IP');
+
       const wfDir = path.join(dir, '.github', 'workflows');
       fs.mkdirSync(wfDir, { recursive: true });
       const wfFile = path.join(wfDir, 'ci.yml');

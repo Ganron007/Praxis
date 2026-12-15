@@ -147,6 +147,7 @@ export async function redTeamCommand(targetPath = '.', options = {}) {
     if (options.provider) orchestratorOpts.provider = options.provider;
     if (options.baseUrl) orchestratorOpts.baseUrl = options.baseUrl;
     if (options.budget) orchestratorOpts.budget = options.budget;
+    if (options.hygiene) orchestratorOpts.hygiene = true;
 
     const results = await orchestrator.runAll(absolutePath, orchestratorOpts); // praxis-ignore — orchestrator result, not LLM output triggering actions
     ({ recon, findings, agentResults } = results);
@@ -193,8 +194,9 @@ export async function redTeamCommand(targetPath = '.', options = {}) {
 
   // ── 4. Whole-file LLM architectural review (--review) + AI classification ──
   // Suppression accounting mirrors audit.js (scan full): every DeepAnalyzer or
-  // classifier false positive is recorded in aiSuppressedFindings and counted
-  // exactly once in aiStats.suppressedFalsePositiveCount (AI-REV-01).
+  // classifier false positive is recorded exactly once — suppressed under
+  // --apply-ai-fp (aiSuppressedFindings), otherwise retained with an
+  // `aiAdvisory: 'likely_false_positive'` annotation (METH-02, AI-REV-01).
   let aiSuppressedFindings = [];
   let aiStats = {
     mode: (options.ai === false || options.noAi) ? 'no-ai' : 'local-only',
@@ -202,6 +204,7 @@ export async function redTeamCommand(targetPath = '.', options = {}) {
     evaluatedCount: 0,
     skippedDueToLimit: 0,
     suppressedFalsePositiveCount: 0,
+    advisoryFalsePositiveCount: 0,
   };
   if (options.ai !== false && !options.noAi) {
     const provider = autoDetectProvider(absolutePath, {
@@ -237,12 +240,16 @@ export async function redTeamCommand(targetPath = '.', options = {}) {
       // are excluded from classification rather than colliding.
       const llmTag = `${provider.name}:${provider.model || ''}`;
       let cachedCount = 0;
-      let uncachedFindings = filteredFindings;
+      // METH-02: LLM-discovered findings (--review/--swarm) are never
+      // submitted to the same-run classifier (mirrors audit.js).
+      const classifiableFindings = filteredFindings.filter(f =>
+        f.source !== 'LLM Whole-File Review' && f.source !== 'SwarmOrchestrator');
+      let uncachedFindings = classifiableFindings;
       if (options.cache !== false) {
         try {
           const llmCache = cache.loadLLMClassifications();
           uncachedFindings = [];
-          for (const finding of filteredFindings) {
+          for (const finding of classifiableFindings) {
             const cached = llmCache[cache.getLLMCacheKey(finding, llmTag)];
             if (cached) {
               finding.aiClassification = cached.classification;
@@ -253,7 +260,7 @@ export async function redTeamCommand(targetPath = '.', options = {}) {
               uncachedFindings.push(finding);
             }
           }
-        } catch { uncachedFindings = filteredFindings; }
+        } catch { uncachedFindings = classifiableFindings; }
       }
       aiStats.cachedCount = cachedCount;
 
@@ -296,26 +303,45 @@ export async function redTeamCommand(targetPath = '.', options = {}) {
       }
     }
 
-    // Record classifier / DeepAnalyzer false positives exactly once and exclude
-    // them from the scored set unless --keep-ai-fp is explicitly requested.
+    // METH-02 (mirrors audit.js): record classifier / DeepAnalyzer false
+    // positives exactly once. Default: annotate `aiAdvisory` and retain in
+    // scoring/SARIF. `--apply-ai-fp`: suppress before scoring.
+    // `--keep-ai-fp`: retain without annotation (backwards-compatible).
+    // LLM-discovered findings (--review/--swarm) are never annotated or
+    // suppressed by same-run verdicts.
     const isAiFalsePositive = (f) =>
       String(f.aiClassification || '').toUpperCase() === 'FALSE_POSITIVE'
       || String(f.deepAnalysis?.exploitability || f.deepAnalysis?.verdict || '').toLowerCase() === 'false_positive'
       || f.deepAnalysis?.triage === 'skip';
+    const isLlmDiscovered = (f) =>
+      f.source === 'LLM Whole-File Review' || f.source === 'SwarmOrchestrator';
     if (options.deep) {
       const deepEvaluated = filteredFindings.filter(f => f.deepAnalysis).length;
       if (deepEvaluated > aiStats.evaluatedCount) aiStats.evaluatedCount = deepEvaluated;
     }
-    if (!options.keepAiFp) {
+    if (!options.keepAiFp && options.applyAiFp) {
       const kept = [];
       for (const f of filteredFindings) {
-        if (isAiFalsePositive(f)) aiSuppressedFindings.push(f);
+        if (isAiFalsePositive(f) && !isLlmDiscovered(f)) aiSuppressedFindings.push(f);
         else kept.push(f);
       }
       filteredFindings = kept;
       aiStats.suppressedFalsePositiveCount = aiSuppressedFindings.length;
       if (aiSuppressedFindings.length > 0 && !machineOutput) {
-        console.log(chalk.gray(`  AI filter: ${aiSuppressedFindings.length} false positive(s) suppressed from score (pass --keep-ai-fp to retain)`));
+        console.log(chalk.gray(`  AI filter: ${aiSuppressedFindings.length} false positive(s) suppressed from score (--apply-ai-fp)`));
+      }
+    } else if (!options.keepAiFp) {
+      let advisoryCount = 0;
+      for (const f of filteredFindings) {
+        if (isAiFalsePositive(f) && !isLlmDiscovered(f)) {
+          f.aiAdvisory = 'likely_false_positive';
+          advisoryCount++;
+        }
+      }
+      aiStats.advisoryFalsePositiveCount = advisoryCount;
+      aiStats.suppressedFalsePositiveCount = 0;
+      if (advisoryCount > 0 && !machineOutput) {
+        console.log(chalk.gray(`  AI advisory: ${advisoryCount} finding(s) annotated likely_false_positive (pass --apply-ai-fp to suppress)`));
       }
     }
   }

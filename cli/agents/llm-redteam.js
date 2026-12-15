@@ -110,6 +110,10 @@ export const STATIC_PATTERNS = [
   },
 ];
 
+// METH-04: comment lines are prose describing the risk, not code — enable
+// BaseAgent's opt-in comment lane for every static pattern in this table.
+for (const p of STATIC_PATTERNS) p.skipComments = true;
+
 // OpenAI/Anthropic/Google SDK calls plus LangChain/LlamaIndex/LiteLLM invocation
 // styles and Transformers pipelines (STD-01 covers all major SDK surfaces).
 const INFERENCE_CALL_RE = /\b(?:chat\.completions\.create|completions\.create|messages\.create|generate_content|generateContent|responses\.create|litellm\.completion|pipeline)\s*\(|\b(?:llm|chat_model|chatModel|agent|chain|query_engine|retriever)\.(?:invoke|ainvoke|query|aquery|predict|acall)\s*\(/;

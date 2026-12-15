@@ -152,6 +152,8 @@ scan
   .option('--no-ai', 'Skip AI classification')
   .option('--ai-limit <n>', 'Max uncached findings to send to AI classification (default: 100)', parseIntArg('--ai-limit'))
   .option('--keep-ai-fp', 'Keep findings marked FALSE_POSITIVE by AI in scored output and SARIF')
+  .option('--apply-ai-fp', 'Suppress findings judged FALSE_POSITIVE by AI before scoring/SARIF (default: retain with advisory annotation)')
+  .option('--hygiene', 'Enable opt-in hygiene rules (pure style-lint exception smells)')
   .option('--exclude-tests', 'Exclude test files and fixture directories from scan scope')
   .option('--no-cache', 'Force full rescan')
   .option('--baseline', 'Only show findings not in the baseline')
@@ -201,6 +203,8 @@ scan
   .option('--no-cache', 'Force full rescan')
   .option('--ai-limit <n>', 'Max uncached findings to send to AI classification (default: 100)', parseIntArg('--ai-limit'))
   .option('--keep-ai-fp', 'Keep findings marked FALSE_POSITIVE by AI in scored output and SARIF')
+  .option('--apply-ai-fp', 'Suppress findings judged FALSE_POSITIVE by AI before scoring/SARIF (default: retain with advisory annotation)')
+  .option('--hygiene', 'Enable opt-in hygiene rules (pure style-lint exception smells)')
   .option('--exclude-tests', 'Exclude test files and fixture directories from scan scope')
   .option('--deep', 'LLM-powered taint analysis for critical/high findings')
   .option('--review', 'LLM whole-file review for AI orchestration, RAG, MCP, and authz modules')
@@ -229,6 +233,8 @@ scan
   .option('--no-cache', 'Force full rescan')
   .option('--ai-limit <n>', 'Max uncached findings to send to AI classification (default: 100)', parseIntArg('--ai-limit'))
   .option('--keep-ai-fp', 'Keep findings marked FALSE_POSITIVE by AI in scored output and SARIF')
+  .option('--apply-ai-fp', 'Suppress findings judged FALSE_POSITIVE by AI before scoring/SARIF (default: retain with advisory annotation)')
+  .option('--hygiene', 'Enable opt-in hygiene rules (pure style-lint exception smells)')
   .option('--exclude-tests', 'Exclude test files and fixture directories from scan scope')
   .option('--deep', 'LLM-powered taint analysis for critical/high findings')
   .option('--review', 'LLM whole-file review for AI orchestration, RAG, MCP, and authz modules')
@@ -283,6 +289,8 @@ scan
   .option('--no-cache', 'Force full rescan')
   .option('--ai-limit <n>', 'Max findings to send to AI classification, severity-prioritized (default: 100)', parseIntArg('--ai-limit'))
   .option('--keep-ai-fp', 'Keep findings marked FALSE_POSITIVE by AI in scored output')
+  .option('--apply-ai-fp', 'Suppress findings judged FALSE_POSITIVE by AI before scoring (default: retain with advisory annotation)')
+  .option('--hygiene', 'Enable opt-in hygiene rules (pure style-lint exception smells)')
   .option('--deep', 'LLM-powered taint analysis')
   .option('--review', 'LLM whole-file review for AI orchestration, RAG, MCP, and authz modules')
   .option('--review-limit <n>', 'Max files sent to whole-file LLM review (default: 6)', parseIntArg('--review-limit'))
@@ -307,6 +315,21 @@ scan
     console.error(`Did you mean 'scan ai'? The deprecated 'scan redteam' alias was removed in v2.0.0 (use RedStrike for active runtime red-team testing).`);
     process.exitCode = 1;
   });
+
+// CORE-10 (v2.0.0): top-level `redteam`/`red-team` were also removed, but
+// without stubs Commander answers with a misleading "Did you mean team?"
+// and no migration guidance. Hidden stubs make both spellings fail with
+// the same clear unknown-command error as `scan redteam` (v2.1.0 E2E fix).
+for (const removed of ['redteam', 'red-team']) {
+  program
+    .command(removed, { hidden: true })
+    .description('Removed in v2.0.0 — use `praxis scan ai`')
+    .action(() => {
+      console.error(`error: unknown command '${removed}'`);
+      console.error(`Did you mean 'scan ai'? The deprecated '${removed}' command was removed in v2.0.0 (use RedStrike for active runtime red-team testing).`);
+      process.exitCode = 1;
+    });
+}
 
 scan
   .command('standard [name] [path]')

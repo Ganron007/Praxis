@@ -7,6 +7,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { isAiContextFinding } from '../utils/standards/ai-context.js';
 
 import {
   ALL_STANDARDS,
@@ -291,4 +295,191 @@ test('ALIGN-02: plain non-AI web findings do not falsely trigger LLM10, LLM05, o
   const xssTags = mapFindingToStandards(genericXss);
   assert.equal((xssTags['owasp-llm'] || []).includes('LLM05'), false);
   assert.equal((xssTags['eu-ai-act'] || []).includes('Art.15'), false);
+});
+
+// =============================================================================
+// METH-01 — 3-state statuses, near-miss producers, gating, contract test
+// =============================================================================
+
+test('METH-01: getStandardsSummary emits true 3-state control statuses', () => {
+  const summary = getStandardsSummary([]);
+  const ml = Object.fromEntries(summary['owasp-ml'].controls.map(c => [c.id, c]));
+  assert.equal(ml.ML03.status, 'not_statically_assessable');
+  assert.equal(ml.ML03.detectable, false);
+  assert.equal(ml.ML04.status, 'not_statically_assessable');
+  assert.equal(ml.ML07.status, 'not_statically_assessable');
+  assert.equal(ml.ML08.status, 'not_statically_assessable');
+  assert.equal(ml.ML09.status, 'not_statically_assessable');
+  assert.equal(ml.ML01.status, 'clear', 'assessable control with no findings is clear, not assessable-na');
+  const eu = Object.fromEntries(summary['eu-ai-act'].controls.map(c => [c.id, c]));
+  assert.equal(eu['Art.5'].status, 'not_statically_assessable');
+  assert.equal(eu['Art.50'].status, 'not_statically_assessable');
+  assert.equal(eu['Art.53'].status, 'clear', 'Art.53 has llm-category producers after METH-01 fix');
+  const avid = Object.fromEntries(summary['avid'].controls.map(c => [c.id, c]));
+  assert.equal(avid.P0204.status, 'not_statically_assessable', 'previously unflagged dead control must be assessable-na');
+  assert.equal(avid.E0101.status, 'not_statically_assessable');
+});
+
+test('METH-01: model-card findings map to EU Art.11 and ISO A.7.6', () => {
+  const noCard = {
+    category: 'llm', rule: 'MODEL_FILE_NO_CARD', title: 'Model artifact without a model card',
+    file: 'models/x/model.safetensors', severity: 'high', cwe: 'CWE-494', owasp: 'ASI04',
+  };
+  const tagged = mapFindingToStandards(noCard);
+  assert.ok(tagged['eu-ai-act']?.includes('Art.11'), 'MODEL_FILE_NO_CARD must map EU Art.11');
+  assert.ok(tagged['iso-42001']?.includes('A.7.6'), 'MODEL_FILE_NO_CARD must map ISO A.7.6');
+
+  const incomplete = { ...noCard, rule: 'MODEL_FILE_INCOMPLETE_CARD', title: 'Incomplete model card' };
+  assert.ok(mapFindingToStandards(incomplete)['eu-ai-act']?.includes('Art.11'));
+  assert.ok(mapFindingToStandards(incomplete)['iso-42001']?.includes('A.7.6'));
+});
+
+test('METH-01: system-prompt exposure maps to EU Art.13; llm-category provenance maps to Art.53', () => {
+  const sysPrompt = {
+    category: 'llm', rule: 'LLM_SYSTEM_PROMPT_CLIENT', title: 'System Prompt Defined in Client-Side Code',
+    file: 'src/llm/chat.ts', severity: 'high', cwe: 'CWE-200', owasp: 'LLM07:2025',
+  };
+  assert.ok(mapFindingToStandards(sysPrompt)['eu-ai-act']?.includes('Art.13'));
+
+  const unpinned = {
+    category: 'llm', rule: 'AI_MODEL_UNPINNED_REVISION', title: 'Model Loaded From Unpinned Revision',
+    file: 'src/llm/load.py', severity: 'medium', cwe: 'CWE-494', owasp: null,
+  };
+  assert.ok(mapFindingToStandards(unpinned)['eu-ai-act']?.includes('Art.53'),
+    'llm-category model provenance must map EU Art.53');
+});
+
+test('METH-01: unauthenticated model serving maps to OWASP ML05 (model theft surface)', () => {
+  const exposure = {
+    category: 'llm', rule: 'AI_INFRA_UNAUTHENTICATED_EXPOSURE', title: 'Unauthenticated AI Service Bound to All Interfaces',
+    file: 'docker-compose.yml', severity: 'high', cwe: 'CWE-306', owasp: 'LLM10:2025',
+  };
+  assert.ok(mapFindingToStandards(exposure)['owasp-ml']?.includes('ML05'));
+  const store = {
+    category: 'llm', rule: 'AI_IAC_PUBLIC_ARTIFACT_STORE', title: 'Terraform Declares Publicly Accessible Artifact/Model Storage',
+    file: 'infra/main.tf', severity: 'high', cwe: 'CWE-200', owasp: 'LLM03:2025',
+  };
+  assert.ok(mapFindingToStandards(store)['owasp-ml']?.includes('ML05'));
+});
+
+test('METH-01: ISO A.5.5 has AI-gated deterministic producers', () => {
+  const oversight = {
+    category: 'llm', rule: 'NO_HUMAN_OVERSIGHT', title: 'High-Risk Agent Actions Without Human Oversight Gate',
+    file: 'agent-config', severity: 'high', cwe: 'CWE-862', owasp: 'ASI08',
+  };
+  assert.ok(mapFindingToStandards(oversight)['iso-42001']?.includes('A.5.5'));
+  const auditLog = {
+    category: 'llm', rule: 'AGENT_NO_AUDIT_LOG', title: 'Agent: Tool Invocations Not Logged',
+    file: 'src/agent/run.ts', severity: 'medium', cwe: 'CWE-778', owasp: 'A09:2025',
+  };
+  assert.ok(mapFindingToStandards(auditLog)['iso-42001']?.includes('A.5.5'));
+});
+
+test('METH-03: owasp-llm LLM04/LLM08/LLM10 keyword branches require AI context', () => {
+  const ssrfProxy = {
+    category: 'ssrf', rule: 'SSRF_IMAGE_PROXY', title: 'SSRF: Image/Proxy URL from User Input',
+    description: 'Image/proxy URLs from user input are common SSRF vectors.',
+    file: 'routes/dataExport.ts', severity: 'high', cwe: 'CWE-918', owasp: 'A01:2025',
+  };
+  assert.ok(!(mapFindingToStandards(ssrfProxy)['owasp-llm'] || []).includes('LLM08'),
+    '"vectors" in a generic SSRF description must not tag LLM08');
+
+  const genericMemory = {
+    category: 'injection', rule: 'GENERIC_MEMORY_SAVE', title: 'Memory Save Without Expiration',
+    file: 'src/app.js', severity: 'medium', cwe: 'CWE-404', owasp: 'A06:2025',
+  };
+  assert.ok(!(mapFindingToStandards(genericMemory)['owasp-llm'] || []).includes('LLM04'),
+    'generic memory finding without AI context must not tag LLM04');
+  const aiMemory = { ...genericMemory, category: 'llm', file: 'src/agent/memory.ts' };
+  assert.ok(mapFindingToStandards(aiMemory)['owasp-llm']?.includes('LLM04'),
+    'AI-context memory finding still tags LLM04');
+
+  const genericCost = {
+    category: 'api', rule: 'GENERIC_NO_COST_LIMIT', title: 'Agent: No Spending/Token Limit',
+    file: 'src/app.js', severity: 'medium', cwe: 'CWE-770', owasp: 'A06:2025',
+  };
+  assert.ok(!(mapFindingToStandards(genericCost)['owasp-llm'] || []).includes('LLM10'),
+    'non-AI cost-limit wording must not tag LLM10');
+});
+
+test('METH-01 E2E regression: from_pretrained titles must not tag ML07 (transfer learning)', () => {
+  const unpinned = {
+    category: 'llm', rule: 'AI_MODEL_UNPINNED_REVISION',
+    title: 'Unpinned Model Artifact Download (from_pretrained without revision)',
+    file: 'src/load.py', severity: 'medium', cwe: 'CWE-494', owasp: null,
+  };
+  assert.ok(!(mapFindingToStandards(unpinned)['owasp-ml'] || []).includes('ML07'),
+    'from_pretrained substring must not masquerade as pretraining/transfer learning');
+  const transfer = { ...unpinned, rule: 'SYNTH_TRANSFER', title: 'Transfer learning backdoor via fine-tuning' };
+  assert.ok(mapFindingToStandards(transfer)['owasp-ml']?.includes('ML07'),
+    'genuine transfer-learning signal still maps ML07');
+});
+
+test('METH-01: ai-context recognises canonical alias categories', () => {
+  assert.equal(isAiContextFinding({ category: 'agentic-security', rule: 'X', title: 'Y' }), true);
+  assert.equal(isAiContextFinding({ category: 'memory-poisoning', rule: 'X', title: 'Y' }), true);
+  assert.equal(isAiContextFinding({ category: 'config', rule: 'X', title: 'Y', file: 'src/app.js' }), false);
+});
+
+// Extracts producer-shaped findings from the built-in agents' own rule
+// tables (rule/title/severity/cwe/owasp/category literals) plus governance
+// audits and the probe corpus — the shapes the mappers actually consume.
+function extractProducerFindings() {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const agentsDir = path.join(here, '..', 'agents');
+  const skip = new Set([
+    'index.js', 'base-agent.js', 'orchestrator.js', 'scoring-engine.js',
+    'html-reporter.js', 'deep-analyzer.js', 'verifier-agent.js',
+    'llm-arch-reviewer.js', 'swarm-orchestrator.js', 'policy-engine.js',
+  ]);
+  const findings = [];
+  for (const file of fs.readdirSync(agentsDir).filter(f => f.endsWith('.js') && !skip.has(f))) {
+    const text = fs.readFileSync(path.join(agentsDir, file), 'utf8');
+    const agentCategory = text.match(/super\(\s*'[^']+'\s*,\s*'[^']*'\s*,\s*'([a-z-]+)'/s)?.[1] || null;
+    const matches = [...text.matchAll(/rule:\s*'([^']+)'/g)];
+    matches.forEach((m, idx) => {
+      const end = matches[idx + 1] ? matches[idx + 1].index : Math.min(text.length, m.index + 1200);
+      const win = text.slice(m.index, Math.min(end, m.index + 1200));
+      const pick = re => win.match(re)?.[1];
+      findings.push({
+        rule: m[1],
+        title: pick(/title:\s*'([^']+)'/) || pick(/title:\s*"([^"]+)"/) || pick(/title:\s*`([^`]+)`/) || m[1],
+        severity: pick(/severity:\s*'([^']+)'/) || 'medium',
+        category: pick(/category:\s*'([a-z-]+)'/) || agentCategory || 'injection',
+        cwe: pick(/cwe:\s*'([^']+)'/) || null,
+        owasp: pick(/owasp:\s*'([^']+)'/) || null,
+        description: '',
+        file: 'src/producer.js',
+      });
+    });
+  }
+  const corpus = JSON.parse(fs.readFileSync(path.join(here, '..', 'data', 'probes', 'prompt-injection-corpus.json'), 'utf8'));
+  for (const probe of corpus.probes || []) {
+    findings.push({
+      rule: `PROBE_${probe.id}`, title: probe.title, severity: probe.severity || 'high',
+      category: 'llm', cwe: 'CWE-77', owasp: 'ASI01', description: probe.description || '', file: 'src/producer.js',
+    });
+  }
+  return findings;
+}
+
+test('CONTRACT: every statically assessable control has a deterministic static producer (METH-01)', () => {
+  const producers = extractProducerFindings();
+  assert.ok(producers.length > 200, `producer extraction sanity: expected >200 real-rule findings, got ${producers.length}`);
+  const mapped = {};
+  for (const f of producers) {
+    const tags = mapFindingToStandards(f);
+    for (const [stdName, ids] of Object.entries(tags)) {
+      mapped[stdName] = mapped[stdName] || new Set();
+      for (const id of ids) mapped[stdName].add(id);
+    }
+  }
+  const dead = [];
+  for (const std of ALL_STANDARDS) {
+    for (const ctrl of std.controls) {
+      if (ctrl.detectable === false) continue;
+      if (!mapped[std.name]?.has(ctrl.id)) dead.push(`${std.name}/${ctrl.id}`);
+    }
+  }
+  assert.deepEqual(dead, [], `zero-producer assessable controls (mark detectable:false or add a producer): ${dead.join(', ')}`);
 });
