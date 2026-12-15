@@ -174,5 +174,5 @@ MIT. See [LICENSE](LICENSE) and [third-party notices](docs/THIRD_PARTY_NOTICES.m
 
 ## Acknowledgments
 
-- **Ground-truth benchmark:** [BenchProctor](https://github.com/TheAuditorTool/BenchProctor) (Apache-2.0, release 2026.12.01, Scorer 2.0) — an open, balanced 50/50 SAST corpus judging flows by sink statement, MITRE CWE View 1000 families, realistic JS/TS route mounting, and anti-shortcut safe decoys.
-- **Praxis evaluation:** a scoped standalone slice (`python/{flask,fastapi,django}`, `javascript/{express,koa}`, `typescript/{express_ts,nestjs}`; `--categories`-filtered to supported SAST CWEs) used externally — not vendored — to stress-test the JS/TS and Python taint/SARIF engine alongside Praxis's AI/LLM/RAG/MCP ground-truth suite.
+- **Ground-truth SAST benchmark:** [BenchProctor](https://github.com/TheAuditorTool/BenchProctor) (Apache-2.0, release `2026.12.01`, Scorer 2.0) — an open, balanced 50/50 corpus that judges flows by sink statement, MITRE CWE View 1000 families, realistic JS/TS route mounting, and anti-shortcut safe decoys.
+- **How Praxis uses it:** Praxis evaluates a scoped standalone slice (`python/{flask,fastapi,django}`, `javascript/{express,koa}`, `typescript/{express_ts,nestjs}`, filtered via `--categories` to supported SAST CWEs) externally (not vendored) to stress-test its JS/TS and Python taint/SARIF engine alongside Praxis's own AI/LLM/RAG/MCP ground-truth suite.
