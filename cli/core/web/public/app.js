@@ -16,6 +16,20 @@ import { mountScans } from './views/scans.js';
 import { showNewScanModal, showTokenModal, showFixPreview, closeFixModals } from './views/modals.js';
 
 let prevJobStatuses = new Map();
+// Signatures of what was last written into the topbar dropdowns / Scans view.
+// The 3s poll must not rebuild nodes the user may be interacting with (an
+// open <select> closes and a click is swallowed if its button is replaced
+// between mousedown and mouseup — pre-publish QA polish catch).
+let lastChromeProjectSig = null;
+let lastChromeScanSig = null;
+let lastScansJobsSig = null;
+
+/** Change-detection signature for the job list (status + live progress). */
+function jobsSignature(jobs) {
+  return (jobs || []).map(j =>
+    [j.id, j.status, j.progress?.done ?? '', j.progress?.total ?? '', j.progress?.current ?? '',
+      j.hasResult ? '1' : '0', j.scanErrorCount ?? '', j.error ?? ''].join('|')).join('\n');
+}
 
 function renderChrome() {
   const cfg = state.config;
@@ -47,19 +61,27 @@ function renderChrome() {
   const projSel = document.getElementById('project-select');
   if (projSel) {
     const current = projSel.value;
-    projSel.innerHTML = `<option value="">Select project…</option>` + state.projects.map(p =>
-      `<option value="${esc(p.id)}">${esc(p.name || p.id)}</option>`).join('');
+    const projSig = state.projects.map(p => `${p.id}|${p.name || ''}`).join('\n');
+    if (projSig !== lastChromeProjectSig) {
+      lastChromeProjectSig = projSig;
+      projSel.innerHTML = `<option value="">Select project…</option>` + state.projects.map(p =>
+        `<option value="${esc(p.id)}">${esc(p.name || p.id)}</option>`).join('');
+    }
     const wanted = state.selectedReport?.projectId || current;
-    if (wanted && state.projects.some(p => p.id === wanted)) projSel.value = wanted;
+    if (wanted && state.projects.some(p => p.id === wanted) && projSel.value !== wanted) projSel.value = wanted;
   }
   const scanSel = document.getElementById('scan-select');
   if (scanSel) {
     const pid = state.selectedReport?.projectId || projSel?.value;
     const jobs = (state.jobs || []).filter(j => j.projectId === pid && j.hasResult);
-    scanSel.innerHTML = jobs.length
-      ? jobs.map(j => `<option value="${esc(j.id)}">${esc(j.id)} · ${esc(j.status)}</option>`).join('')
-      : '<option value="">No scans</option>';
-    if (state.selectedReport?.jobId) scanSel.value = state.selectedReport.jobId;
+    const scanSig = `${pid}\n` + jobs.map(j => `${j.id}|${j.status}`).join('\n');
+    if (scanSig !== lastChromeScanSig) {
+      lastChromeScanSig = scanSig;
+      scanSel.innerHTML = jobs.length
+        ? jobs.map(j => `<option value="${esc(j.id)}">${esc(j.id)} · ${esc(j.status)}</option>`).join('')
+        : '<option value="">No scans</option>';
+    }
+    if (state.selectedReport?.jobId && scanSel.value !== state.selectedReport.jobId) scanSel.value = state.selectedReport.jobId;
   }
   const findingsCount = state.selectedReport?.findings?.length || 0;
   const navCounts = {
@@ -144,8 +166,19 @@ async function refreshAll() {
   // a typed Risk path vanished before Start could be clicked).
   const active = document.activeElement;
   const typingInView = !!(active && active.closest?.('#view-root') && ['INPUT', 'SELECT', 'TEXTAREA'].includes(active.tagName));
-  if (['scans', 'overview', 'portfolio'].includes(state.route) && !document.getElementById('modal-backdrop') && !typingInView) {
-    renderCurrentView();
+  const modalOpen = !!document.getElementById('modal-backdrop');
+  if (!modalOpen && !typingInView) {
+    // Re-render only on actual change: re-mounting the view every poll could
+    // replace a button between mousedown and mouseup and swallow the click
+    // (pre-publish QA polish catch — the DOM stayed usable but one poll tick
+    // landing mid-click dropped the event).
+    const sig = jobsSignature(jobs);
+    if (state.route === 'scans' && sig !== lastScansJobsSig) {
+      lastScansJobsSig = sig;
+      renderCurrentView();
+    } else if (state.route === 'portfolio' && portfolioDirty) {
+      renderCurrentView();
+    }
   }
 }
 
@@ -218,6 +251,7 @@ function init() {
       await api('PATCH', `/api/projects/${ds.projectId}`, { outputDir: next.trim() || null });
       state.portfolio = null;
       await refreshAll();
+      renderCurrentView();
       toast('Output dir updated');
     } catch (err) { toast(err.message, 'error'); }
   });
@@ -259,6 +293,7 @@ function init() {
   initRouter();
   refreshAll().then(() => {
     // Deep-link: land on the selected report's findings when arriving with params.
+    lastScansJobsSig = jobsSignature(state.jobs);
     renderCurrentView();
   }).catch(() => {});
   poll(() => refreshAll(), 3000);

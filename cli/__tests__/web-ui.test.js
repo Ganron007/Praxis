@@ -584,6 +584,14 @@ describe('web — HTTP guards and read-only guarantee', () => {
     const appText2 = readAsset('/assets/app.js');
     assert.ok(appText2.includes('typingInView'), 'poll rerender must be gated on active form input');
     assert.ok(appText2.includes("closest?.('#view-root')"), 'typing guard must scope to the view root');
+    // Pre-publish QA: the 3s poll must not rebuild topbar dropdowns or remount
+    // the Scans view when nothing changed (replacing a node mid-click drops the
+    // click and closes an open <select>).
+    assert.ok(appText2.includes('function jobsSignature('), 'app must compute a jobs change signature');
+    assert.ok(appText2.includes("state.route === 'scans' && sig !== lastScansJobsSig"), 'Scans view rerender must be gated on the jobs signature');
+    assert.ok(appText2.includes("state.route === 'portfolio' && portfolioDirty"), 'Portfolio rerender must be gated on dirty baselines');
+    assert.ok(appText2.includes('projSig !== lastChromeProjectSig'), 'project dropdown rebuild must be signature-gated');
+    assert.ok(appText2.includes('scanSig !== lastChromeScanSig'), 'scan dropdown rebuild must be signature-gated');
     // Heatmap table fills its card (screenshot: dead space on the right).
     assert.match(readAsset('/assets/components.css'), /\.heatmap\s*\{[^}]*width:\s*100%/, 'heatmap must span the card width');
     // Stored web job payload carries tierCounts + agentResults so Overview
