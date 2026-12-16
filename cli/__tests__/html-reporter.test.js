@@ -179,6 +179,116 @@ describe('HTMLReporter — severity distribution', () => {
 });
 
 // =============================================================================
+// Evidence tiers (REP-01) — tierCounts, tier badges, ADVISORY FP, tier filter
+// =============================================================================
+
+describe('HTMLReporter — evidence tiers (REP-01)', () => {
+  const TIER_FINDINGS = [
+    { file: 'src/a.js', line: 1, severity: 'critical', category: 'secrets', rule: 'R_PROVEN', title: 'Proven secret', description: 'd', fix: 'f', evidenceTier: 'proven' },
+    { file: 'src/b.js', line: 2, severity: 'high', category: 'injection', rule: 'R_HEUR', title: 'Heuristic injection', description: 'd', fix: 'f', evidenceTier: 'heuristic', aiAdvisory: 'likely_false_positive' },
+    { file: 'src/c.js', line: 3, severity: 'medium', category: 'llm', rule: 'R_ADV', title: 'Advisory LLM review', description: 'd', fix: 'f', evidenceTier: 'advisory' },
+    { file: 'src/d.js', line: 4, severity: 'low', category: 'config', rule: 'R_NONE', title: 'Untiered finding', description: 'd', fix: 'f' },
+  ];
+  const TIER_SCORE = { ...SCORE_RESULT, tierCounts: { proven: 1, heuristic: 2, advisory: 1 } };
+
+  it('tierOf mirrors ScoringEngine: only proven/advisory survive, everything else is heuristic', () => {
+    const reporter = new HTMLReporter();
+    assert.equal(reporter.tierOf({ evidenceTier: 'proven' }), 'proven');
+    assert.equal(reporter.tierOf({ evidenceTier: 'advisory' }), 'advisory');
+    assert.equal(reporter.tierOf({ evidenceTier: 'heuristic' }), 'heuristic');
+    assert.equal(reporter.tierOf({}), 'heuristic');
+    assert.equal(reporter.tierOf(null), 'heuristic');
+    assert.equal(reporter.tierOf({ evidenceTier: 'PROVEN' }), 'heuristic');
+  });
+
+  it('tierBadges never interpolates a hostile tier into markup or attributes', () => {
+    const reporter = new HTMLReporter();
+    const hostile = reporter.tierBadges({ evidenceTier: 'proven" onclick="alert(1)', aiAdvisory: 'likely_false_positive' });
+    assert.ok(!hostile.includes('onclick="alert(1)"'), 'hostile tier must not break out of the class attribute');
+    assert.ok(hostile.includes('tier-heuristic'), 'unknown tier must degrade to heuristic');
+    assert.ok(hostile.includes('>HEURISTIC<'));
+    assert.ok(hostile.includes('ADVISORY FP'), 'exact likely_false_positive annotation must badge');
+    assert.ok(!reporter.tierBadges({ evidenceTier: 'proven' }).includes('ADVISORY FP'), 'unannotated findings must not badge');
+  });
+
+  it('tierCountsOf prefers supplied tierCounts (normalised) and falls back to counting findings', () => {
+    const reporter = new HTMLReporter();
+    assert.deepEqual(reporter.tierCountsOf(TIER_SCORE, TIER_FINDINGS), { proven: 1, heuristic: 2, advisory: 1 });
+    assert.deepEqual(reporter.tierCountsOf(SCORE_RESULT, TIER_FINDINGS), { proven: 1, heuristic: 2, advisory: 1 });
+    assert.deepEqual(
+      reporter.tierCountsOf({ tierCounts: { proven: '2', heuristic: -1, advisory: 1.9 } }, []),
+      { proven: 2, heuristic: 0, advisory: 1 },
+      'supplied counts are floored and negatives fall back to computed counts',
+    );
+  });
+
+  it('overview surfaces the tier distribution and ADVISORY FP tally', () => {
+    const reporter = new HTMLReporter();
+    const html = reporter.renderOverviewSection(TIER_SCORE, TIER_FINDINGS, {}, '/proj');
+    assert.ok(html.includes('Evidence Tier Distribution'), 'tier card must render');
+    assert.ok(html.includes('class="tier-bar"'), 'tier proportion bar must render');
+    const widths = [...html.matchAll(/class="tier-seg" style="width:([\d.]+)%/g)].map(m => parseFloat(m[1]));
+    assert.equal(widths.length, 3, 'all three tiers present in the fixture must segment');
+    assert.ok(Math.abs(widths.reduce((a, b) => a + b, 0) - 100) < 0.1, 'tier segments must sum to 100%');
+    assert.ok(html.includes('Proven <strong>1</strong>'), 'proven count surfaced');
+    assert.ok(html.includes('Heuristic <strong>2</strong>'), 'heuristic count surfaced (incl. untiered)');
+    assert.ok(html.includes('Advisory <strong>1</strong>'), 'advisory count surfaced');
+    assert.ok(html.includes('1 finding(s) carry an ADVISORY FP annotation'), 'FP annotation tally surfaced');
+  });
+
+  it('findings rows carry data-tier, tier badges, and a single ADVISORY FP badge', () => {
+    const reporter = new HTMLReporter();
+    const html = reporter.renderFindingsSection(TIER_SCORE, TIER_FINDINGS, '/proj');
+    assert.ok(html.includes('data-tier="proven"'), 'proven row tier key');
+    assert.ok(html.includes('data-tier="advisory"'), 'advisory row tier key');
+    assert.equal((html.match(/data-tier="heuristic"/g) || []).length, 2, 'heuristic + untiered rows');
+    assert.ok(html.includes('tier-proven') && html.includes('>PROVEN<'), 'proven badge');
+    assert.ok(html.includes('tier-advisory') && html.includes('>ADVISORY<'), 'advisory badge');
+    assert.equal((html.match(/ADVISORY FP/g) || []).length, 1, 'only the annotated finding badges');
+    assert.ok(html.includes('badge-fp'), 'FP badge class');
+  });
+
+  it('ships a tier filter wired independently from the severity filter', () => {
+    const reporter = new HTMLReporter();
+    const html = reporter.renderFindingsSection(TIER_SCORE, TIER_FINDINGS, '/proj');
+    assert.ok(html.includes("filterFindingsTier('proven',this)"), 'proven tier filter button');
+    assert.ok(html.includes("filterFindingsTier('advisory',this)"), 'advisory tier filter button');
+    assert.ok(html.includes('Proven (1)') && html.includes('Heuristic (2)') && html.includes('Advisory (1)'), 'tier filter counts');
+    assert.ok(html.includes('data-tier-filter') && html.includes('data-sev-filter'), 'filter groups scoped separately');
+    const script = reporter.getFindingsScript();
+    assert.ok(script.includes('function filterFindingsTier('), 'tier filter function ships');
+    assert.ok(script.includes('activeTier'), 'tier state ships');
+    assert.ok(script.includes('r.dataset.tier'), 'apply step reads data-tier');
+    assert.ok(script.includes("querySelectorAll('[data-tier-filter]')"), 'tier active-state scoped to tier buttons');
+    assert.ok(script.includes("querySelectorAll('[data-sev-filter]')"), 'severity active-state no longer clobbers tier buttons');
+  });
+
+  it('appears in the full document and the multi-page findings page', async () => {
+    const reporter = new HTMLReporter();
+    const full = reporter.generate(TIER_SCORE, TIER_FINDINGS, {}, '/proj', AGENT_RESULTS);
+    assert.ok(full.includes('Evidence Tier Distribution'), 'full report overview carries tiers');
+    assert.ok(full.includes('filterFindingsTier'), 'full report findings carry the tier filter');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-rep01-'));
+    try {
+      const outDir = path.join(tmp, 'report');
+      reporter.generateReportSuite(TIER_SCORE, TIER_FINDINGS, [], {}, [], '/proj', outDir, AGENT_RESULTS);
+      const findingsPage = fs.readFileSync(path.join(outDir, 'findings.html'), 'utf8');
+      assert.ok(findingsPage.includes('filterFindingsTier'), 'suite findings page carries the tier filter');
+      assert.ok(findingsPage.includes('ADVISORY FP'), 'suite findings page carries the FP badge');
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('remediation rows carry tier badges for parity with findings', () => {
+    const reporter = new HTMLReporter();
+    const html = reporter.renderRemediationSection(TIER_FINDINGS, [], '/proj');
+    assert.ok(html.includes('tier-proven'), 'remediation proven badge');
+    assert.ok(html.includes('ADVISORY FP'), 'remediation carries the FP badge on the annotated high finding');
+  });
+});
+
+// =============================================================================
 // Agent coverage
 // =============================================================================
 

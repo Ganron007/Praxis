@@ -299,6 +299,8 @@ export async function runScanWithOrchestrator(rootPath, onProgress, options = {}
       scanWarnings: (() => { const s = ThreatIntel.getStaleness(); return s.stale ? [{ code: 'intel-stale', message: s.neverUpdated ? 'Threat-intel feed has never been updated (seed-only enrichment)' : `Threat-intel feed is ${Math.max(0, Math.round(s.ageMs / 86_400_000))}d old` }] : []; })(),
       skippedAgents: skippedAgents || [],
       agents: agentResults || [],
+      agentResults: agentResults || [],
+      tierCounts: scoreResult?.tierCounts || null,
       recon: recon || null,
       findings,
       score,

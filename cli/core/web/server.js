@@ -12,8 +12,9 @@
  *        that a cross-origin form cannot set, and a same-origin/loopback `Origin`.
  *   T3 — every project-scoped route resolves through the registry by id; no route ever
  *        accepts a filesystem path from the client.
- *   T6 — the frontend is generated in memory from the shared theme; nothing is served
- *        from disk, so there is no path to traverse.
+ *   T6 — frontend assets are served only from the explicit STATIC_ASSETS
+ *        allowlist (pre-validated files inside cli/core/web/public/); every
+ *        other path 404s, so there is no traversal surface.
  */
 
 import http from 'http';
@@ -25,7 +26,8 @@ import { listProjects, addProject, getProject, removeProject, updateProjectOutpu
 import { getDefaultResultsRoot, resolveScanDirs } from '../results-dir.js';
 import { buildPortfolio } from './portfolio.js';
 import { JobQueue, runScanWithOrchestrator } from './jobs.js';
-import { renderFrontend, AGENT_ROSTER } from './ui.js';
+import { renderFrontend, AGENT_ROSTER, STATIC_ASSETS } from './ui.js';
+import { describeLlmConfig } from '../../providers/llm-provider.js';
 import jsonReport from '../output/json.js';
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']); // praxis-ignore SSRF_INTERNAL_IP — loopback allow-list: binding only to loopback IS the mitigation
@@ -138,13 +140,30 @@ function sendHTML(res, status, html) {
     'Content-Type': 'text/html; charset=utf-8',
     'Content-Length': Buffer.byteLength(html),
     'X-Content-Type-Options': 'nosniff',
-    // The frontend needs inline script/style (no build step), so the CSP allows them
-    // but nothing else — no remote origins, no eval, no plugins.
+    // UI-01: the modular frontend is external files only — zero inline
+    // script/style execution. Dynamic values go through CSSOM, never
+    // style attributes, so 'self' suffices for both.
     'Content-Security-Policy':
-      "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     'Cache-Control': 'no-store',
   });
   res.end(html);
+}
+
+function sendStaticAsset(res, entry) {
+  let data;
+  try {
+    data = fs.readFileSync(entry.file);
+  } catch {
+    return sendJSON(res, 404, { error: 'not found' });
+  }
+  res.writeHead(200, {
+    'Content-Type': entry.mime,
+    'Content-Length': data.length,
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'no-store',
+  });
+  res.end(data);
 }
 
 /**
@@ -335,6 +354,7 @@ export function createServer({ host: _host = '127.0.0.1', port: _port = 7317, to
           zeroWriteTarget: true,
           enableFix: Boolean(enableFix),
           mode: enableFix ? 'fix-enabled' : (token ? 'remote-auth' : 'read-only'),
+          llm: describeLlmConfig(process.cwd()),
           supportedTargets: ['Local Offline Codebase', 'AI/LLM/ML & RAG Pipelines', 'MCP Servers & Agent Configs', 'Remote Git URL (CLI & Web UI)'],
         });
       }
@@ -593,7 +613,15 @@ export function createServer({ host: _host = '127.0.0.1', port: _port = 7317, to
         return sendJSON(res, 404, { error: 'unknown endpoint' });
       }
 
-      // ── Frontend ────────────────────────────────────────────────────────────
+      // ── Frontend (UI-01 modular assets, strict allowlist — T6) ───────────
+      // Only exact STATIC_ASSETS keys are served, from pre-validated paths
+      // inside cli/core/web/public/. Unknown paths, encoded traversals, and
+      // direct source paths all fall through to 404.
+      if (route.startsWith('/assets/')) {
+        const entry = STATIC_ASSETS[route];
+        if (!entry) return sendJSON(res, 404, { error: 'not found' });
+        return sendStaticAsset(res, entry);
+      }
       if (route === '/' || route === '/index.html') {
         return sendHTML(res, 200, renderFrontend());
       }

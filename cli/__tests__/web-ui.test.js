@@ -312,15 +312,48 @@ describe('web — HTTP guards and read-only guarantee', () => {
     const res = await call('GET', '/');
     assert.equal(res.status, 200);
     const html = await res.text();
-    const vm = await import('vm');
-    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
-    assert.ok(scriptMatch, 'frontend must include inline script');
-    assert.doesNotThrow(() => new vm.Script(scriptMatch[1], { filename: 'praxis-web-ui.js' }), 'frontend inline script must parse cleanly');
+    // UI-01: zero inline script — the shell loads external ES modules only.
+    const inlineScript = html.match(/<script>([\s\S]*?)<\/script>/);
+    assert.equal(inlineScript, null, 'frontend must not contain inline script blocks');
+    assert.ok(html.includes('type="module" src="/assets/app.js"'), 'shell must load the modular frontend entry');
+    assert.ok(html.includes('id="praxis-bootstrap"'), 'shell must carry the bootstrap JSON block');
     const csp = res.headers.get('content-security-policy') || '';
     assert.match(csp, /default-src 'none'/);
+    assert.match(csp, /script-src 'self'/);
+    assert.match(csp, /style-src 'self'/);
+    assert.ok(!csp.includes('unsafe-inline'), 'CSP must not allow inline script/style');
     assert.match(csp, /frame-ancestors 'none'/);
     assert.match(csp, /object-src|default-src 'none'/);
     assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+  });
+
+  it('serves every allowlisted asset and 404s traversal probes (T6)', async () => {
+    const { STATIC_ASSETS } = await import('../core/web/ui.js');
+    for (const [urlPath, entry] of Object.entries(STATIC_ASSETS)) {
+      const res = await call('GET', urlPath);
+      assert.equal(res.status, 200, `${urlPath} must be served`);
+      assert.ok((res.headers.get('content-type') || '').includes(entry.mime.split(';')[0].trim()), `${urlPath} mime`);
+      assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+      await res.arrayBuffer();
+    }
+    for (const p of ['/../package.json', '/assets/../server.js', '/assets/%2e%2e/server.js', '/assets/views/../../server.js', '/cli/bin/praxis.js', '/package.json', '/assets/unknown.js']) {
+      const res = await call('GET', p);
+      assert.equal(res.status, 404, `${p} must 404`);
+    }
+  });
+
+  it('every public JS module parses as ESM and contains zero inline handlers (BUG-07)', async () => {
+    const { STATIC_ASSETS } = await import('../core/web/ui.js');
+    const { pathToFileURL } = await import('node:url');
+    for (const [urlPath, entry] of Object.entries(STATIC_ASSETS)) {
+      if (!urlPath.endsWith('.js')) continue;
+      const mod = await import(pathToFileURL(entry.file).href + `?probe=${Date.now()}`);
+      assert.ok(mod, `${urlPath} must import as ESM`);
+      const text = fs.readFileSync(entry.file, 'utf8');
+      assert.ok(!/\bon(click|input|change)=/.test(text), `${urlPath} must not contain inline handlers`);
+    }
+    const shell = (await (await call('GET', '/')).text());
+    assert.ok(!/\bon(click|input|change)=/.test(shell), 'shell HTML must not contain inline handlers');
   });
 
   it('reports accurate mode in /api/config (read-only default)', async () => {
@@ -328,6 +361,10 @@ describe('web — HTTP guards and read-only guarantee', () => {
     const cfg = await res.json();
     assert.equal(cfg.mode, 'read-only');
     assert.equal(cfg.enableFix, false);
+    // CFG-01: transparent non-secret LLM status, never a raw key.
+    assert.ok(cfg.llm && typeof cfg.llm.configured === 'boolean', 'config must carry llm status');
+    assert.ok('provider' in cfg.llm && 'source' in cfg.llm && 'endpointHost' in cfg.llm && 'model' in cfg.llm);
+    assert.ok(!/sk-[A-Za-z0-9_-]{10,}/.test(JSON.stringify(cfg.llm)), 'llm status must never contain key material');
   });
 
   it('reports fix-enabled and remote-auth modes', async () => {
@@ -446,36 +483,114 @@ describe('web — HTTP guards and read-only guarantee', () => {
     assert.equal(patched.project.outputDir, path.resolve(outDir2));
   });
 
-  it('renders current version, NIST AI RMF matrix card, Git URL support, clean click targets, and valid JS', async () => {
-    const { renderFrontend } = await import('../core/web/ui.js');
-    const vm = await import('node:vm');
+  it('renders current version, standards catalog, Git URL support, clean click targets, and valid modules (UI-01)', async () => {
+    const { renderFrontend, STATIC_ASSETS } = await import('../core/web/ui.js');
     const html = renderFrontend();
     assert.equal(html.includes('>v1.0.0<'), false, 'must not hardcode v1.0.0');
-    assert.ok(html.includes('id="nist-ai-controls-list"'));
-    assert.ok(html.includes('id="standards-owasp-llm-controls-list"'), 'standards shell cards must ship in the initial HTML');
-    assert.ok(html.includes('id="standards-empty-state"'), 'standards empty state must be a separate toggleable element, not a replacement for the shells');
-    assert.equal(html.includes('setHtml(sectionsEl,'), false, 'matrix must not destroy shell cards when no scan is selected (final-QA)');
-    assert.ok(html.includes("querySelectorAll('#fix-modal')"), 'fix modal close must remove ALL preview modals, not just the first id match (final-QA)');
+    // Bootstrap JSON is the modern shell-card equivalent: version, agents,
+    // and the full standards catalog (with detectable flags) ship server-side.
+    const bootstrapMatch = html.match(/id="praxis-bootstrap">([\s\S]*?)<\/script>/);
+    assert.ok(bootstrapMatch, 'bootstrap JSON block must exist');
+    const bootstrap = JSON.parse(bootstrapMatch[1]);
+    assert.match(bootstrap.version, /^\d+\.\d+\.\d+$/, 'bootstrap version must be semver');
+    assert.ok(html.includes(`>v${bootstrap.version}<`), 'shell version pill must render the bootstrap version');
+    assert.equal(bootstrap.agents.length, 28, 'bootstrap roster must carry all 28 agents');
+    const stdByName = new Map(bootstrap.standards.map(s => [s.name, s]));
+    assert.ok(stdByName.has('nist-ai-600-1'), 'NIST AI catalog must ship in bootstrap');
+    assert.ok(stdByName.get('nist-ai-600-1').controls.length > 0, 'NIST AI catalog must carry controls');
+    assert.ok(stdByName.has('owasp-llm') && stdByName.get('owasp-llm').controls.length > 0, 'OWASP LLM catalog must ship in bootstrap');
+    assert.ok(bootstrap.standards.every(s => s.controls.every(c => typeof c.detectable === 'boolean')), 'every catalog control must carry a boolean detectable flag');
+    const atlasIds = (stdByName.get('mitre-atlas')?.controls || []).map(c => c.id);
+    assert.ok(atlasIds.includes('AML.T0034'), 'MITRE ATLAS AML.T0034 must ship in bootstrap');
+    assert.ok(atlasIds.includes('AML.T0054'), 'MITRE ATLAS AML.T0054 must ship in bootstrap');
+    assert.equal(html.match(/<script>/g), null, 'shell must contain no inline executable script');
+    assert.ok(html.includes('type="module" src="/assets/app.js"'), 'shell must load the modular frontend entry');
     assert.ok(html.includes('id="mode-badge"'), 'mode badge element must exist for dynamic mode text');
-    assert.ok(html.includes('Fix Enabled (Loopback)'), 'badge label for fix mode must exist');
-    assert.ok(html.includes('Remote Auth'), 'badge label for remote mode must exist');
+    assert.ok(html.includes('id="detail-drawer"'), 'slide-over drawer mount must exist');
+    assert.ok(html.includes('id="modal-root"'), 'modal mount must exist');
+
+    const readAsset = (urlPath) => fs.readFileSync(STATIC_ASSETS[urlPath].file, 'utf8');
+    const appJs = readAsset('/assets/app.js');
+    assert.ok(appJs.includes('Fix Enabled (Loopback)'), 'badge label for fix mode must exist in app.js');
+    assert.ok(appJs.includes('Remote Auth'), 'badge label for remote mode must exist in app.js');
     // v2.1.0 E2E defect: refreshAll cached the first /api/config response
     // forever, leaving the mode badge stuck on "Loopback · Read-Only" in
     // remote-auth mode after the token-prompt flow. Config must be
     // re-fetched on every refresh so the badge always reflects the server.
-    assert.equal(html.includes('state.config ? Promise.resolve(state.config)'), false,
+    assert.equal(appJs.includes('state.config ? Promise.resolve(state.config)'), false,
       'refreshAll must not serve a cached /api/config forever (stale mode badge)');
-    assert.ok(html.includes("api('GET', '/api/config')"), 'refreshAll must fetch /api/config on every refresh');
-    assert.match(html, /p\.jobId\s*\?\s*'<td><button/, 'heatmap cells without a baseline job must render non-interactive');
-    assert.ok(html.includes('applyBtn.disabled = true'), 'approve button must disable while apply is in flight');
-    assert.ok(html.includes('AML.T0034'));
-    assert.ok(html.includes('AML.T0054'));
-    assert.ok(html.includes('Git URL'));
-    assert.ok(html.includes("' issue'"));
-    assert.ok(html.includes('<span class="finding-loc-pill">${loc}</span>'));
-    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
-    assert.ok(scriptMatch, 'UI must contain inline script');
-    assert.doesNotThrow(() => new vm.Script(scriptMatch[1]));
+    assert.ok(appJs.includes("api('GET', '/api/config')"), 'refreshAll must fetch /api/config on every refresh');
+
+    const portfolioJs = readAsset('/assets/views/portfolio.js');
+    assert.match(portfolioJs, /return p\.jobId\s*\?/, 'heatmap cells without a baseline job must render non-interactive');
+    assert.ok(portfolioJs.includes('No baseline scan for'), 'non-baseline heatmap cells must explain the missing baseline');
+    assert.ok(portfolioJs.includes('Git URL'), 'portfolio registration must mention Git URL support');
+
+    const modalsJs = readAsset('/assets/views/modals.js');
+    assert.ok(modalsJs.includes("querySelectorAll('#modal-backdrop')"), 'fix modal close must remove ALL preview modals, not just the first id match (final-QA)');
+    assert.ok(modalsJs.includes('btn.disabled = true'), 'approve button must disable while apply is in flight');
+    assert.ok(modalsJs.includes('Git URL'), 'new-scan modal must mention Git URL support');
+
+    const findingsJs = readAsset('/assets/views/findings.js');
+    assert.ok(findingsJs.includes('data-input="findings-search"'), 'findings search must be a delegated input handler');
+    assert.ok(findingsJs.includes('loc-cell'), 'findings rows must render truncated location cells');
+    assert.ok(findingsJs.includes('data-action="open-finding"'), 'findings rows must open via delegated data-action');
+  });
+
+  it('pins v2.3.0 screenshot-audit regressions (hidden pill, mobile menu, drawer escaping, favicon)', async () => {
+    const { STATIC_ASSETS } = await import('../core/web/ui.js');
+    const readAsset = (urlPath) => fs.readFileSync(STATIC_ASSETS[urlPath].file, 'utf8');
+    // Author display rules on .pill must not override the [hidden] attribute:
+    // a complete scan showed a stale "Partial scan" pill in the topbar.
+    const layoutCss = readAsset('/assets/layout.css');
+    assert.match(layoutCss, /\[hidden\]\s*\{\s*display:\s*none\s*!important/, '[hidden] must win over .pill display');
+    // Same-route re-renders (3s poll) must not close the mobile menu/drawer:
+    // only a real route change may strip menu-open / hide the drawer.
+    const routerJs = readAsset('/assets/router.js');
+    assert.ok(routerJs.includes('const routeChanged = state.route !== route'), 'router must gate menu/drawer close on route change');
+    assert.ok(routerJs.includes('if (routeChanged)'), 'menu-open removal must be route-change-gated');
+    // Drawer evidence is escaped exactly once at insertion (per-line esc()
+    // double-escaped entities — `&#39;` rendered literally in code blocks).
+    const findingsJs = readAsset('/assets/views/findings.js');
+    assert.ok(!findingsJs.includes('esc(c.text'), 'code-context lines must not be pre-escaped');
+    assert.ok(findingsJs.includes('${esc(evidence)}'), 'evidence must be escaped once at insertion');
+    // Severity/tier class tokens come from closed-set sanitisers only
+    // (never raw scan-data interpolation into class attributes).
+    const domJs = readAsset('/assets/dom.js');
+    assert.ok(domJs.includes('export function sevClass'), 'dom.js must export sevClass sanitiser');
+    assert.ok(domJs.includes('export function tierClass'), 'dom.js must export tierClass sanitiser');
+    for (const urlPath of ['/assets/views/overview.js', '/assets/views/standards.js']) {
+      const text = readAsset(urlPath);
+      assert.ok(!/sev-\$\{esc\(/.test(text), `${urlPath} must not interpolate raw severity into class`);
+      assert.ok(!/tier-\$\{esc\(/.test(text), `${urlPath} must not interpolate raw tier into class`);
+    }
+    // Inline empty favicon stops the default /favicon.ico 404 on every load.
+    const { renderFrontend } = await import('../core/web/ui.js');
+    assert.ok(renderFrontend().includes('<link rel="icon" href="data:,">'), 'shell must carry the empty favicon link');
+    // Esc/backdrop dismissal (Live-E2E gate): drawer has a backdrop element,
+    // modals close only on backdrop self-clicks, and Esc is layered
+    // modal → drawer → menu in app.js.
+    const shellHtml = (await import('../core/web/ui.js')).renderFrontend();
+    assert.ok(shellHtml.includes('id="drawer-backdrop"'), 'shell must carry the drawer backdrop');
+    assert.ok(shellHtml.includes('data-action="drawer-close"'), 'drawer backdrop must close via delegated action');
+    const appJsText = readAsset('/assets/app.js');
+    assert.ok(appJsText.includes("ev.key !== 'Escape'"), 'app must handle Escape dismissal');
+    assert.ok(appJsText.includes('closeFixModals()'), 'Escape must clear pending fix previews fail-closed');
+    const modalsText = readAsset('/assets/views/modals.js');
+    assert.ok(modalsText.includes("wrap.dataset.action = 'modal-backdrop-close'"), 'modal backdrop must carry its close action');
+    assert.ok(modalsText.includes('ev?.target === el'), 'backdrop close must fire only on self-clicks');
+    // Poll re-renders must not remount the view under an in-progress form
+    // entry (typed scan/register paths were discarded mid-entry).
+    const appText2 = readAsset('/assets/app.js');
+    assert.ok(appText2.includes('typingInView'), 'poll rerender must be gated on active form input');
+    assert.ok(appText2.includes("closest?.('#view-root')"), 'typing guard must scope to the view root');
+    // Heatmap table fills its card (screenshot: dead space on the right).
+    assert.match(readAsset('/assets/components.css'), /\.heatmap\s*\{[^}]*width:\s*100%/, 'heatmap must span the card width');
+    // Stored web job payload carries tierCounts + agentResults so Overview
+    // tiers and Inventory roster status reflect the real scan (not fallbacks).
+    const jobsSrc = fs.readFileSync(new URL('../core/web/jobs.js', import.meta.url), 'utf8');
+    assert.ok(jobsSrc.includes('tierCounts: scoreResult?.tierCounts'), 'job payload must carry tierCounts');
+    assert.ok(jobsSrc.includes('agentResults: agentResults || []'), 'job payload must carry agentResults');
   });
 
   it('allows DELETE on a missing local project directory and blocks cross-project ?job= report reads', async () => {

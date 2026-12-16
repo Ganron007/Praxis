@@ -14,7 +14,7 @@ import fs from 'fs';
 import path from 'path';
 import chalk from 'chalk';
 import { buildOrchestratorAsync } from '../agents/index.js';
-import { autoDetectProvider } from '../providers/llm-provider.js';
+import { autoDetectProvider, describeLlmConfig } from '../providers/llm-provider.js';
 import { toolVersion, isNewerVersion } from '../core/version.js';
 
 const PACKAGE_VERSION = toolVersion();
@@ -64,18 +64,14 @@ export async function doctorCommand() {
     allGood = false;
   }
 
-  // 4. API keys
-  const apiKeys = [
-    { name: 'Anthropic API key', env: 'ANTHROPIC_API_KEY', required: false }, // praxis-ignore — env var names in diagnostic check, no key values
-    { name: 'OpenAI API key', env: 'OPENAI_API_KEY', required: false }, // praxis-ignore — env var name in diagnostic check, no key value
-    { name: 'Google AI API key', env: 'GOOGLE_API_KEY', required: false },
-  ];
-  for (const key of apiKeys) {
-    if (process.env[key.env]) {
-      pass(`${key.name} configured`);
-    } else {
-      info(`${key.name} not set (optional — for AI classification)`);
-    }
+  // 4. LLM configuration (CFG-01: transparent, non-secret)
+  const llmConfig = describeLlmConfig(process.cwd());
+  if (llmConfig.configured) {
+    pass(`LLM provider: ${llmConfig.provider}${llmConfig.model ? ` (${llmConfig.model})` : ''}`);
+    info(`LLM endpoint: ${llmConfig.endpointHost || 'default'}`);
+    info(`LLM config source: ${llmConfig.source}`);
+  } else {
+    info('No LLM provider configured — Set OPENAI_API_KEY in your shell or ~/.praxis/.env — never commit keys');
   }
 
   // 5. .praxisignore

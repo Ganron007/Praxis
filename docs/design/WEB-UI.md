@@ -1,7 +1,9 @@
 # Praxis Web UI — design & threat model
 
 > **Status:** implemented — read-only scan orchestration by default; opt-in,
-> loopback-only fix approval behind `--enable-fix` (v1.6.0, `FEAT-01`).
+> loopback-only fix approval behind `--enable-fix` (v1.6.0, `FEAT-01`); since
+> v2.3.0 (`UI-01`) the frontend is a zero-build modular ES-module app under
+> `cli/core/web/public/` served through an explicit asset allowlist (§3, T6).
 >
 > This document exists because a web UI for Praxis is the one place where adding a
 > feature means adding an **attack surface** to a security tool. A CLI runs with the
@@ -19,9 +21,14 @@ A local web app for driving scans and managing scan projects:
 - watch live progress
 - browse findings (grouped/filterable per source: producing agent, secret scanner, governance, LLM review), Standards Matrix coverage across all eight standards (OWASP LLM Top 10, MITRE ATLAS, NIST AI 600-1, AVID, OWASP ML, EU AI Act, ISO/IEC 42001, Google SAIF) with per-source filtering, and Agent BOM (ABOM)
 
-Reuses the existing `Orchestrator` as the scan engine — the UI never reimplements
-detection. All UI is **vanilla JS served from the CLI**, with no bundler, no
-framework, and no network fetch of assets. Reports use the shared
+Since v2.3.0 this is a six-view app shell — **Overview** (executive posture only),
+**Findings** (master-detail with a slide-over drawer), **Standards** (3-state
+workspace), **Inventory** (ABOM & attack surface + agent roster), **Portfolio**
+(multi-repo heatmap), and **Scans** — with hash routing and a responsive mobile
+sidebar. Reuses the existing `Orchestrator` as the scan engine — the UI never
+reimplements detection. The frontend is **zero-build vanilla ES modules served
+from the CLI package** (`cli/core/web/public/`), with no bundler, no framework,
+and no network fetch of external assets. Reports use the shared
 `cli/core/output/html-theme.js`.
 
 ## 2. Threat model — the part that matters
@@ -37,7 +44,7 @@ execution by design if done carelessly. Threats, ranked:
 | T3 | **Finding data leaks other projects** | Findings contain file paths and source excerpts. A multi-project UI that serves them to any caller leaks the whole workspace. | Every API call is scoped to a registered project id. No endpoint enumerates arbitrary paths. Loopback-only by default. |
 | T4 | **Remote binding without auth** | `0.0.0.0` with no auth exposes everything above to the network. | **Loopback-only by default.** A non-loopback bind requires an explicit `--allow-remote` flag **and** refuses to start unless a token is provided; the token is required in a header. |
 | T5 | **CSRF / DNS rebinding from a browser** | A malicious page can POST to `127.0.0.1:PORT` while the victim has the UI open. | Mutating endpoints require `X-Praxis-Client: praxis-web` plus same-origin `Origin` verification, and `GET` loopback requests validate strict `Host`/port headers against DNS rebinding. |
-| T6 | **Path traversal in served assets** | Serving the frontend from disk invites `../../`. | Frontend is generated in memory from the shared theme. No static file serving. |
+| T6 | **Path traversal in served assets** | Serving the frontend from disk invites `../../`. | Since v2.3.0 (`UI-01`): the shell HTML is generated in memory and `/assets/*` is served **only** from an explicit in-memory allowlist (`STATIC_ASSETS`, pre-validated at startup to resolve inside `cli/core/web/public/` with a fixed MIME per entry). The request path is never joined to a filesystem path — unknown, encoded-traversal, and direct-source paths all return `404`. The page CSP is `default-src 'none'; script-src 'self'; style-src 'self'` (no `unsafe-inline` anywhere), so a traversal that reached an asset could not execute inline script either. (v1 generated the whole frontend in memory and served nothing from disk.) |
 | T7 | **Resource exhaustion** | 28 agents × many projects; a scan queue can be flooded. | Bounded concurrency, queue cap, max project count, per-request body limit, and in-memory per-IP rate limiting (180 req/min). |
 | T8 | **Scan data egress** | `--deep` sends code to an LLM provider. | The UI does **not** enable `--deep`; LLM-backed analysis stays a CLI opt-in so egress is always an explicit human decision. |
 
@@ -83,11 +90,27 @@ outstanding previews (fail-closed, by design).
 ```
 cli/commands/web.js          command wiring, bind/guard logic
 cli/core/web/
-  server.js                  node:http server, routing, guards
+  server.js                  node:http server, routing, guards, allowlist asset serving
   projects.js                project registry (pinned, resolved paths)
   jobs.js                    bounded job queue driving Orchestrator
-  ui.js                      vanilla HTML/JS single-page UI renderer
+  ui.js                      slim shell renderer + AGENT_ROSTER + STATIC_ASSETS allowlist (v2.3.0)
   portfolio.js               cross-project aggregates for the Portfolio heatmap
+  public/                    zero-build frontend (served only via the STATIC_ASSETS allowlist)
+    tokens.css               design tokens (colour/spacing/type)
+    layout.css               app shell, sidebar/topbar, drawer, modals, responsive rules
+    components.css           cards, pills/badges (severity + evidence tier), tables, heatmap, diff, toasts
+    api.js                   API client (anti-CSRF header, tab-scoped token, 401 modal retry, polling)
+    state.js                 client store + server-injected bootstrap (agents/standards/version)
+    router.js                hash router (#/overview, #/findings, #/standards, #/inventory, #/portfolio, #/scans)
+    dom.js                   esc(), sevClass()/tierClass() closed-set sanitisers, delegated [data-action] router
+    app.js                   bootstrap, chrome rendering (mode badge, LLM status), refresh loop
+    views/overview.js        executive posture only (KPIs, tier/severity bars, Top-5 risks)
+    views/findings.js        filterable findings workbench + slide-over detail drawer
+    views/standards.js       3-state standards workspace over the live registry
+    views/inventory.js       ABOM & attack surface + 28-agent roster with honest statuses
+    views/portfolio.js       org KPIs + Projects × Categories heatmap + project management
+    views/scans.js           launch form, live job progress, queued-job cancel
+    views/modals.js          New Scan, Remote Auth, and Fix Preview (diff) modals
 ```
 
 Project registry and UI state are stored under `~/.praxis/web` (overridable via `PRAXIS_WEB_HOME`), and scan outputs/histories are written externally via `resolveScanDirs()` (`scan-results/<slug>/`, `PRAXIS_RESULTS_DIR`, or per-project `outputDir`), never inside local target repositories.
@@ -95,7 +118,8 @@ Project registry and UI state are stored under `~/.praxis/web` (overridable via 
 Endpoints (all project-scoped by id):
 
 ```
-GET    /api/config                   server capabilities & default results root
+GET    /api/config                   server capabilities, default results root & non-secret `llm` status (provider/model/endpoint host/config source — CFG-01, never key material)
+GET    /assets/*                     allowlisted frontend modules only (STATIC_ASSETS); everything else 404 (T6)
 GET    /api/projects                 list registered projects
 POST   /api/projects                 register local path or remote Git URL (+ optional outputDir)
 PATCH  /api/projects/:id             update external outputDir

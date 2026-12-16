@@ -16,6 +16,7 @@
 
 import fs from 'fs';
 import path from 'path';
+import { getEnvSource } from '../core/env.js';
 
 // =============================================================================
 // PROVIDER INTERFACE
@@ -917,8 +918,9 @@ export function autoDetectProvider(rootPath, options = {}) {
     }
   }
 
-  // Check .env file
-  if (rootPath) {
+  // Check .env file — CFG-01 isolation: only when rootPath IS the operator's
+  // cwd. A scanned target repo's .env is untrusted and must never supply keys.
+  if (rootPath && isCwdDir(rootPath)) {
     const envPath = path.join(rootPath, '.env');
     if (fs.existsSync(envPath)) {
       try {
@@ -977,7 +979,9 @@ function resolveApiKey(providerName, rootPath) {
     if (envVar && process.env[envVar]) return process.env[envVar];
   }
 
-  if (rootPath) {
+  // CFG-01 isolation: only read .env when rootPath is the operator's cwd —
+  // never silently consume keys from a scanned target directory.
+  if (rootPath && isCwdDir(rootPath)) {
     const envPath = path.join(rootPath, '.env');
     if (fs.existsSync(envPath)) {
       try {
@@ -992,6 +996,57 @@ function resolveApiKey(providerName, rootPath) {
   }
 
   return null;
+}
+
+/** CFG-01: true only when rootPath is the operator's working directory. */
+function isCwdDir(rootPath) {
+  try { return path.resolve(rootPath) === path.resolve(process.cwd()); } catch { return false; }
+}
+
+/**
+ * Describe the effective LLM configuration with strictly non-secret
+ * metadata (CFG-01): provider, model, endpoint host, and where the
+ * credential came from (`env` / `cwd:.env` / `global:~/.praxis/.env` /
+ * CLI flags). Never returns or logs any raw key material.
+ */
+export function describeLlmConfig(rootPath, options = {}) {
+  let provider = null;
+  try { provider = autoDetectProvider(rootPath, options); } catch { provider = null; }
+  if (!provider) {
+    return { configured: false, provider: null, model: null, endpointHost: null, source: 'none', local: false };
+  }
+  const name = provider.name || null;
+  const model = provider.model || options.model || process.env.PRAXIS_LLM_MODEL || null;
+  let endpointHost = null;
+  if (provider.baseUrl) {
+    try { endpointHost = new URL(provider.baseUrl).host; } catch { endpointHost = null; }
+  }
+  const local = Boolean(options.local) || name === 'Ollama';
+  let source;
+  if (options.local) {
+    source = 'cli:--local';
+  } else {
+    // Find the env var that supplied this provider's key (name only, never value).
+    const keyVar = (() => {
+      const lower = String(options.provider || name || '').toLowerCase();
+      const preset = OPENAI_COMPATIBLE_PRESETS[lower];
+      const candidates = PROVIDER_ENV_KEYS[lower] || [preset?.envKey || `${lower.toUpperCase()}_API_KEY`];
+      return candidates.find(v => v && process.env[v]) || null;
+    })();
+    if (keyVar) {
+      const origin = getEnvSource(keyVar);
+      if (origin === 'cwd:.env') source = `cwd:.env (${keyVar})`;
+      else if (origin === 'global:~/.praxis/.env') source = `global:~/.praxis/.env (${keyVar})`;
+      else source = `env:${keyVar}`;
+    } else if (options.baseUrl) {
+      source = 'cli:--base-url';
+    } else if (process.env.OPENAI_BASE_URL) {
+      source = 'env:OPENAI_BASE_URL';
+    } else {
+      source = 'none';
+    }
+  }
+  return { configured: true, provider: name, model, endpointHost, source, local };
 }
 
 export { OPENAI_COMPATIBLE_PRESETS };

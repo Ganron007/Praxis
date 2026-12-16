@@ -1,0 +1,117 @@
+/**
+ * Standards (UI-01): 3-state compliance workspace over the live registry
+ * (bootstrap catalog preserves `detectable`). Statuses come from the
+ * selected report's standardsSummary, merged with catalog metadata.
+ * Zero findings mapped is never presented as a pass.
+ */
+import { esc, onAction, sevClass } from '../dom.js';
+import { state } from '../state.js';
+
+function statusOf(report, stdName, control) {
+  const summary = report?.standardsSummary?.[stdName];
+  const entry = (summary?.controls || []).find(c => c.id === control.id);
+  if (entry?.status) return entry.status;
+  if (control.detectable === false) return 'not_statically_assessable';
+  const evidence = (report?.findings || []).filter(f => f.standards?.[stdName]?.includes(control.id));
+  return evidence.length ? 'flagged' : 'clear';
+}
+
+function badgeFor(status, count) {
+  if (status === 'flagged') return `<span class="pill badge-flagged">${count || ''} FLAGGED</span>`;
+  if (status === 'not_statically_assessable') return '<span class="pill badge-na">NOT STATICALLY ASSESSABLE</span>';
+  return '<span class="pill badge-nofindings">NO FINDINGS MAPPED</span>';
+}
+
+function evidenceFor(report, stdName, controlId) {
+  return (report?.findings || []).filter(f => f.standards?.[stdName]?.includes(controlId));
+}
+
+export function mountStandards(root, _ctx) {
+  const report = state.selectedReport;
+  const catalog = state.bootstrap.standards || [];
+  if (!catalog.length) {
+    root.innerHTML = '<div class="empty"><h3>No standards catalog</h3><p>The standards registry failed to load.</p></div>';
+    return;
+  }
+  if (!catalog.some(s => s.name === state.standards.selected)) state.standards.selected = catalog[0].name;
+  const std = catalog.find(s => s.name === state.standards.selected);
+  const f = state.standards;
+  const controls = (std.controls || []).map(c => ({ ...c, _status: statusOf(report, std.name, c), _evidence: evidenceFor(report, std.name, c.id) }));
+  const evidenceSources = [...new Set(controls.flatMap(c => c._evidence.map(x => x.source || 'Unknown')))];
+  const visible = controls.filter(c => {
+    if (f.status !== 'all' && c._status !== f.status) return false;
+    if (f.source !== 'all' && !c._evidence.some(x => (x.source || 'Unknown') === f.source)) return false;
+    if (f.search && !`${c.id} ${c.title}`.toLowerCase().includes(f.search.toLowerCase())) return false;
+    return true;
+  });
+  const flagged = controls.filter(c => c._status === 'flagged').length;
+  const na = controls.filter(c => c._status === 'not_statically_assessable').length;
+  const clear = controls.filter(c => c._status === 'clear').length;
+
+  root.innerHTML = `
+    <div class="view-head">
+      <h1 class="view-title">Standards</h1>
+      <span class="view-sub">3-state coverage — “No findings mapped” is not a pass. Tags are control references, not compliance certification.</span>
+    </div>
+    ${!report ? '<div class="empty mb-4"><h3>No scan selected</h3><p>Run a scan first — standards mapping is computed per scan.</p></div>' : ''}
+    <div class="row-flex mb-3" role="tablist" aria-label="Standards">
+      ${catalog.map(s => `<button type="button" role="tab" class="chip ${s.name === std.name ? 'active' : ''}" data-action="std-select" data-std="${esc(s.name)}">${esc(s.title || s.name)}</button>`).join('')}
+    </div>
+    <div class="kpi-row">
+      <div class="kpi-card"><div class="kpi-value">${flagged}</div><div class="kpi-label">Flagged</div></div>
+      <div class="kpi-card"><div class="kpi-value">${clear}</div><div class="kpi-label">No Findings Mapped</div></div>
+      <div class="kpi-card"><div class="kpi-value">${na}</div><div class="kpi-label">Not Statically Assessable</div></div>
+      <div class="kpi-card"><div class="kpi-value">${controls.length}</div><div class="kpi-label">Total Controls</div></div>
+    </div>
+    <div class="filter-bar mb-4">
+      <select class="field" data-change="std-status" aria-label="Status filter">
+        <option value="all" ${f.status === 'all' ? 'selected' : ''}>All statuses</option>
+        <option value="flagged" ${f.status === 'flagged' ? 'selected' : ''}>Flagged</option>
+        <option value="clear" ${f.status === 'clear' ? 'selected' : ''}>No Findings Mapped</option>
+        <option value="not_statically_assessable" ${f.status === 'not_statically_assessable' ? 'selected' : ''}>Not Statically Assessable</option>
+      </select>
+      <select class="field" data-change="std-source" aria-label="Source filter">
+        <option value="all">All Sources</option>
+        ${evidenceSources.map(s => `<option value="${esc(s)}" ${f.source === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
+      </select>
+      <input class="field grow" type="search" placeholder="Search controls by ID or title…" value="${esc(f.search)}" data-input="std-search" aria-label="Search controls">
+    </div>
+    <div class="stack">
+      ${visible.length ? visible.map(c => `
+        <div class="card">
+          <div class="row-flex">
+            <span class="mono strong">${esc(c.id)}</span>
+            <span>${esc(c.title || '')}</span>
+            <span class="topbar-spacer"></span>
+            ${badgeFor(c._status, c._evidence.length)}
+            ${c._status === 'not_statically_assessable' && c.reason ? `<span class="small muted" title="${esc(c.reason)}">ⓘ reason</span>` : ''}
+          </div>
+          ${c.description ? `<div class="small muted mt-2">${esc(c.description)}</div>` : ''}
+          ${c._evidence.length ? `
+            <details class="control-evidence">
+              <summary>Evidence (${c._evidence.length})</summary>
+              ${[...new Set(c._evidence.map(x => x.source || 'Unknown'))].map(src => `
+                <div class="small muted strong mt-2">SOURCE: ${esc(src.toUpperCase())}</div>
+                ${c._evidence.filter(x => (x.source || 'Unknown') === src).map(x => `
+                  <div class="row-flex mt-2">
+                    <span class="pill sev-${sevClass(x.severity)}">${sevClass(x.severity).toUpperCase()}</span>
+                    <span>${esc(x.title || x.rule || '')}</span>
+                    <span class="mono muted">${esc(x.file || '')}:${esc(x.line || '')}</span>
+                    <span class="topbar-spacer"></span>
+                    <button type="button" class="btn btn-sm btn-ghost" data-action="std-view-findings" data-control="${esc(c.id)}" data-source="${esc(src)}">View in Findings</button>
+                  </div>`).join('')}`).join('')}
+            </details>` : ''}
+        </div>`).join('') : '<div class="empty"><h3>No controls match</h3><p>Adjust the filters above.</p></div>'}
+    </div>`;
+}
+
+onAction('std-select', (ds) => { state.standards.selected = ds.std; document.dispatchEvent(new CustomEvent('praxis:rerender')); });
+onAction('std-status', (ds, el) => { state.standards.status = el.value; document.dispatchEvent(new CustomEvent('praxis:rerender')); });
+onAction('std-source', (ds, el) => { state.standards.source = el.value; document.dispatchEvent(new CustomEvent('praxis:rerender')); });
+onAction('std-search', (ds, el) => { state.standards.search = el.value; document.dispatchEvent(new CustomEvent('praxis:rerender')); });
+onAction('std-view-findings', (ds, el, ev) => {
+  ev.preventDefault();
+  state.filters.control = ds.control || '';
+  state.filters.source = ds.source && ds.source !== 'Unknown' ? ds.source : 'all';
+  location.hash = '#/findings';
+});

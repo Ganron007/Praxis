@@ -1962,3 +1962,83 @@ describe('DELTA provider hardening contracts', () => {
     } finally { globalThis.fetch = realFetch; }
   });
 });
+
+describe('CFG-01 safe transparent LLM configuration', () => {
+  const CFG_KEYS = ['OPENAI_API_KEY', 'PRAXIS_LLM_MODEL', 'CFG_TEST_KEY', 'PRAXIS_HOME', 'PRAXIS_LLM_PROVIDER', 'OPENAI_BASE_URL'];
+  async function withCleanEnv(fn) {
+    const saved = {};
+    for (const k of CFG_KEYS) { saved[k] = process.env[k]; delete process.env[k]; }
+    try { return await fn(); } finally {
+      for (const k of CFG_KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+    }
+  }
+
+  it('loadUserEnv precedence: real env > cwd/.env > ~/.praxis/.env (PRAXIS_HOME)', async () => {
+    const { loadUserEnv, getEnvSource, getGlobalEnvPath } = await import('../core/env.js');
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-cfg-home-'));
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-cfg-cwd-'));
+    const emptyCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-cfg-empty-'));
+    const savedHome = process.env.PRAXIS_HOME;
+    const savedKey = process.env.CFG_TEST_KEY;
+    try {
+      process.env.PRAXIS_HOME = home;
+      delete process.env.CFG_TEST_KEY;
+      assert.equal(getGlobalEnvPath(), path.join(home, '.praxis', '.env'));
+      fs.mkdirSync(path.join(home, '.praxis'), { recursive: true });
+      fs.writeFileSync(path.join(home, '.praxis', '.env'), 'CFG_TEST_KEY=global-value\n');
+      fs.writeFileSync(path.join(cwd, '.env'), 'CFG_TEST_KEY=cwd-value\n');
+
+      loadUserEnv(cwd);
+      assert.equal(process.env.CFG_TEST_KEY, 'cwd-value', 'cwd/.env beats global');
+      assert.equal(getEnvSource('CFG_TEST_KEY'), 'cwd:.env');
+
+      delete process.env.CFG_TEST_KEY;
+      loadUserEnv(emptyCwd);
+      assert.equal(process.env.CFG_TEST_KEY, 'global-value', 'global fills when cwd has no file');
+      assert.equal(getEnvSource('CFG_TEST_KEY'), 'global:~/.praxis/.env');
+
+      process.env.CFG_TEST_KEY = 'real-env-value';
+      loadUserEnv(cwd);
+      assert.equal(process.env.CFG_TEST_KEY, 'real-env-value', 'real env wins over both files');
+      assert.equal(getEnvSource('CFG_TEST_KEY'), 'env');
+    } finally {
+      if (savedHome === undefined) delete process.env.PRAXIS_HOME; else process.env.PRAXIS_HOME = savedHome;
+      if (savedKey === undefined) delete process.env.CFG_TEST_KEY; else process.env.CFG_TEST_KEY = savedKey;
+      fs.rmSync(home, { recursive: true, force: true });
+      fs.rmSync(cwd, { recursive: true, force: true });
+      fs.rmSync(emptyCwd, { recursive: true, force: true });
+    }
+  });
+
+  it('isolation: a scanned target repo .env key is never consumed', async () => {
+    const { autoDetectProvider, describeLlmConfig } = await import('../providers/llm-provider.js');
+    const target = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-cfg-target-'));
+    try {
+      fs.writeFileSync(path.join(target, '.env'), 'OPENAI_API_KEY=sk-untrusted-target-secret\n');
+      await withCleanEnv(async () => {
+        assert.equal(autoDetectProvider(target, {}), null, 'target .env must not auto-detect');
+        assert.equal(autoDetectProvider(target, { provider: 'openai' }), null, 'explicit openai must not read target .env');
+        assert.equal(describeLlmConfig(target, {}).configured, false);
+      });
+    } finally { fs.rmSync(target, { recursive: true, force: true }); }
+  });
+
+  it('describeLlmConfig returns exact non-secret metadata and never leaks key material', async () => {
+    const { loadUserEnv } = await import('../core/env.js');
+    const { describeLlmConfig } = await import('../providers/llm-provider.js');
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-cfg-desc-'));
+    try {
+      fs.writeFileSync(path.join(cwd, '.env'), 'OPENAI_API_KEY=sk-cwd-test-secret\nPRAXIS_LLM_MODEL=detail-model\n');
+      await withCleanEnv(async () => {
+        loadUserEnv(cwd);
+        const desc = describeLlmConfig(cwd, {});
+        assert.equal(desc.configured, true);
+        assert.equal(desc.provider, 'OpenAI');
+        assert.equal(desc.model, 'detail-model');
+        assert.equal(desc.endpointHost, 'api.openai.com');
+        assert.equal(desc.source, 'cwd:.env (OPENAI_API_KEY)');
+        assert.ok(!JSON.stringify(desc).includes('sk-cwd-test-secret'), 'raw key must never appear in describe output');
+      });
+    } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
+  });
+});

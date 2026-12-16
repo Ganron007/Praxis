@@ -1,0 +1,151 @@
+/* Praxis Web UI layout (UI-01): persistent app shell, drawer, modals, responsive. */
+* { box-sizing: border-box; }
+/* Author display rules (e.g. .pill) would otherwise override the UA
+   [hidden] rule and show elements the app explicitly hid (screenshot catch). */
+[hidden] { display: none !important; }
+
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: var(--bg-canvas);
+  color: var(--text-body);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+#app-shell { display: flex; min-height: 100vh; }
+
+/* ── Sidebar ── */
+#sidebar {
+  width: var(--sidebar-w);
+  flex: 0 0 var(--sidebar-w);
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  padding: var(--sp-4) var(--sp-3);
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  z-index: 40;
+}
+.brand { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-2) var(--sp-4); }
+.brand-mark {
+  width: 36px; height: 36px; border-radius: var(--radius-sm);
+  background: linear-gradient(135deg, var(--accent), #6d28d9);
+  color: #fff; font-weight: 800; font-size: 18px;
+  display: flex; align-items: center; justify-content: center;
+}
+.brand-name { color: var(--text-main); font-weight: 700; font-size: 16px; line-height: 1.2; }
+.brand-sub { color: var(--text-muted); font-size: 11px; display: flex; gap: var(--sp-2); align-items: center; }
+.version-pill {
+  background: var(--accent-soft); color: var(--accent-strong);
+  border: 1px solid var(--border-strong); border-radius: 999px;
+  padding: 0 8px; font-size: 10px; font-weight: 600;
+}
+.nav-group-label {
+  color: var(--text-dim); font-size: 10px; font-weight: 700;
+  letter-spacing: 0.08em; text-transform: uppercase;
+  padding: var(--sp-3) var(--sp-2) var(--sp-1);
+}
+.nav-item {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2);
+  width: 100%; text-align: left; background: none; border: 1px solid transparent;
+  color: var(--text-body); font: inherit; font-size: 13.5px;
+  padding: 8px 10px; border-radius: var(--radius-sm); cursor: pointer;
+}
+.nav-item:hover { background: var(--bg-surface-2); color: var(--text-main); }
+.nav-item.active { background: var(--accent-soft); border-color: var(--border-strong); color: var(--text-main); }
+.nav-count { color: var(--text-dim); font-size: 11px; font-variant-numeric: tabular-nums; }
+.sidebar-foot { margin-top: auto; border-top: 1px solid var(--border); padding-top: var(--sp-3); }
+.llm-status { color: var(--text-muted); font-size: 11.5px; padding: 0 var(--sp-2); }
+.llm-status strong { color: var(--text-body); }
+.mode-footer { color: var(--text-dim); font-size: 11px; padding: var(--sp-1) var(--sp-2) 0; }
+
+/* ── Main column + topbar ── */
+#main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+#topbar {
+  height: var(--topbar-h);
+  display: flex; align-items: center; gap: var(--sp-3);
+  padding: 0 var(--sp-5);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-surface);
+  position: sticky; top: 0; z-index: 30;
+}
+.project-label { color: var(--text-muted); font-size: 12px; font-weight: 600; }
+.topbar-spacer { flex: 1; }
+.mode-badge {
+  font-size: 11.5px; font-weight: 600; color: var(--text-body);
+  border: 1px solid var(--border-strong); border-radius: 999px; padding: 3px 10px;
+  background: var(--bg-surface-2); white-space: nowrap;
+}
+.icon-btn {
+  display: none; background: none; border: 1px solid var(--border);
+  color: var(--text-body); border-radius: var(--radius-sm);
+  width: 36px; height: 36px; cursor: pointer; font-size: 16px;
+}
+
+#view-root { padding: var(--sp-5); max-width: 1280px; width: 100%; margin: 0 auto; }
+.view-head { display: flex; align-items: baseline; gap: var(--sp-3); flex-wrap: wrap; margin-bottom: var(--sp-4); }
+.view-title { color: var(--text-main); font-size: 20px; font-weight: 700; margin: 0; }
+.view-sub { color: var(--text-muted); font-size: 13px; }
+
+/* ── Detail drawer (slide-over) ── */
+.drawer {
+  position: fixed; top: 0; right: 0; height: 100vh; width: min(560px, 94vw);
+  background: var(--bg-surface); border-left: 1px solid var(--border-strong);
+  z-index: 60; overflow-y: auto; padding: var(--sp-5);
+  box-shadow: -12px 0 40px rgba(0, 0, 0, 0.45);
+}
+.drawer[hidden] { display: none; }
+#drawer-backdrop {
+  position: fixed; inset: 0; background: rgba(3, 5, 12, 0.55);
+  z-index: 55;
+}
+#drawer-backdrop[hidden] { display: none; }
+.drawer-head { display: flex; align-items: flex-start; gap: var(--sp-3); margin-bottom: var(--sp-4); }
+.drawer-title { color: var(--text-main); font-size: 16px; font-weight: 700; margin: 0; flex: 1; }
+
+/* ── Modals ── */
+.modal-backdrop {
+  position: fixed; inset: 0; background: rgba(3, 5, 12, 0.72);
+  display: flex; align-items: flex-start; justify-content: center;
+  padding: var(--sp-6) var(--sp-3); z-index: 80; overflow-y: auto;
+}
+.modal-card {
+  background: var(--bg-surface-2); border: 1px solid var(--border-strong);
+  border-radius: var(--radius); width: min(860px, 96vw); padding: var(--sp-5);
+}
+.modal-actions { display: flex; justify-content: flex-end; gap: var(--sp-2); margin-top: var(--sp-4); }
+
+/* ── Responsive: mobile slide-out sidebar ── */
+@media (max-width: 760px) {
+  #sidebar {
+    position: fixed; left: 0; top: 0; bottom: 0;
+    transform: translateX(-100%); transition: transform 160ms ease;
+    box-shadow: 12px 0 40px rgba(0, 0, 0, 0.5);
+  }
+  body.menu-open #sidebar { transform: translateX(0); }
+  #sidebar-backdrop {
+    position: fixed; inset: 0; background: rgba(3, 5, 12, 0.6);
+    z-index: 35; display: none;
+  }
+  body.menu-open #sidebar-backdrop { display: block; }
+  .icon-btn { display: inline-flex; align-items: center; justify-content: center; }
+  #view-root { padding: var(--sp-4) var(--sp-3); }
+  #topbar { padding: 0 var(--sp-3); flex-wrap: nowrap; }
+  .project-label { display: none; }
+  #btn-new-scan { white-space: nowrap; flex: 0 0 auto; }
+}
+@media (max-width: 560px) {
+  /* Screenshot catch: at 390px the mode badge squeezed the selects and
+     wrapped "New Scan" onto two lines. The sidebar footer still shows
+     the mode, so the topbar badge yields on very small screens. */
+  .mode-badge { display: none; }
+  #project-select { max-width: 118px; }
+  #scan-select { max-width: 104px; }
+}
+@media (min-width: 761px) {
+  #sidebar-backdrop { display: none; }
+}

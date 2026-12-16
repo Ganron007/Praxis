@@ -35,12 +35,12 @@ import { resolveScanDirs, resolveReportFilePath } from '../core/results-dir.js';
 
 import { printBanner, TAGLINE, SUBTITLE } from '../core/branding.js';
 import { toolVersion } from '../core/version.js';
-import { loadDotEnv } from '../core/env.js';
+import { loadUserEnv } from '../core/env.js';
 
-// Load .env from the working directory early so API keys and LLM settings
-// (OPENAI_API_KEY, OPENAI_BASE_URL, PRAXIS_LLM_MODEL, ...) are available to
-// every command. Real environment variables always take precedence.
-loadDotEnv(process.cwd());
+// Load user env early (real env > cwd/.env > ~/.praxis/.env) so API keys
+// and LLM settings (OPENAI_API_KEY, OPENAI_BASE_URL, PRAXIS_LLM_MODEL, ...)
+// are available to every command. Never reads a scanned target's .env.
+loadUserEnv(process.cwd());
 
 // Existing command implementations (unchanged — praxis is a new surface,
 // not a reimplementation).

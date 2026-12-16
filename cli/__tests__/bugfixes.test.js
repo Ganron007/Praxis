@@ -16,7 +16,7 @@ const { CICDScanner } = await import('../agents/cicd-scanner.js');
 const { ManagedAgentScanner } = await import('../agents/managed-agent-scanner.js');
 const { HTMLReporter } = await import('../agents/html-reporter.js');
 const { DeepAnalyzer } = await import('../agents/deep-analyzer.js');
-const { renderFrontend } = await import('../core/web/ui.js');
+const { renderFrontend, STATIC_ASSETS } = await import('../core/web/ui.js');
 const { createServer } = await import('../core/web/server.js');
 const { JobQueue } = await import('../core/web/jobs.js');
 const { ASTParser, ScopeTree, TaintTracker } = await import('../core/ast/index.js');
@@ -191,8 +191,27 @@ describe('Bugfix Regressions', () => {
     const html = renderFrontend();
     assert.ok(!html.includes("removeProject('${esc"));
     assert.ok(!html.includes("copyText('${esc"));
-    assert.ok(html.includes("f.standards?.['owasp-llm']"));
-    assert.ok(html.includes("f.standards?.['mitre-atlas']"));
+    // UI-01 modular frontend: the shell carries no behaviour; every asset
+    // is delegated [data-action] with zero inline handlers, and standards
+    // lookup is dynamic over the kebab-case registry keys in bootstrap.
+    assert.ok(!/<script>([\s\S]*?)<\/script>/.test(html), 'shell must not contain an inline executable script');
+    const bootstrapMatch = html.match(/id="praxis-bootstrap">([\s\S]*?)<\/script>/);
+    assert.ok(bootstrapMatch, 'shell must carry bootstrap JSON');
+    const bootstrap = JSON.parse(bootstrapMatch[1]);
+    const stdNames = bootstrap.standards.map(s => s.name);
+    assert.ok(stdNames.includes('owasp-llm'), 'bootstrap catalog must include owasp-llm');
+    assert.ok(stdNames.includes('mitre-atlas'), 'bootstrap catalog must include mitre-atlas');
+    assert.ok(stdNames.every(n => /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(n)), `standards keys must be kebab-case: ${stdNames.join(',')}`);
+    const assetTexts = Object.entries(STATIC_ASSETS)
+      .filter(([urlPath]) => urlPath.endsWith('.js'))
+      .map(([, entry]) => fs.readFileSync(entry.file, 'utf8'));
+    for (const text of assetTexts) {
+      assert.ok(!/\bon(click|input|change)=/.test(text), 'public modules must contain zero inline handlers');
+      assert.ok(!text.includes("removeProject('${esc"));
+      assert.ok(!text.includes("copyText('${esc"));
+    }
+    const standardsView = assetTexts.find(t => t.includes("f.standards?.[stdName]"));
+    assert.ok(standardsView, 'Standards view must look up findings via dynamic kebab-case standards keys');
 
     const tok = 'a'.repeat(32);
     const { server } = createServer({

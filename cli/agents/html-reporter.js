@@ -63,6 +63,46 @@ export class HTMLReporter {
     return fingerprintLine(buildScanFingerprint({ filesScanned }));
   }
 
+  /**
+   * Evidence tier for a finding (REP-01): mirrors ScoringEngine exactly —
+   * only literal `proven`/`advisory` survive, everything else (missing,
+   * heuristic, malformed) is `heuristic`. Returning a closed literal set
+   * keeps tier classes/dataset keys injection-safe by construction.
+   */
+  tierOf(finding) {
+    return finding?.evidenceTier === 'proven' || finding?.evidenceTier === 'advisory'
+      ? finding.evidenceTier
+      : 'heuristic';
+  }
+
+  /**
+   * Tier counts for the overview (REP-01): prefer the ScoringEngine
+   * `tierCounts` carried on the score result (normalised per-key), and
+   * fall back to counting the findings actually rendered so hand-built
+   * callers without a tierCounts field still get honest numbers.
+   */
+  tierCountsOf(scoreResult = {}, findings = []) {
+    const computed = { proven: 0, heuristic: 0, advisory: 0 };
+    for (const f of findings || []) computed[this.tierOf(f)]++;
+    const supplied = scoreResult?.tierCounts;
+    if (!supplied || typeof supplied !== 'object') return computed;
+    const out = {};
+    for (const tier of ['proven', 'heuristic', 'advisory']) {
+      const n = Number(supplied[tier]);
+      out[tier] = Number.isFinite(n) && n >= 0 ? Math.floor(n) : computed[tier];
+    }
+    return out;
+  }
+
+  /** Tier badge (+ ADVISORY FP annotation) for one finding row. */
+  tierBadges(finding) {
+    const tier = this.tierOf(finding);
+    const fp = finding?.aiAdvisory === 'likely_false_positive'
+      ? ' <span class="tag badge-fp" title="LLM judged this likely a false positive — retained by default (advisory-only); pass --apply-ai-fp to suppress at scan time">ADVISORY FP</span>'
+      : '';
+    return `<span class="tag tier-${tier}">${tier.toUpperCase()}</span>${fp}`;
+  }
+
   /** Base theme (shared) + the forensic-report components only this report uses. */
   getSharedStyles(gradeColor, _score) {
     return baseStyles() + `
@@ -109,6 +149,12 @@ export class HTMLReporter {
       .tag-clear{background:#064e3b;color:#6ee7b7;border:1px solid #047857}
       .tag-na{background:#1e293b;color:#cbd5e1;border:1px solid #475569}
       .tag-gap{background:#422006;color:#fde047;border:1px solid #854d0e}
+      .tier-proven{background:#064e3b;color:#6ee7b7;border:1px solid #047857}
+      .tier-heuristic{background:#422006;color:#fde047;border:1px solid #854d0e}
+      .tier-advisory{background:#082f49;color:#7dd3fc;border:1px solid #0369a1}
+      .badge-fp{background:#4c1d95;color:#ddd6fe;border:1px solid #7c3aed}
+      .tier-bar{display:flex;height:26px;border-radius:6px;overflow:hidden;border:1px solid #1e293b;background:#0a0f1d}
+      .tier-seg{height:100%}
 
       .sev-bar{display:flex;height:26px;border-radius:6px;overflow:hidden;border:1px solid #1e293b;background:#0a0f1d}
       .sev-seg{height:100%}
@@ -313,11 +359,19 @@ ${this.getFindingsScript()}
 
   getFindingsScript() {
     return `let activeSev = 'all';
+let activeTier = 'all';
 let searchTerm = '';
 
 function filterFindingsSev(sev, btn) {
   activeSev = sev;
-  document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('[data-sev-filter]').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  applyFindingFilters();
+}
+
+function filterFindingsTier(tier, btn) {
+  activeTier = tier;
+  document.querySelectorAll('[data-tier-filter]').forEach(b => b.classList.remove('active'));
   if (btn) btn.classList.add('active');
   applyFindingFilters();
 }
@@ -332,8 +386,9 @@ function applyFindingFilters() {
   let count = 0;
   rows.forEach(r => {
     const matchSev = activeSev === 'all' || r.dataset.sev === activeSev;
+    const matchTier = activeTier === 'all' || r.dataset.tier === activeTier;
     const matchText = !searchTerm || r.dataset.text.includes(searchTerm);
-    if (matchSev && matchText) {
+    if (matchSev && matchTier && matchText) {
       r.style.display = '';
       count++;
     } else {
@@ -352,6 +407,9 @@ function toggleDetail(id) {
 
   renderOverviewSection(scoreResult, findings, recon, rootPath) {
     const bySeverity = countBySeverity(findings);
+    const tierCounts = this.tierCountsOf(scoreResult, findings);
+    const tierTotal = tierCounts.proven + tierCounts.heuristic + tierCounts.advisory;
+    const advisoryFpCount = (findings || []).filter(f => f.aiAdvisory === 'likely_false_positive').length;
 
     const catEntries = Object.entries(scoreResult.categories || CATEGORIES);
     const catRows = catEntries.map(([, cat]) => {
@@ -431,6 +489,32 @@ function toggleDetail(id) {
             <span><span class="dot" style="background:${SEV_COLORS[sev]}"></span>${sev} <strong>${bySeverity[sev]}</strong>
             <span class="muted">(${Math.round(bySeverity[sev] / denom * 100)}%)</span></span>`).join('')}
         </div>`;
+        })()
+        : '<div class="empty-state">No findings recorded for this run.</div>'}
+      </div>
+
+      <div class="card">
+        <div class="card-title">Evidence Tier Distribution</div>
+        ${tierTotal > 0 ? (() => {
+          const tiers = [
+            { key: 'proven', label: 'Proven', color: '#34d399' },
+            { key: 'heuristic', label: 'Heuristic', color: '#fbbf24' },
+            { key: 'advisory', label: 'Advisory', color: '#38bdf8' },
+          ];
+          return `
+        <div class="tier-bar">
+          ${tiers.filter(t => tierCounts[t.key] > 0).map(t =>
+            `<div class="tier-seg" style="width:${(tierCounts[t.key] / tierTotal * 100).toFixed(2)}%;background:${t.color}" title="${t.label}: ${tierCounts[t.key]}"></div>`
+          ).join('')}
+        </div>
+        <div class="sev-legend">
+          ${tiers.map(t => `
+            <span><span class="dot" style="background:${t.color}"></span>${t.label} <strong>${tierCounts[t.key]}</strong>
+            <span class="muted">(${Math.round(tierCounts[t.key] / tierTotal * 100)}%)</span></span>`).join('')}
+        </div>
+        <p style="font-size:0.82rem;color:#94a3b8;margin-top:0.6rem">
+          Proven = binary/structural/dataflow evidence · Heuristic = pattern match without dataflow proof · Advisory = LLM/governance review.${advisoryFpCount > 0 ? ` <strong style="color:#ddd6fe">${advisoryFpCount} finding(s) carry an ADVISORY FP annotation</strong> (LLM-judged likely false positive, retained by default).` : ''}
+        </p>`;
         })()
         : '<div class="empty-state">No findings recorded for this run.</div>'}
       </div>
@@ -705,18 +789,20 @@ function toggleDetail(id) {
         `;
       }
 
-      const searchText = `${f.title || ''} ${f.rule || ''} ${f.description || ''} ${relFile} ${f.category || ''}`.toLowerCase();
+      const tier = this.tierOf(f);
+      const searchText = `${f.title || ''} ${f.rule || ''} ${f.description || ''} ${relFile} ${f.category || ''} ${tier} ${f.aiAdvisory === 'likely_false_positive' ? 'advisory fp likely false positive' : ''}`.toLowerCase();
 
       // `data-sev` drives the client-side severity filter, and `class` drives the badge.
       // Both go through severityBadgeClass() so a malformed severity can't break out of
       // the attribute, and so an uppercase 'CRITICAL' still matches the filter (which
-      // compares against lowercase keys).
+      // compares against lowercase keys). `data-tier` drives the REP-01 tier filter;
+      // tierOf() returns a closed literal set, so it is attribute-safe by construction.
       const sevKey = severityBadgeClass(f.severity);
 
       return `
-        <tr class="finding-row" data-sev="${sevKey}" data-text="${this.esc(searchText)}">
+        <tr class="finding-row" data-sev="${sevKey}" data-tier="${tier}" data-text="${this.esc(searchText)}">
           <td style="width:100px">${severityBadge(f.severity, f.severity || 'unknown')}</td>
-          <td style="width:240px"><strong>${this.esc(f.title || f.rule)}</strong><br><small style="color:#64748b">${this.esc(f.category || 'Security')}</small>${f.rule ? `<br><code class="agent-name" style="color:#7dd3fc;font-size:0.72rem">${this.esc(f.rule)}</code>` : ''}</td>
+          <td style="width:240px"><strong>${this.esc(f.title || f.rule)}</strong><br><small style="color:#64748b">${this.esc(f.category || 'Security')}</small>${f.rule ? `<br><code class="agent-name" style="color:#7dd3fc;font-size:0.72rem">${this.esc(f.rule)}</code>` : ''}<br>${this.tierBadges(f)}</td>
           <td style="width:240px"><code style="color:#38bdf8">${this.esc(relFile)}${f.line && Number(f.line) > 0 ? `:${f.line}` : ''}</code></td>
           <td>
             <div style="font-size:0.88rem;color:#cbd5e1;margin-bottom:0.4rem">${this.esc(f.description || '')}</div>
@@ -732,15 +818,22 @@ function toggleDetail(id) {
       `;
     }).join('\n');
 
+    const tierCounts = this.tierCountsOf(scoreResult, findings);
+
     return `
       <div class="filter-toolbar">
         <strong style="font-size:0.8rem;color:#94a3b8">Filter Severity:</strong>
-        <button class="filter-btn active" onclick="filterFindingsSev('all',this)">All (${findings.length})</button>
-        <button class="filter-btn" onclick="filterFindingsSev('critical',this)">Critical</button>
-        <button class="filter-btn" onclick="filterFindingsSev('high',this)">High</button>
-        <button class="filter-btn" onclick="filterFindingsSev('medium',this)">Medium</button>
-        <button class="filter-btn" onclick="filterFindingsSev('low',this)">Low</button>
-        <input type="text" class="search-box" placeholder="Search finding title, file path, rule or AST details..." oninput="searchFindingsInput(this.value)">
+        <button class="filter-btn active" data-sev-filter onclick="filterFindingsSev('all',this)">All (${findings.length})</button>
+        <button class="filter-btn" data-sev-filter onclick="filterFindingsSev('critical',this)">Critical</button>
+        <button class="filter-btn" data-sev-filter onclick="filterFindingsSev('high',this)">High</button>
+        <button class="filter-btn" data-sev-filter onclick="filterFindingsSev('medium',this)">Medium</button>
+        <button class="filter-btn" data-sev-filter onclick="filterFindingsSev('low',this)">Low</button>
+        <strong style="font-size:0.8rem;color:#94a3b8">Filter Tier:</strong>
+        <button class="filter-btn active" data-tier-filter onclick="filterFindingsTier('all',this)">All Tiers (${findings.length})</button>
+        <button class="filter-btn" data-tier-filter onclick="filterFindingsTier('proven',this)">Proven (${tierCounts.proven})</button>
+        <button class="filter-btn" data-tier-filter onclick="filterFindingsTier('heuristic',this)">Heuristic (${tierCounts.heuristic})</button>
+        <button class="filter-btn" data-tier-filter onclick="filterFindingsTier('advisory',this)">Advisory (${tierCounts.advisory})</button>
+        <input type="text" class="search-box" placeholder="Search title, file, rule…" oninput="searchFindingsInput(this.value)">
         <span id="finding-count-display" style="font-size:0.75rem;color:#94a3b8">${findings.length} finding(s) matching</span>
       </div>
 
@@ -912,7 +1005,7 @@ function toggleDetail(id) {
       return `
         <tr>
           <td style="width:60px"><strong>#${idx + 1}</strong></td>
-          <td style="width:110px">${severityBadge(sev, sev)}</td>
+          <td style="width:140px">${severityBadge(sev, sev)}<br>${this.tierBadges(item)}</td>
           <td style="width:260px"><strong>${this.esc(item.title || item.rule || 'Security Fix')}</strong></td>
           <td style="width:220px"><code>${this.esc(relFile)}${item.line && Number(item.line) > 0 ? `:${item.line}` : ''}</code></td>
           <td style="color:#86efac;font-size:0.85rem">${this.esc(item.action || item.fix || 'Apply recommended validation patch.')}</td>

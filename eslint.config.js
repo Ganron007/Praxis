@@ -34,6 +34,16 @@ export default [
     },
   },
   {
+    // UI-01 browser frontend: native ES modules served to the browser,
+    // executed only there — DOM/window globals are legitimate here.
+    files: ['cli/core/web/public/**/*.js'],
+    languageOptions: {
+      globals: {
+        ...globals.browser,
+      },
+    },
+  },
+  {
     files: ['cli/__tests__/**/*.js', 'cli/__tests__/**/*.test.js'],
     languageOptions: {
       globals: {
