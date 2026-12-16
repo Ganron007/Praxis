@@ -65,6 +65,7 @@ export async function mountPortfolio(root) {
           <span class="muted small">${p.score !== null && p.score !== undefined ? `Score ${esc(p.score)} · ` : ''}${p.findings} finding(s)${p.lastScanAt ? ` · last scan ${esc(p.lastScanAt)}` : ' · no scans yet'}</span>
           <span class="topbar-spacer"></span>
           ${p.jobId ? `<button type="button" class="btn btn-sm" data-action="portfolio-drill" data-project-id="${esc(p.id)}" data-job-id="${esc(p.jobId)}">View findings</button>` : ''}
+          <button type="button" class="btn btn-sm btn-primary" data-action="scan-project" data-project-id="${esc(p.id)}">Scan</button>
           <button type="button" class="btn btn-sm btn-ghost" data-action="edit-output-dir" data-project-id="${esc(p.id)}">Output dir…</button>
           <button type="button" class="btn btn-sm btn-ghost" data-action="remove-project" data-project-id="${esc(p.id)}" data-name="${esc(p.name)}">Remove</button>
         </div>`).join('') || '<div class="empty"><h3>No projects</h3><p>Register a codebase to build your portfolio.</p></div>'}

@@ -129,25 +129,56 @@ onAction('open-finding', (ds) => openDrawer(ds.idx));
 onAction('drawer-close', () => closeDrawer());
 onAction('copy-path', (ds) => copyText(ds.file || '', 'Path'));
 
-export function mountFindings(root, ctx) {
-  const report = state.selectedReport;
+export async function mountFindings(root, ctx) {
   // Deep-link params (standards drill-down, portfolio drill-down) —
   // consumed once, then stripped from the hash so later re-renders
   // (filter clears) do not resurrect them.
   const p = ctx.params || new URLSearchParams();
-  let consumed = false;
-  if (p.get('control')) { state.filters.control = p.get('control'); consumed = true; }
-  if (p.get('source')) { state.filters.source = p.get('source'); consumed = true; }
-  if (p.get('tier')) { state.filters.tier = p.get('tier'); consumed = true; }
-  if (p.get('category')) { state.filters.category = p.get('category'); consumed = true; }
-  if (p.get('projectId') || p.get('jobId')) {
-    ctx.loadReport?.(p.get('projectId'), p.get('jobId'), { switchToFindings: false });
-    consumed = true;
-  }
-  if (consumed) {
+  const dl = {
+    control: p.get('control'),
+    source: p.get('source'),
+    tier: p.get('tier'),
+    category: p.get('category'),
+    projectId: p.get('projectId'),
+    jobId: p.get('jobId'),
+  };
+  const hasFilters = Boolean(dl.control || dl.source || dl.tier || dl.category);
+  const hasReportParam = Boolean(dl.projectId || dl.jobId);
+  if (hasFilters || hasReportParam) {
+    // A drill-down must land on exactly the requested slice: reset every
+    // unrelated filter to its default before applying the requested ones
+    // (stale severity/tier/search from a previous visit leaked through).
+    state.filters = { severity: 'all', category: 'all', source: 'all', tier: 'all', search: '', control: '' };
+    if (dl.control) state.filters.control = dl.control;
+    if (dl.source) state.filters.source = dl.source;
+    if (dl.tier) state.filters.tier = dl.tier;
+    if (dl.category) state.filters.category = dl.category;
     try { history.replaceState(null, '', '#/findings'); } catch { /* noop */ }
   }
-  if (!state.selectedReport) {
+  if (hasReportParam) {
+    const jobs = state.jobs || [];
+    const byJob = dl.jobId ? jobs.find(j => j.id === dl.jobId) : null;
+    const fallback = dl.projectId ? jobs.filter(j => j.projectId === dl.projectId && j.hasResult).pop() : null;
+    const pid = dl.projectId || byJob?.projectId || fallback?.projectId || '';
+    const jid = dl.jobId || fallback?.id || '';
+    const current = state.selectedReport;
+    const needsLoad = Boolean(jid) && (current?.projectId !== pid || current?.jobId !== jid);
+    if (needsLoad && typeof ctx?.loadReport === 'function') {
+      // Stay on a clean loading state while the clicked repo's report loads
+      // (instead of flashing "No scan selected" before the fetch resolves).
+      root.innerHTML = `<div class="view-head"><h1 class="view-title">Findings</h1></div>
+        <div class="empty"><h3>Loading report…</h3><p>Fetching the selected scan report.</p></div>`;
+      try {
+        await ctx.loadReport(pid, jid, { switchToFindings: false });
+      } catch (err) {
+        root.innerHTML = `<div class="view-head"><h1 class="view-title">Findings</h1></div>
+          <div class="empty"><h3>Report unavailable</h3><p>${esc(err?.message || 'Could not load the selected scan report.')}</p></div>`;
+      }
+      return;
+    }
+  }
+  const report = state.selectedReport;
+  if (!report) {
     root.innerHTML = `<div class="view-head"><h1 class="view-title">Findings</h1></div>
       <div class="empty"><h3>No scan selected</h3><p>Run a scan first — findings are computed per scan.</p>
       <button type="button" class="btn btn-primary" data-action="open-new-scan">New Scan</button></div>`;

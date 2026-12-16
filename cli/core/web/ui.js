@@ -158,6 +158,7 @@ export function renderFrontend() {
       <select id="scan-select" aria-label="Active scan"></select>
       <span id="partial-pill" class="pill pill-warn" hidden>Partial scan</span>
       <span class="topbar-spacer"></span>
+      <button type="button" id="btn-signin" class="btn btn-sm btn-primary" data-action="sign-in" hidden>Sign in</button>
       <span id="mode-badge" class="mode-badge">Loopback · Read-Only</span>
       <button type="button" id="btn-new-scan" class="btn btn-primary" data-action="open-new-scan">New Scan</button>
     </header>

@@ -3,10 +3,10 @@
  * Config is re-fetched on EVERY refresh (v2.1.0 stale-badge lesson):
  * the mode badge and LLM status always reflect the live server.
  */
-import { api, poll, setUnauthorizedHandler } from './api.js';
+import { api, poll, setUnauthorizedHandler, requestAuth, setToken, isAuthSuppressed, onAuthSuppressed } from './api.js';
 import { esc, toast, onAction, initDelegation } from './dom.js';
 import { state, loadBootstrap } from './state.js';
-import { registerRoute, initRouter, go, renderCurrentView } from './router.js';
+import { registerRoute, setRouteContext, initRouter, go, renderCurrentView } from './router.js';
 import { mountOverview } from './views/overview.js';
 import { mountFindings, closeDrawer } from './views/findings.js';
 import { mountStandards } from './views/standards.js';
@@ -58,6 +58,10 @@ function renderChrome() {
   }
   const pill = document.getElementById('partial-pill');
   if (pill) pill.hidden = state.selectedReport?.scanComplete !== false;
+  // After an explicit auth cancel, polling stays quiet and a clean Sign in
+  // button re-opens the token modal on demand.
+  const signinBtn = document.getElementById('btn-signin');
+  if (signinBtn) signinBtn.hidden = !isAuthSuppressed();
   const projSel = document.getElementById('project-select');
   if (projSel) {
     const current = projSel.value;
@@ -141,22 +145,31 @@ async function cancelJob(jobId) {
 }
 
 async function refreshAll() {
+  // Background poll calls are `silent`: they join an open token modal, open
+  // one on the first 401, and stay quiet after an explicit cancel (no
+  // 3-modal spam per poll against a remote server).
   try {
-    state.config = await api('GET', '/api/config');
+    state.config = await api('GET', '/api/config', undefined, { silent: true });
   } catch { /* keep last-known config; next tick retries */ }
-  try { state.projects = (await api('GET', '/api/projects')).projects || []; } catch {}
+  try { state.projects = (await api('GET', '/api/projects', undefined, { silent: true })).projects || []; } catch {}
   let jobs = [];
-  try { jobs = (await api('GET', '/api/jobs')).jobs || []; } catch {}
+  try { jobs = (await api('GET', '/api/jobs', undefined, { silent: true })).jobs || []; } catch {}
   const prev = prevJobStatuses;
   const next = new Map(jobs.map(j => [j.id, j.status]));
   let portfolioDirty = prev.size !== next.size || jobs.some(j => prev.get(j.id) !== j.status);
   state.jobs = jobs;
   renderChrome();
   // A running job for the selected project finishing → reload its report.
+  // Cold start: when no report is selected yet, the first completed scan is
+  // auto-selected so a first-time user who just ran a scan lands on a live
+  // Overview/Findings/Standards/Inventory without picking a dropdown.
   for (const job of jobs) {
     const was = prev.get(job.id);
-    if (was && was !== 'done' && job.status === 'done' && job.hasResult && job.projectId === state.selectedReport?.projectId) {
+    const justFinished = job.status === 'done' && was !== 'done';
+    const coldAuto = !state.selectedReport;
+    if (justFinished && job.hasResult && (coldAuto || job.projectId === state.selectedReport?.projectId)) {
       try { await loadReport(job.projectId, job.id, { switchToFindings: false }); } catch {}
+      if (coldAuto) break;
     }
   }
   prevJobStatuses = next;
@@ -194,6 +207,11 @@ function init() {
     document.body.classList.remove('menu-open');
   });
   setUnauthorizedHandler((resolve) => showTokenModal(resolve));
+  setRouteContext({ loadReport });
+  onAuthSuppressed((suppressed) => {
+    const b = document.getElementById('btn-signin');
+    if (b) b.hidden = !suppressed;
+  });
 
   registerRoute('overview', mountOverview);
   registerRoute('findings', mountFindings);
@@ -210,6 +228,18 @@ function init() {
   }));
   onAction('goto-findings', () => go('findings'));
   onAction('goto-standards', () => go('standards'));
+  onAction('sign-in', async () => {
+    const token = await requestAuth({ interactive: true });
+    if (!token) return;
+    setToken(token);
+    await refreshAll();
+    renderCurrentView();
+  });
+  onAction('scan-project', async (ds) => {
+    go('scans');
+    try { await triggerScan(ds.projectId); }
+    catch (err) { toast(`Scan failed: ${err.message}`, 'error'); }
+  });
   onAction('register-project', async () => {
     const input = document.getElementById('portfolio-add-path');
     const path = input?.value?.trim();

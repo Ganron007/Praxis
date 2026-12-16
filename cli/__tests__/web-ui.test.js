@@ -519,7 +519,8 @@ describe('web — HTTP guards and read-only guarantee', () => {
     // re-fetched on every refresh so the badge always reflects the server.
     assert.equal(appJs.includes('state.config ? Promise.resolve(state.config)'), false,
       'refreshAll must not serve a cached /api/config forever (stale mode badge)');
-    assert.ok(appJs.includes("api('GET', '/api/config')"), 'refreshAll must fetch /api/config on every refresh');
+    assert.ok(appJs.includes("api('GET', '/api/config'"), 'refreshAll must fetch /api/config on every refresh');
+    assert.ok(appJs.includes("api('GET', '/api/config', undefined, { silent: true })"), 'refreshAll config fetch must be a silent background poll');
 
     const portfolioJs = readAsset('/assets/views/portfolio.js');
     assert.match(portfolioJs, /return p\.jobId\s*\?/, 'heatmap cells without a baseline job must render non-interactive');
@@ -599,6 +600,64 @@ describe('web — HTTP guards and read-only guarantee', () => {
     const jobsSrc = fs.readFileSync(new URL('../core/web/jobs.js', import.meta.url), 'utf8');
     assert.ok(jobsSrc.includes('tierCounts: scoreResult?.tierCounts'), 'job payload must carry tierCounts');
     assert.ok(jobsSrc.includes('agentResults: agentResults || []'), 'job payload must carry agentResults');
+  });
+
+  it('pins v2.3.0 browser-verified UX fixes (drill-down, standards search focus, modal Enter/dismiss, portfolio Scan)', async () => {
+    const { STATIC_ASSETS } = await import('../core/web/ui.js');
+    const readAsset = (urlPath) => fs.readFileSync(STATIC_ASSETS[urlPath].file, 'utf8');
+    const app = readAsset('/assets/app.js');
+    const findings = readAsset('/assets/views/findings.js');
+    const standards = readAsset('/assets/views/standards.js');
+    const modals = readAsset('/assets/views/modals.js');
+    const portfolio = readAsset('/assets/views/portfolio.js');
+    const dom = readAsset('/assets/dom.js');
+    const apiJs = readAsset('/assets/api.js');
+
+    // 1) Router context wires loadReport so Portfolio/Standards deep-links can
+    //    actually load the clicked repo's report; deep-links reset stale
+    //    filters and await the load on a clean Loading state.
+    assert.ok(app.includes("import { registerRoute, setRouteContext, initRouter, go, renderCurrentView } from './router.js'"), 'app must import setRouteContext');
+    assert.ok(app.includes('setRouteContext({ loadReport })'), 'app must wire setRouteContext({ loadReport })');
+    assert.ok(app.indexOf('setRouteContext({ loadReport })') < app.indexOf('initRouter()'), 'route context must be set before initRouter()');
+    assert.ok(findings.includes('Loading report…'), 'findings deep-link must show a Loading report state while loading');
+    assert.ok(findings.includes('await ctx.loadReport(pid, jid'), 'findings deep-link must await ctx.loadReport');
+    assert.ok(findings.includes("state.filters = { severity: 'all', category: 'all', source: 'all', tier: 'all', search: '', control: '' }"), 'deep-link must reset unrelated filters');
+    assert.ok(standards.includes("state.filters = { severity: 'all', category: 'all', source: 'all', tier: 'all', search: '', control: '' }"), 'std-view-findings must reset unrelated filters');
+    // 4) Cold-start auto-select of the first completed scan.
+    assert.ok(app.includes('const coldAuto = !state.selectedReport'), 'poll must auto-select the first completed scan on cold start');
+    assert.ok(app.includes("job.status === 'done' && was !== 'done'"), 'auto-select must trigger on transition to done');
+
+    // 2) Standards search re-renders only #standards-list in place (no full
+    //    rerender that steals focus from the search input mid-typing).
+    assert.ok(standards.includes('id="standards-list"'), 'standards view must have a dedicated #standards-list container');
+    assert.ok(standards.includes('function renderControlsInto('), 'standards must render controls via renderControlsInto');
+    assert.ok(standards.includes('export function renderControlsInto('), 'standards must export renderControlsInto');
+    const stdSearchLine = standards.split('\n').find(l => l.includes("onAction('std-search'"));
+    assert.ok(stdSearchLine && stdSearchLine.includes('refreshListInPlace'), 'std-search must update the list in place');
+    assert.ok(stdSearchLine && !stdSearchLine.includes('praxis:rerender'), 'std-search must not dispatch a full rerender');
+    for (const name of ["onAction('std-status'", "onAction('std-source'"]) {
+      const line = standards.split('\n').find(l => l.includes(name));
+      assert.ok(line && line.includes('refreshListInPlace') && !line.includes('praxis:rerender'), `${name} must update the list in place`);
+    }
+
+    // 3) Remote Auth: pending token promise always settles on dismiss; modal
+    //    inputs submit on Enter via delegated data-submit; 401 prompts coalesce
+    //    and stay suppressed after cancel until a user action.
+    assert.ok(/closeAllModals\(\)\s*\{\s*settlePendingToken\(null\)/.test(modals), 'closeAllModals must settle a pending token resolve');
+    assert.ok(/closeFixModals\(\)\s*\{[^}]*settlePendingToken\(null\)/.test(modals), 'closeFixModals (Esc/backdrop) must settle a pending token resolve');
+    assert.ok(modals.includes('data-submit="new-scan-submit"'), 'New Scan inputs must carry data-submit');
+    assert.ok(modals.includes('data-submit="token-submit"'), 'Remote Auth input must carry data-submit');
+    assert.ok(dom.includes("closest('[data-submit]')"), 'dom.js must delegate Enter key on [data-submit]');
+    assert.ok(apiJs.includes('inflightAuth'), 'api.js must coalesce concurrent 401 prompts onto one modal');
+    assert.ok(apiJs.includes('authSuppressed'), 'api.js must suppress poll auth popups after explicit cancel');
+    assert.ok(app.includes('requestAuth({ interactive: true })'), 'Sign in action must re-open the token modal explicitly');
+    assert.ok(app.includes("silent: true"), 'background refreshAll calls must be marked silent');
+    assert.ok(app.includes('id="btn-signin"') || (await import('../core/web/ui.js')).renderFrontend().includes('id="btn-signin"'), 'shell must carry the Sign in button');
+
+    // 5) Portfolio project cards carry an actionable Scan button.
+    assert.ok(portfolio.includes('data-action="scan-project"'), 'portfolio project rows must render a Scan button');
+    assert.ok(app.includes("onAction('scan-project'"), 'app must handle the scan-project action');
+    assert.ok(app.includes('triggerScan(ds.projectId)'), 'scan-project must trigger a scan for that project');
   });
 
   it('allows DELETE on a missing local project directory and blocks cross-project ?job= report reads', async () => {

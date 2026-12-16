@@ -27,12 +27,12 @@ GitHub releases and npm publication are separate: the [2.3.0 release notes](docs
 
 ```bash
 praxis scan . --no-ai --no-deps # local static audit
-praxis scan .                  # full audit, including dependency CVEs
+praxis scan .                   # full audit, including dependency CVEs
 praxis scan ci . --fail-on high # fail on high/critical findings or an incomplete scan
-praxis fix .                   # interactive LLM-guided fixes
-praxis scan ai . --no-ai     # AI/LLM/ML & agentic risk assessment pack
-praxis web                     # local web UI (Overview · Findings · Standards · Inventory · Portfolio · Scans)
-praxis rules list              # rule inventory
+praxis fix .                    # interactive LLM-guided fixes
+praxis scan ai . --no-ai        # AI/LLM/ML & agentic risk assessment pack
+praxis web                      # local web UI (Overview · Findings · Standards · Inventory · Portfolio · Scans)
+praxis rules list               # rule inventory
 ```
 
 Scan roots must be directories. Use `praxis --help` and each command's `--help` for available options. Running `praxis` without arguments on a terminal opens the interactive REPL.
@@ -53,9 +53,14 @@ praxis vibe|score|hooks  emoji-graded (A–F) / numeric (0–100) score · Claud
 
 <p align="center"><img src="assets/praxis-architecture.svg" alt="Praxis architecture" width="100%"></p>
 
-Measured on public benchmarks (engine unchanged in 2.3.0; figures recorded at 2.2.0): OWASP BenchmarkPython precision 89.3%, recall 68.1% (FPR 4.8%, Youden J 63.4, off-category 62); CyberSecEval prompt-injection recall 33.1% at 0% benign false-positive rate over 119 controls.
+| Suite | Result (engine unchanged in 2.3.0; figures recorded at 2.2.0) |
+| --- | --- |
+| OWASP BenchmarkPython | P89.3 · R68.1 · FPR 4.8% · Youden J 63.4 · off-cat 62 |
+| CyberSecEval prompt injection | 33.1% recall @ 0% FPR over 119 controls |
+| BenchProctor 2026.12.01 (scoped, 7 targets) | J 10.7–34.0 · naming precision 1.0 |
+| Paired AI ground-truth corpus (56 cases) | P100 · R100 · FPR 0% |
 
-Scoped BenchProctor (7 targets, naming precision 1.0) and a 56-case paired AI ground-truth corpus (precision/recall 100%) guard the LLM surface. See the [2.3.0 release notes](docs/RELEASE-2.3.0.md#measured-impact) for the full record.
+See the [2.3.0 release notes](docs/RELEASE-2.3.0.md#measured-impact) for the full record.
 
 ## Scope & Trust Model
 
@@ -106,9 +111,9 @@ jobs:
           comment: 'true'
 ```
 
-The Action runs the code selected by its Git ref, independently of the npm latest version. On pull requests, `net-new` compares base and head scans: existing findings are excluded from the introduced-finding gate, but `always-fail-on` and scan failures still fail the job; on other events the regular gate applies.
-
-SARIF and PR comments need their respective write permissions, which repository settings and fork PR restrictions can limit — disable either integration if unavailable. Pin a release tag or commit for reproducibility; floating `v2` tracks the maintained 2.x line (`v1` stays pinned at 1.6.0). See [CI integration](docs/USAGE.md#cicd-integration).
+- The Action runs the code selected by its Git ref, independently of the npm latest version.
+- On pull requests, `net-new` excludes existing findings from the introduced-finding gate; `always-fail-on` and scan failures still fail the job. Other events use the regular gate.
+- SARIF and PR comments need their respective write permissions (repository/fork settings can limit them). Pin a release tag or commit; floating `v2` tracks the 2.x line (`v1` stays pinned at 1.6.0). See [CI integration](docs/USAGE.md#cicd-integration).
 
 ## Portable rules
 

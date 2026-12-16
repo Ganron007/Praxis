@@ -80,4 +80,15 @@ export function initDelegation() {
     const fn = handlers.get(el.dataset.input);
     if (fn) fn(el.dataset, el, ev);
   });
+  // Enter-to-submit for modal inputs: `data-submit="action"` dispatches the
+  // named action handler (keeps zero inline handlers and the form-action
+  // 'none' CSP — no <form> submit / navigation involved).
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Enter') return;
+    const el = ev.target.closest('[data-submit]');
+    if (!el) return;
+    ev.preventDefault();
+    const fn = handlers.get(el.dataset.submit);
+    if (fn) fn(el.dataset, el, ev);
+  });
 }

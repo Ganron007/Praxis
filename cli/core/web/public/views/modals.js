@@ -14,7 +14,18 @@ function modalRoot() {
   return document.getElementById('modal-root');
 }
 
+// Every dismiss path (Cancel, Esc, backdrop click, opening another modal)
+// must settle a pending Remote-Auth promise so `api()` never hangs waiting
+// for a token modal that was closed.
+let pendingTokenResolve = null;
+function settlePendingToken(token = null) {
+  const resolve = pendingTokenResolve;
+  pendingTokenResolve = null;
+  if (resolve) resolve(token);
+}
+
 export function closeAllModals() {
+  settlePendingToken(null);
   const root = modalRoot();
   if (root) root.innerHTML = '';
 }
@@ -38,9 +49,9 @@ export function showNewScanModal(onSubmit) {
     <p class="muted small mb-3">Register a local directory or remote Git URL, then scan it. Target repositories remain strictly read-only.</p>
     <div class="stack">
       <label class="flabel" for="ns-path">Local directory or Git URL</label>
-      <input class="field" id="ns-path" type="text" placeholder="C:\\Projects\\MyApp or https://github.com/org/repo.git">
+      <input class="field" id="ns-path" type="text" data-submit="new-scan-submit" placeholder="C:\\Projects\\MyApp or https://github.com/org/repo.git">
       <label class="flabel" for="ns-outdir">Report output dir (optional)</label>
-      <input class="field" id="ns-outdir" type="text" placeholder="Defaults to gitignored scan-results/">
+      <input class="field" id="ns-outdir" type="text" data-submit="new-scan-submit" placeholder="Defaults to gitignored scan-results/">
       <label class="row-flex small"><input type="checkbox" id="ns-exclude-tests"> Exclude test files from scan</label>
     </div>
     <div class="modal-actions">
@@ -71,7 +82,7 @@ export function showTokenModal(resolve) {
     <p class="muted small mb-3">This remote Praxis server requires an access token (<span class="mono">--token</span>). Paste it to continue — it is kept only for this tab.</p>
     <div class="stack">
       <label class="flabel" for="token-input">Access token</label>
-      <input class="field" id="token-input" type="password" autocomplete="current-password">
+      <input class="field" id="token-input" type="password" data-submit="token-submit" autocomplete="current-password">
     </div>
     <div class="modal-actions">
       <button type="button" class="btn btn-ghost" data-action="token-cancel">Cancel</button>
@@ -82,7 +93,6 @@ export function showTokenModal(resolve) {
   if (input) input.focus();
 }
 
-let pendingTokenResolve = null;
 onAction('token-submit', () => {
   const v = document.getElementById('token-input')?.value?.trim() || null;
   const resolve = pendingTokenResolve;
@@ -91,16 +101,16 @@ onAction('token-submit', () => {
   if (resolve) resolve(v);
 });
 onAction('token-cancel', () => {
-  const resolve = pendingTokenResolve;
-  pendingTokenResolve = null;
   closeAllModals();
-  if (resolve) resolve(null);
 });
 
 /** Fix preview modal: preview from POST /fix-preview; onApprove(nonce) applies. */
 let pendingFixNonce = null;
 export function closeFixModals() {
-  // Remove EVERY preview modal, not just the first id match (final-QA).
+  // Remove EVERY preview modal, not just the first id match (final-QA), and
+  // settle any pending Remote-Auth modal (Esc / backdrop dismiss) so api()
+  // never hangs on a closed modal.
+  settlePendingToken(null);
   document.querySelectorAll('#modal-backdrop').forEach(m => m.remove());
   pendingFixNonce = null;
 }
