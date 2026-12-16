@@ -18,10 +18,16 @@ export function mountScans(root) {
     <div class="view-head"><h1 class="view-title">Scans &amp; Activity</h1><span class="view-sub">Launch, monitor, and revisit scans</span></div>
     <div class="card mb-4">
       <div class="strong mb-2">New scan</div>
-      <div class="stack">
-        <input class="field" id="scan-target-path" type="text" placeholder="Local directory or Git URL" aria-label="Target directory or Git URL">
-        <input class="field" id="scan-output-dir" type="text" placeholder="Report output dir (optional — defaults to gitignored scan-results/)" aria-label="Report output directory">
-        <label class="row-flex small"><input type="checkbox" id="scan-exclude-tests"> Exclude test files from scan</label>
+      <div class="stack scan-form">
+        <div class="form-field">
+          <label class="flabel" for="scan-target-path">Target directory or Git URL</label>
+          <input class="field" id="scan-target-path" type="text" placeholder="Local directory or Git URL" aria-label="Target directory or Git URL">
+        </div>
+        <div class="form-field">
+          <label class="flabel" for="scan-output-dir">Report output dir (optional)</label>
+          <input class="field" id="scan-output-dir" type="text" placeholder="Defaults to gitignored scan-results/" aria-label="Report output directory">
+        </div>
+        <label class="check-row small"><input type="checkbox" id="scan-exclude-tests"> Exclude test files from scan</label>
         <div><button type="button" class="btn btn-primary" data-action="launch-scan">Start scan</button></div>
       </div>
     </div>
@@ -30,7 +36,7 @@ export function mountScans(root) {
         const done = job.progress?.done || 0;
         const total = job.progress?.total || 0;
         return `<div class="card">
-          <div class="row-flex">
+          <div class="row-flex scan-job-head">
             <span class="mono muted">${esc(job.id)}</span>
             <span class="strong">${esc(job.projectName || job.projectId || '')}</span>
             ${statusPill(job)}

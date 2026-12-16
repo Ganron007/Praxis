@@ -48,7 +48,11 @@ export const AGENT_ROSTER = [
 ];
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
-const MIME = { css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8' };
+const MIME = {
+  css: 'text/css; charset=utf-8',
+  js: 'text/javascript; charset=utf-8',
+  svg: 'image/svg+xml; charset=utf-8',
+};
 
 function assetEntry(rel) {
   const file = path.resolve(PUBLIC_DIR, rel);
@@ -62,6 +66,7 @@ function assetEntry(rel) {
 
 /** Explicit allowlist: URL path → { file, mime }. Anything not listed here 404s (T6). */
 export const STATIC_ASSETS = {
+  '/assets/praxis-mark.svg': assetEntry('praxis-mark.svg'),
   '/assets/tokens.css': assetEntry('tokens.css'),
   '/assets/layout.css': assetEntry('layout.css'),
   '/assets/components.css': assetEntry('components.css'),
@@ -123,7 +128,7 @@ export function renderFrontend() {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Praxis Security Studio</title>
-<link rel="icon" href="data:,">
+<link rel="icon" type="image/svg+xml" href="/assets/praxis-mark.svg">
 <link rel="stylesheet" href="/assets/tokens.css">
 <link rel="stylesheet" href="/assets/layout.css">
 <link rel="stylesheet" href="/assets/components.css">
@@ -133,8 +138,8 @@ export function renderFrontend() {
   <div id="sidebar-backdrop" data-action="menu-close"></div>
   <aside id="sidebar">
     <div class="brand">
-      <div class="brand-mark">P</div>
-      <div>
+      <img class="brand-logo" src="/assets/praxis-mark.svg" alt="Praxis" width="34" height="42">
+      <div class="brand-text">
         <div class="brand-name">Praxis</div>
         <div class="brand-sub">Security Studio <span id="app-version" class="version-pill">v${toolVersion()}</span></div>
       </div>
@@ -153,9 +158,10 @@ export function renderFrontend() {
   <div id="main-col">
     <header id="topbar">
       <button type="button" id="btn-menu" class="icon-btn" data-action="menu-open" aria-label="Open navigation">☰</button>
+      <img class="topbar-logo" src="/assets/praxis-mark.svg" alt="" width="18" height="24">
       <label class="project-label" for="project-select">Project</label>
-      <select id="project-select" aria-label="Active project"></select>
-      <select id="scan-select" aria-label="Active scan"></select>
+      <select id="project-select" class="field topbar-select" aria-label="Active project"></select>
+      <select id="scan-select" class="field topbar-select" aria-label="Active scan"></select>
       <span id="partial-pill" class="pill pill-warn" hidden>Partial scan</span>
       <span class="topbar-spacer"></span>
       <button type="button" id="btn-signin" class="btn btn-sm btn-primary" data-action="sign-in" hidden>Sign in</button>

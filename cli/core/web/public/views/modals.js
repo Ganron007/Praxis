@@ -48,11 +48,15 @@ export function showNewScanModal(onSubmit) {
     <h2 class="drawer-title">New Scan</h2>
     <p class="muted small mb-3">Register a local directory or remote Git URL, then scan it. Target repositories remain strictly read-only.</p>
     <div class="stack">
-      <label class="flabel" for="ns-path">Local directory or Git URL</label>
-      <input class="field" id="ns-path" type="text" data-submit="new-scan-submit" placeholder="C:\\Projects\\MyApp or https://github.com/org/repo.git">
-      <label class="flabel" for="ns-outdir">Report output dir (optional)</label>
-      <input class="field" id="ns-outdir" type="text" data-submit="new-scan-submit" placeholder="Defaults to gitignored scan-results/">
-      <label class="row-flex small"><input type="checkbox" id="ns-exclude-tests"> Exclude test files from scan</label>
+      <div class="form-field">
+        <label class="flabel" for="ns-path">Local directory or Git URL</label>
+        <input class="field" id="ns-path" type="text" data-submit="new-scan-submit" placeholder="C:\\Projects\\MyApp or https://github.com/org/repo.git">
+      </div>
+      <div class="form-field">
+        <label class="flabel" for="ns-outdir">Report output dir (optional)</label>
+        <input class="field" id="ns-outdir" type="text" data-submit="new-scan-submit" placeholder="Defaults to gitignored scan-results/">
+      </div>
+      <label class="check-row small"><input type="checkbox" id="ns-exclude-tests"> Exclude test files from scan</label>
     </div>
     <div class="modal-actions">
       <button type="button" class="btn btn-ghost" data-action="modal-close">Cancel</button>
@@ -78,11 +82,19 @@ onAction('new-scan-submit', () => {
 /** Remote token modal: resolve(token|null) — wired through api.js 401 handler. */
 export function showTokenModal(resolve) {
   const wrap = openModal(`
-    <h2 class="drawer-title">Remote Auth Required</h2>
+    <div class="modal-head">
+      <img class="modal-brand-mark" src="/assets/praxis-mark.svg" alt="Praxis" width="28" height="36">
+      <div>
+        <div class="modal-eyebrow">Praxis Security Studio</div>
+        <h2 class="drawer-title">Remote Auth Required</h2>
+      </div>
+    </div>
     <p class="muted small mb-3">This remote Praxis server requires an access token (<span class="mono">--token</span>). Paste it to continue — it is kept only for this tab.</p>
     <div class="stack">
-      <label class="flabel" for="token-input">Access token</label>
-      <input class="field" id="token-input" type="password" data-submit="token-submit" autocomplete="current-password">
+      <div class="form-field">
+        <label class="flabel" for="token-input">Access token</label>
+        <input class="field" id="token-input" type="password" data-submit="token-submit" autocomplete="current-password">
+      </div>
     </div>
     <div class="modal-actions">
       <button type="button" class="btn btn-ghost" data-action="token-cancel">Cancel</button>
@@ -127,7 +139,11 @@ export function showFixPreview(preview, projectId, projectRootLabel, onApplied) 
   }).join('');
   const wrap = openModal(`
     <h2 class="drawer-title">Preview fix — ${esc(preview.file)}:${esc(preview.line)} (${esc(preview.rule)})</h2>
-    <p class="muted small mb-3">${esc(preview.summary || '')} · risk: ${esc(preview.risk || 'unknown')} · preview expires ${esc(preview.expiresAt || '')}</p>
+    <p class="muted small mb-2">${esc(preview.summary || '')}</p>
+    <div class="row-flex small muted mb-3 modal-meta">
+      <span>Risk: <strong class="strong">${esc(preview.risk || 'unknown')}</strong></span>
+      <span>Preview expires <span class="mono nowrap">${esc(preview.expiresAt || '')}</span></span>
+    </div>
     ${filesHtml}
     <div class="modal-actions">
       <button type="button" class="btn btn-ghost" data-action="fix-cancel">Cancel</button>

@@ -44,7 +44,7 @@ execution by design if done carelessly. Threats, ranked:
 | T3 | **Finding data leaks other projects** | Findings contain file paths and source excerpts. A multi-project UI that serves them to any caller leaks the whole workspace. | Every API call is scoped to a registered project id. No endpoint enumerates arbitrary paths. Loopback-only by default. |
 | T4 | **Remote binding without auth** | `0.0.0.0` with no auth exposes everything above to the network. | **Loopback-only by default.** A non-loopback bind requires an explicit `--allow-remote` flag **and** refuses to start unless a token is provided; the token is required in a header. |
 | T5 | **CSRF / DNS rebinding from a browser** | A malicious page can POST to `127.0.0.1:PORT` while the victim has the UI open. | Mutating endpoints require `X-Praxis-Client: praxis-web` plus same-origin `Origin` verification, and `GET` loopback requests validate strict `Host`/port headers against DNS rebinding. |
-| T6 | **Path traversal in served assets** | Serving the frontend from disk invites `../../`. | Since v2.3.0 (`UI-01`): the shell HTML is generated in memory and `/assets/*` is served **only** from an explicit in-memory allowlist (`STATIC_ASSETS`, pre-validated at startup to resolve inside `cli/core/web/public/` with a fixed MIME per entry). The request path is never joined to a filesystem path — unknown, encoded-traversal, and direct-source paths all return `404`. The page CSP is `default-src 'none'; script-src 'self'; style-src 'self'` (no `unsafe-inline` anywhere), so a traversal that reached an asset could not execute inline script either. (v1 generated the whole frontend in memory and served nothing from disk.) |
+| T6 | **Path traversal in served assets** | Serving the frontend from disk invites `../../`. | Since v2.3.0 (`UI-01`): the shell HTML is generated in memory and `/assets/*` is served **only** from an explicit in-memory allowlist (`STATIC_ASSETS`, pre-validated at startup to resolve inside `cli/core/web/public/` with a fixed MIME per entry — including the official `/assets/praxis-mark.svg` as `image/svg+xml; charset=utf-8`). The request path is never joined to a filesystem path — unknown, encoded-traversal, and direct-source paths all return `404`. The page CSP is `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:` (no `unsafe-inline` anywhere), so a traversal that reached an asset could not execute inline script either. (v1 generated the whole frontend in memory and served nothing from disk.) |
 | T7 | **Resource exhaustion** | 28 agents × many projects; a scan queue can be flooded. | Bounded concurrency, queue cap, max project count, per-request body limit, and in-memory per-IP rate limiting (180 req/min). |
 | T8 | **Scan data egress** | `--deep` sends code to an LLM provider. | The UI does **not** enable `--deep`; LLM-backed analysis stays a CLI opt-in so egress is always an explicit human decision. |
 
@@ -96,7 +96,8 @@ cli/core/web/
   ui.js                      slim shell renderer + AGENT_ROSTER + STATIC_ASSETS allowlist (v2.3.0)
   portfolio.js               cross-project aggregates for the Portfolio heatmap
   public/                    zero-build frontend (served only via the STATIC_ASSETS allowlist)
-    tokens.css               design tokens (colour/spacing/type)
+    praxis-mark.svg          official Praxis shield mark (favicon, sidebar/topbar, Remote Auth, empty states)
+    tokens.css               design tokens (colour/spacing/type, color-scheme dark + accent-color)
     layout.css               app shell, sidebar/topbar, drawer, modals, responsive rules
     components.css           cards, pills/badges (severity + evidence tier), tables, heatmap, diff, toasts
     api.js                   API client (anti-CSRF header, tab-scoped token, 401 modal retry, polling)
@@ -112,6 +113,12 @@ cli/core/web/
     views/scans.js           launch form, live job progress, queued-job cancel
     views/modals.js          New Scan, Remote Auth, and Fix Preview (diff) modals
 ```
+
+The shell links the official SVG mark as its favicon and sidebar lockup through
+`/assets/praxis-mark.svg` (an allowlisted `STATIC_ASSETS` entry); the static HTML
+report header embeds the same shield/loop/sparkle geometry inline so reports stay
+fully self-contained offline. Native controls pick up the dark palette through
+`color-scheme: dark` and `.field.topbar-select`.
 
 Project registry and UI state are stored under `~/.praxis/web` (overridable via `PRAXIS_WEB_HOME`), and scan outputs/histories are written externally via `resolveScanDirs()` (`scan-results/<slug>/`, `PRAXIS_RESULTS_DIR`, or per-project `outputDir`), never inside local target repositories.
 

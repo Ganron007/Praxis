@@ -3,7 +3,7 @@
  * severity + evidence-tier breakdown, top-5 risks, freshness. No full
  * findings table, standards matrix, ABOM, or roster here.
  */
-import { esc, sevClass, tierClass } from '../dom.js';
+import { esc, truncPath, sevClass, tierClass } from '../dom.js';
 import { state, tierCountsOf } from '../state.js';
 
 function sevCount(findings, sev) {
@@ -30,6 +30,7 @@ export function mountOverview(root, _ctx) {
     root.innerHTML = `
       <div class="view-head"><h1 class="view-title">Overview</h1></div>
       <div class="empty">
+        <img class="empty-logo" src="/assets/praxis-mark.svg" alt="Praxis" width="44" height="57">
         <h3>No scan selected</h3>
         <p>Register a project and run your first scan to see posture here.</p>
         <button type="button" class="btn btn-primary" data-action="open-new-scan">New Scan</button>
@@ -72,17 +73,23 @@ export function mountOverview(root, _ctx) {
       </div>
     </div>
     <div class="card mt-3">
-      <div class="row-flex"><span class="strong">Top 5 Priority Risks</span><span class="topbar-spacer"></span>
-        <button type="button" class="btn btn-sm btn-ghost" data-action="goto-findings">View all findings</button>
-        <button type="button" class="btn btn-sm btn-ghost" data-action="goto-standards">Standards matrix</button>
+      <div class="risk-head">
+        <span class="strong">Top 5 Priority Risks</span>
+        <div class="risk-actions">
+          <button type="button" class="btn btn-sm btn-ghost" data-action="goto-findings">View all findings</button>
+          <button type="button" class="btn btn-sm btn-ghost" data-action="goto-standards">Standards matrix</button>
+        </div>
       </div>
-      ${topRisks.length ? topRisks.map(f => `
-        <div class="row-flex risk-row">
+      ${topRisks.length ? topRisks.map(f => {
+        const loc = `${f.file || ''}:${f.line || ''}`;
+        return `
+        <div class="risk-row">
           <span class="pill sev-${sevClass(f.severity)}">${sevClass(f.severity).toUpperCase()}</span>
           <span class="pill tier-${tierClass(f.evidenceTier)}">${tierClass(f.evidenceTier).toUpperCase()}</span>
-          <button type="button" class="btn btn-sm btn-ghost" data-action="open-finding" data-idx="${findings.indexOf(f)}">${esc(f.title || f.rule)}</button>
-          <span class="mono muted">${esc(f.file || '')}:${esc(f.line || '')}</span>
-        </div>`).join('') : '<p class="muted mt-2">No critical or high findings in this scan.</p>'}
+          <button type="button" class="risk-title" data-action="open-finding" data-idx="${findings.indexOf(f)}">${esc(f.title || f.rule)}</button>
+          <span class="mono muted risk-loc" title="${esc(loc)}">${esc(truncPath(loc))}</span>
+        </div>`;
+      }).join('') : '<p class="muted mt-2">No critical or high findings in this scan.</p>'}
       <p class="small muted mt-3">Scan status: ${partial ? 'PARTIAL — some agents failed; treat results as incomplete' : 'complete'}${job?.finishedAt ? ` · finished ${esc(job.finishedAt)}` : ''}</p>
     </div>`;
   barSegments(root.querySelector('#ov-sev-bar'), [

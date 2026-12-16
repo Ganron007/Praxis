@@ -685,6 +685,25 @@ describe('HTMLReporter — file output', () => {
     }
   });
 
+  it('renders the official Praxis shield inline in the report header (self-contained)', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-html-brand-'));
+    try {
+      const out = path.join(tmp, 'report.html');
+      const reporter = new HTMLReporter();
+      reporter.generateToFile(SCORE_RESULT, FINDINGS, {}, '/proj', out, AGENT_RESULTS);
+      const html = fs.readFileSync(out, 'utf8');
+      assert.ok(html.includes('class="brand-link"'), 'report header must carry the branded link');
+      assert.ok(html.includes('<svg class="brand-shield"'), 'report header must render the shield mark inline');
+      assert.ok(html.includes('M55 0 L110 18 V62 C110 100 86 128 55 145 C24 128 0 100 0 62 V18 Z'), 'report shield must use exact official shield path');
+      assert.ok(html.includes('M55 35 A35 35 0 1 1 20 70 H32 A23 23 0 1 0 55 47 V60 L75 41 L55 22 V35 Z'), 'report shield must use exact remediation loop path');
+      assert.ok(html.includes('M55 52 Q55 70 73 70 Q55 70 55 88 Q55 70 37 70 Q55 70 55 52 Z'), 'report shield must use exact AI sparkle path');
+      assert.ok(html.includes('#c084fc') && html.includes('#7c3aed') && html.includes('#4c1d95'), 'report shield must carry the official purple gradient');
+      assert.equal(html.includes('/assets/praxis-mark.svg'), false, 'offline report must not reference the web-only asset URL');
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it('generateReportSuite writes one page per tab', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-suite-'));
     try {

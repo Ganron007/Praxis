@@ -28,16 +28,16 @@ export function mountInventory(root) {
     const counts = new Map();
     for (const f of report?.findings || []) counts.set(f.source || 'Unknown', (counts.get(f.source || 'Unknown') || 0) + 1);
     body = `
-      <div class="card card-flush"><table class="tbl">
-        <thead><tr><th>Agent</th><th>Category</th><th>Status</th><th class="num">Findings</th></tr></thead>
+      <div class="card card-flush"><table class="tbl roster-tbl">
+        <thead><tr><th class="col-agent">Agent</th><th class="col-category">Category</th><th class="col-status">Status</th><th class="num col-findings">Findings</th></tr></thead>
         <tbody>
         ${(state.bootstrap.agents || []).map(a => {
           const st = agentStatus(report, a);
           return `<tr>
-            <td><span class="strong">${esc(a.name)}</span><div class="small muted">${esc(a.desc || '')}</div></td>
-            <td><span class="pill">${esc(a.category || '')}</span></td>
-            <td><span class="pill ${st.cls}" ${st.detail ? `title="${esc(st.detail)}"` : ''}>${st.label}</span></td>
-            <td class="num">${counts.get(a.name) || 0}</td>
+            <td class="roster-agent"><span class="strong">${esc(a.name)}</span><div class="small muted">${esc(a.desc || '')}</div></td>
+            <td class="roster-cat"><span class="pill">${esc(a.category || '')}</span></td>
+            <td class="roster-status"><span class="pill ${st.cls}" ${st.detail ? `title="${esc(st.detail)}"` : ''}>${st.label}</span></td>
+            <td class="num roster-count">${counts.get(a.name) || 0}</td>
           </tr>`;
         }).join('')}
         </tbody></table></div>
@@ -53,7 +53,7 @@ export function mountInventory(root) {
     push('AI endpoints', recon.aiEndpoints);
     push('Files discovered', recon.files?.length ?? recon.fileCount);
     body = rows.length ? `
-      <div class="card card-flush"><table class="tbl"><tbody>
+      <div class="card card-flush"><table class="tbl kv-tbl"><tbody>
       ${rows.map(([k, v]) => `<tr><td class="muted kv-key">${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}
       </tbody></table></div>` : `
       <div class="empty"><h3>No inventory data</h3><p>ABOM rows are generated only from detected recon evidence — nothing is fabricated. Run a scan to populate this view.</p></div>`;

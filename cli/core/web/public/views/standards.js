@@ -63,27 +63,32 @@ export function renderControlsInto(container) {
   });
   container.innerHTML = visible.length ? visible.map(c => `
         <div class="card">
-          <div class="row-flex">
-            <span class="mono strong">${esc(c.id)}</span>
-            <span>${esc(c.title || '')}</span>
-            <span class="topbar-spacer"></span>
-            ${badgeFor(c._status, c._evidence.length)}
-            ${c._status === 'not_statically_assessable' && c.reason ? `<span class="small muted" title="${esc(c.reason)}">ⓘ reason</span>` : ''}
+          <div class="control-head">
+            <span class="mono strong control-id">${esc(c.id)}</span>
+            <span class="control-title">${esc(c.title || '')}</span>
+            <span class="control-badges">
+              ${badgeFor(c._status, c._evidence.length)}
+              ${c._status === 'not_statically_assessable' && c.reason ? `<span class="small muted" title="${esc(c.reason)}">ⓘ reason</span>` : ''}
+            </span>
           </div>
           ${c.description ? `<div class="small muted mt-2">${esc(c.description)}</div>` : ''}
           ${c._evidence.length ? `
             <details class="control-evidence">
               <summary>Evidence (${c._evidence.length})</summary>
               ${[...new Set(c._evidence.map(x => x.source || 'Unknown'))].map(src => `
-                <div class="small muted strong mt-2">SOURCE: ${esc(src.toUpperCase())}</div>
-                ${c._evidence.filter(x => (x.source || 'Unknown') === src).map(x => `
-                  <div class="row-flex mt-2">
+                <div class="evidence-group">
+                  <div class="small muted strong">SOURCE: ${esc(src.toUpperCase())}</div>
+                  ${c._evidence.filter(x => (x.source || 'Unknown') === src).map(x => {
+                    const loc = `${x.file || ''}:${x.line || ''}`;
+                    return `
+                  <div class="evidence-row">
                     <span class="pill sev-${sevClass(x.severity)}">${sevClass(x.severity).toUpperCase()}</span>
-                    <span>${esc(x.title || x.rule || '')}</span>
-                    <span class="mono muted">${esc(x.file || '')}:${esc(x.line || '')}</span>
-                    <span class="topbar-spacer"></span>
-                    <button type="button" class="btn btn-sm btn-ghost" data-action="std-view-findings" data-control="${esc(c.id)}" data-source="${esc(src)}">View in Findings</button>
-                  </div>`).join('')}`).join('')}
+                    <span class="evidence-title">${esc(x.title || x.rule || '')}</span>
+                    <span class="mono muted evidence-path" title="${esc(loc)}">${esc(loc)}</span>
+                    <button type="button" class="btn btn-sm btn-ghost evidence-action" data-action="std-view-findings" data-control="${esc(c.id)}" data-source="${esc(src)}">View in Findings</button>
+                  </div>`;
+                  }).join('')}
+                </div>`).join('')}
             </details>` : ''}
         </div>`).join('') : '<div class="empty"><h3>No controls match</h3><p>Adjust the filters above.</p></div>';
 }
@@ -109,9 +114,9 @@ export function mountStandards(root, _ctx) {
       <h1 class="view-title">Standards</h1>
       <span class="view-sub">3-state coverage — “No findings mapped” is not a pass. Tags are control references, not compliance certification.</span>
     </div>
-    ${!report ? '<div class="empty mb-4"><h3>No scan selected</h3><p>Run a scan first — standards mapping is computed per scan.</p></div>' : ''}
-    <div class="row-flex mb-3" role="tablist" aria-label="Standards">
-      ${catalog.map(s => `<button type="button" role="tab" class="chip ${s.name === std.name ? 'active' : ''}" data-action="std-select" data-std="${esc(s.name)}">${esc(s.title || s.name)}</button>`).join('')}
+    ${!report ? '<div class="empty mb-4"><img class="empty-logo" src="/assets/praxis-mark.svg" alt="Praxis" width="44" height="57"><h3>No scan selected</h3><p>Run a scan first — standards mapping is computed per scan.</p></div>' : ''}
+    <div class="std-tabs" role="tablist" aria-label="Standards">
+      ${catalog.map(s => `<button type="button" role="tab" aria-selected="${s.name === std.name ? 'true' : 'false'}" class="chip ${s.name === std.name ? 'active' : ''}" data-action="std-select" data-std="${esc(s.name)}">${esc(s.title || s.name)}</button>`).join('')}
     </div>
     <div class="kpi-row">
       <div class="kpi-card"><div class="kpi-value">${flagged}</div><div class="kpi-label">Flagged</div></div>
@@ -119,7 +124,7 @@ export function mountStandards(root, _ctx) {
       <div class="kpi-card"><div class="kpi-value">${na}</div><div class="kpi-label">Not Statically Assessable</div></div>
       <div class="kpi-card"><div class="kpi-value">${controls.length}</div><div class="kpi-label">Total Controls</div></div>
     </div>
-    <div class="filter-bar mb-4">
+    <div class="filter-bar">
       <select class="field" data-change="std-status" aria-label="Status filter">
         <option value="all" ${f.status === 'all' ? 'selected' : ''}>All statuses</option>
         <option value="flagged" ${f.status === 'flagged' ? 'selected' : ''}>Flagged</option>

@@ -565,9 +565,10 @@ describe('web — HTTP guards and read-only guarantee', () => {
       assert.ok(!/sev-\$\{esc\(/.test(text), `${urlPath} must not interpolate raw severity into class`);
       assert.ok(!/tier-\$\{esc\(/.test(text), `${urlPath} must not interpolate raw tier into class`);
     }
-    // Inline empty favicon stops the default /favicon.ico 404 on every load.
+    // Official SVG favicon stops the default /favicon.ico 404 without a
+    // placeholder square; brand restoration pinned in its own test below.
     const { renderFrontend } = await import('../core/web/ui.js');
-    assert.ok(renderFrontend().includes('<link rel="icon" href="data:,">'), 'shell must carry the empty favicon link');
+    assert.ok(renderFrontend().includes('<link rel="icon" type="image/svg+xml" href="/assets/praxis-mark.svg">'), 'shell must carry the official SVG favicon link');
     // Esc/backdrop dismissal (Live-E2E gate): drawer has a backdrop element,
     // modals close only on backdrop self-clicks, and Esc is layered
     // modal → drawer → menu in app.js.
@@ -600,6 +601,66 @@ describe('web — HTTP guards and read-only guarantee', () => {
     const jobsSrc = fs.readFileSync(new URL('../core/web/jobs.js', import.meta.url), 'utf8');
     assert.ok(jobsSrc.includes('tierCounts: scoreResult?.tierCounts'), 'job payload must carry tierCounts');
     assert.ok(jobsSrc.includes('agentResults: agentResults || []'), 'job payload must carry agentResults');
+  });
+
+  it('restores the official Praxis logo mark, dark topbar controls, and defines every static UI class', async () => {
+    const { renderFrontend, STATIC_ASSETS } = await import('../core/web/ui.js');
+    const { fileURLToPath } = await import('node:url');
+
+    // Official logo geometry: exact shield, remediation loop, sparkle, and
+    // purpleGrad stops derived from assets/praxis-logo.svg.
+    const markEntry = STATIC_ASSETS['/assets/praxis-mark.svg'];
+    assert.ok(markEntry, 'praxis-mark.svg must be registered in STATIC_ASSETS');
+    assert.equal(markEntry.mime, 'image/svg+xml; charset=utf-8');
+    const svg = fs.readFileSync(markEntry.file, 'utf8');
+    assert.match(svg, /<svg\b[^>]*viewBox="0 0 116 150"/, 'mark must use the 116x150 mark viewBox');
+    assert.ok(svg.includes('M55 0 L110 18 V62 C110 100 86 128 55 145 C24 128 0 100 0 62 V18 Z'), 'mark must carry the exact official shield path');
+    assert.ok(svg.includes('M55 35 A35 35 0 1 1 20 70 H32 A23 23 0 1 0 55 47 V60 L75 41 L55 22 V35 Z'), 'mark must carry the exact remediation loop arrow');
+    assert.ok(svg.includes('M55 52 Q55 70 73 70 Q55 70 55 88 Q55 70 37 70 Q55 70 55 52 Z'), 'mark must carry the exact 4-point AI sparkle');
+    assert.ok(svg.includes('#c084fc') && svg.includes('#7c3aed') && svg.includes('#4c1d95'), 'mark must carry the official purpleGrad stops');
+    assert.match(svg, /<svg\b[^>]*xmlns="http:\/\/www\.w3\.org\/2000\/svg"/, 'served SVG must be standalone');
+
+    const markRes = await call('GET', '/assets/praxis-mark.svg');
+    assert.equal(markRes.status, 200, 'allowlisted logo asset must be served');
+    assert.match(markRes.headers.get('content-type') || '', /^image\/svg\+xml/, 'logo must use the SVG MIME type');
+    assert.equal(markRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.ok((await markRes.text()).includes('M55 35 A35 35'), 'served logo must carry the official remediation loop');
+
+    const html = renderFrontend();
+    assert.ok(html.includes('<link rel="icon" type="image/svg+xml" href="/assets/praxis-mark.svg">'), 'favicon must link the official SVG mark');
+    assert.ok(html.includes('<img class="brand-logo" src="/assets/praxis-mark.svg" alt="Praxis" width="34" height="42">'), 'sidebar brand must render the official mark image');
+    assert.equal(html.includes('<div class="brand-mark">P</div>'), false, 'placeholder P brand mark must be replaced');
+    assert.equal(html.includes('href="data:,"'), false, 'empty data favicon must be replaced');
+    assert.match(html, /<select id="project-select" class="field topbar-select"/, 'project select must share the dark field style');
+    assert.match(html, /<select id="scan-select" class="field topbar-select"/, 'scan select must share the dark field style');
+
+    // Every static class token in the shell and view modules must resolve in
+    // one of the three CSS bundles (dynamic `${...}` fragments are skipped).
+    const css = ['/assets/tokens.css', '/assets/layout.css', '/assets/components.css']
+      .map(p => fs.readFileSync(STATIC_ASSETS[p].file, 'utf8')).join('\n');
+    const defined = new Set([...css.matchAll(/\.([A-Za-z_][A-Za-z0-9_-]*)/g)].map(m => m[1]));
+    const viewFiles = Object.entries(STATIC_ASSETS)
+      .filter(([urlPath]) => urlPath.startsWith('/assets/views/') && urlPath.endsWith('.js'))
+      .map(([, entry]) => entry.file);
+    const sources = [fileURLToPath(new URL('../core/web/ui.js', import.meta.url)), ...viewFiles];
+    const missing = {};
+    for (const file of sources) {
+      const src = fs.readFileSync(file, 'utf8');
+      const values = [];
+      for (const m of src.matchAll(/\bclass="([^"]*)"/g)) values.push(m[1]);
+      for (const m of src.matchAll(/\bclassName\s*=\s*(?:'([^']*)'|"([^"]*)"|`([^`]*)`)/g)) values.push(m[1] ?? m[2] ?? m[3]);
+      for (const m of src.matchAll(/classList\.(?:add|remove|toggle)\(([^)]*)\)/g)) {
+        for (const q of m[1].matchAll(/["']([^"']+)["']/g)) values.push(q[1]);
+      }
+      for (const val of values) {
+        const stripped = val.replace(/\$\{(?:[^{}]|\{[^{}]*\})*\}/g, ' ');
+        for (const token of stripped.split(/\s+/)) {
+          if (!token || token.endsWith('-') || token.includes('${') || token.includes('}')) continue;
+          if (!defined.has(token)) (missing[path.basename(file)] ||= []).push(token);
+        }
+      }
+    }
+    assert.deepEqual(missing, {}, `static UI classes missing from CSS bundle: ${JSON.stringify(missing)}`);
   });
 
   it('pins v2.3.0 browser-verified UX fixes (drill-down, standards search focus, modal Enter/dismiss, portfolio Scan)', async () => {

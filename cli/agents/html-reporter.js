@@ -109,6 +109,8 @@ export class HTMLReporter {
       .app-header{background:#0d1527;border-bottom:1px solid #1e293b;position:sticky;top:0;z-index:50;padding:0.75rem 2rem}
       .header-inner{max-width:1440px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:1.5rem}
       .brand-group{display:flex;align-items:center;gap:1rem}
+      .brand-link{display:flex;align-items:center;gap:0.65rem;text-decoration:none}
+      .brand-shield{width:28px;height:36px;flex:0 0 auto;display:block}
       .brand-title{font-size:1.35rem;font-weight:900;letter-spacing:1px;color:#f8fafc}
       .brand-title span{color:#c084fc}
       .brand-badge{background:#1e1b4b;color:#c084fc;border:1px solid #4338ca;padding:2px 8px;border-radius:6px;font-size:0.72rem;font-weight:700}
@@ -201,7 +203,7 @@ export class HTMLReporter {
       <header class="app-header">
         <div class="header-inner">
           <div class="brand-group">
-            <a href="${getHref('overview')}"${isMultiPage ? '' : ' data-tab="overview"'} style="text-decoration:none"><div class="brand-title">PRAXIS <span>CORE</span></div></a>
+            <a class="brand-link" href="${getHref('overview')}"${isMultiPage ? '' : ' data-tab="overview"'}><svg class="brand-shield" viewBox="0 0 116 150" width="28" height="36" role="img" aria-label="Praxis shield"><defs><linearGradient id="praxisShieldGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#c084fc"/><stop offset="55%" stop-color="#7c3aed"/><stop offset="100%" stop-color="#4c1d95"/></linearGradient></defs><g transform="translate(3,2.5)"><path d="M55 0 L110 18 V62 C110 100 86 128 55 145 C24 128 0 100 0 62 V18 Z" fill="url(#praxisShieldGrad)" stroke="#3b0764" stroke-width="2"/><path d="M55 35 A35 35 0 1 1 20 70 H32 A23 23 0 1 0 55 47 V60 L75 41 L55 22 V35 Z" fill="#ffffff" opacity="0.95"/><path d="M55 52 Q55 70 73 70 Q55 70 55 88 Q55 70 37 70 Q55 70 55 52 Z" fill="#ffffff" opacity="0.95"/></g></svg><div class="brand-title">PRAXIS <span>CORE</span></div></a>
             <span class="brand-badge">v${PKG_VERSION}</span>
           </div>
           <nav class="nav-tabs">

@@ -56,18 +56,27 @@ function renderListInto(container) {
   container.innerHTML = [...groups.entries()].map(([src, items]) => `
     <div class="small muted strong mt-3 mb-2">SOURCE: ${esc(src.toUpperCase())} (${items.length})</div>
     <div class="card card-flush">
-      <table class="tbl"><tbody>
+      <table class="tbl findings-tbl">
+        <thead><tr>
+          <th class="col-sev">Severity</th>
+          <th class="col-tier">Tier</th>
+          <th class="col-rule">Rule &amp; Title</th>
+          <th class="col-loc">Location</th>
+          <th class="col-source">Source</th>
+        </tr></thead>
+        <tbody>
       ${items.map(f => {
         const idx = findings.indexOf(f);
-        return `<tr data-action="open-finding" data-idx="${idx}" title="${esc(f.file || '')}:${esc(f.line || '')}">
-          <td>${sevPill(f.severity)}</td>
-          <td>${tierPill(f.evidenceTier)}${f.aiAdvisory === 'likely_false_positive' ? ' <span class="pill badge-fp">ADVISORY FP</span>' : ''}</td>
-          <td><span class="mono">${esc(f.rule || '')}</span><div class="small">${esc(f.title || '')}</div></td>
-          <td class="mono loc-cell" title="${esc(f.file || '')}:${esc(f.line || '')}">${esc(truncPath(`${f.file || ''}:${f.line || ''}`))}</td>
-          <td><span class="pill">${esc(f.source || 'Unknown')}</span></td>
+        const loc = `${f.file || ''}:${f.line || ''}`;
+        return `<tr data-action="open-finding" data-idx="${idx}" title="${esc(loc)}">
+          <td class="col-sev">${sevPill(f.severity)}</td>
+          <td class="col-tier">${tierPill(f.evidenceTier)}${f.aiAdvisory === 'likely_false_positive' ? ' <span class="pill badge-fp">ADVISORY FP</span>' : ''}</td>
+          <td class="col-rule"><span class="mono rule-name">${esc(f.rule || '')}</span><span class="rule-title">${esc(f.title || '')}</span></td>
+          <td class="col-loc mono loc-cell" title="${esc(loc)}">${esc(truncPath(loc))}</td>
+          <td class="col-source"><span class="pill">${esc(f.source || 'Unknown')}</span></td>
         </tr>`;
       }).join('')}
-      </tbody></table>
+        </tbody></table>
     </div>`).join('');
 }
 
@@ -107,7 +116,7 @@ function openDrawer(idx) {
       <div><span class="flabel">Description</span><div>${esc(f.description || '')}</div></div>
       ${f.fix ? `<div><span class="flabel">Remediation</span><div>${esc(typeof f.fix === 'string' ? f.fix : f.fix.description || JSON.stringify(f.fix))}</div></div>` : ''}
       <div><span class="flabel">Standards</span><div class="mt-2">${standards}</div></div>
-      <div class="row-flex mt-3">
+      <div class="drawer-actions">
         <button type="button" class="btn btn-sm" data-action="copy-path" data-file="${esc(f.file || '')}">Copy path</button>
         ${state.config?.enableFix ? `<button type="button" class="btn btn-sm btn-primary" data-action="fix-preview" data-file="${esc(f.file || '')}" data-line="${esc(f.line || '')}" data-rule="${esc(f.rule || '')}">Preview fix…</button>` : ''}
       </div>
@@ -180,7 +189,7 @@ export async function mountFindings(root, ctx) {
   const report = state.selectedReport;
   if (!report) {
     root.innerHTML = `<div class="view-head"><h1 class="view-title">Findings</h1></div>
-      <div class="empty"><h3>No scan selected</h3><p>Run a scan first — findings are computed per scan.</p>
+      <div class="empty"><img class="empty-logo" src="/assets/praxis-mark.svg" alt="Praxis" width="44" height="57"><h3>No scan selected</h3><p>Run a scan first — findings are computed per scan.</p>
       <button type="button" class="btn btn-primary" data-action="open-new-scan">New Scan</button></div>`;
     return;
   }

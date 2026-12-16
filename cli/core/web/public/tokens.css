@@ -1,5 +1,9 @@
 /* Praxis Web UI design tokens (UI-01) — single source for colour/spacing/type. */
 :root {
+  /* Match native controls (select popups, scrollbars, checkboxes, search clear) to the dark UI */
+  color-scheme: dark;
+  accent-color: #8b5cf6;
+
   /* Neutral surface elevation hierarchy (calm, low-chroma) */
   --bg-canvas: #080a12;
   --bg-sidebar: #0a0d1a;
