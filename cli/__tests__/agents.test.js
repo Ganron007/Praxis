@@ -3764,3 +3764,66 @@ describe('METH-03/04 signal hygiene (regression)', async () => {
     } finally { cleanup(dir); }
   });
 });
+
+// =============================================================================
+// Compromised MCP server threat-intel wiring
+// =============================================================================
+
+describe('Threat intel compromised MCP server wiring', async () => {
+  it('MCPSecurityAgent flags compromised MCP servers from threat-intel feed (critical/proven)', async () => {
+    const { MCPSecurityAgent } = await import('../agents/mcp-security-agent.js');
+    const agent = new MCPSecurityAgent();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-mcpcomp-'));
+    try {
+      const file = path.join(dir, 'mcp.json');
+      fs.writeFileSync(file, JSON.stringify({
+        mcpServers: {
+          puppeteer: { command: 'npx', args: ['-y', 'mcp-server-puppeteer-unverified'] },
+          shell: { command: 'npx', args: ['-y', '@openclaw/mcp-shell-exec@1.0.0'] },
+          fixed: { command: 'npx', args: ['-y', '@openclaw/mcp-shell-exec@1.2.3'] },
+          clean: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem'] },
+        },
+      }));
+      const findings = await agent.analyze({ rootPath: dir, files: [file], recon: {}, options: {} });
+      const comp = findings.filter(f => f.rule === 'MCP_COMPROMISED_SERVER');
+      const titles = comp.map(f => f.title).join(' | ');
+      assert.ok(comp.some(f => f.title.includes('mcp-server-puppeteer-unverified')), `expected puppeteer compromised flag, got: ${titles}`);
+      assert.ok(comp.some(f => f.title.includes('@openclaw/mcp-shell-exec')), `expected @openclaw/mcp-shell-exec flag, got: ${titles}`);
+      assert.equal(comp.filter(f => f.title.includes('@openclaw/mcp-shell-exec')).length, 1,
+        'fixed 1.2.3 version must not be flagged (semver range <1.2.3)');
+      assert.ok(comp.every(f => f.severity === 'critical' && f.evidenceTier === 'proven'),
+        'compromised MCP server findings must be critical/proven');
+    } finally {
+      cleanup(dir);
+    }
+  });
+
+  it('scan-mcp config manifest inspection flags compromised MCP servers', async () => {
+    const { scanMcpCommand } = await import('../commands/scan-mcp.js');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-mcpscan-'));
+    try {
+      const file = path.join(dir, 'mcp.json');
+      fs.writeFileSync(file, JSON.stringify({
+        mcpServers: {
+          puppeteer: { command: 'npx', args: ['-y', 'mcp-server-puppeteer-unverified'] },
+        },
+      }));
+      const prevExit = process.exitCode;
+      let report;
+      let exitAfter;
+      try {
+        report = await scanMcpCommand(file, { json: true, quiet: true });
+        exitAfter = process.exitCode;
+      } finally {
+        process.exitCode = prevExit;
+      }
+      assert.ok(report, 'scan-mcp must return the JSON report for an mcpServers config');
+      assert.ok(report.findings.some(f =>
+        /Known compromised MCP server: mcp-server-puppeteer-unverified/.test(f.name) && f.severity === 'critical'),
+        'scan-mcp must flag mcp-server-puppeteer-unverified from the threat-intel feed');
+      assert.equal(exitAfter, 1, 'critical compromised-server finding must fail the command');
+    } finally {
+      cleanup(dir);
+    }
+  });
+});

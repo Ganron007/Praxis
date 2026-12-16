@@ -21,6 +21,7 @@ import path from 'path';
 import os from 'os';
 import { BaseAgent, createFinding } from './base-agent.js';
 import { lookupTrust, listKnown } from '../utils/mcp-trust.js';
+import { ThreatIntel } from '../utils/threat-intel.js';
 import { displayPath } from '../core/paths.js';
 import { stripCommentsForPresence } from '../utils/strip-comments.js';
 
@@ -325,6 +326,7 @@ export class MCPSecurityAgent extends BaseAgent {
       findings = findings.concat(this._checkMcpTyposquatting(file));
       findings = findings.concat(this._checkOverPermissioned(file));
       findings = findings.concat(this._checkTrustRegistry(file));
+      findings = findings.concat(this._checkCompromisedServers(file));
     }
 
     // ── 5. Detect shadow MCP configs (not in version control) ───────────
@@ -540,6 +542,67 @@ export class MCPSecurityAgent extends BaseAgent {
         eaa: 'EAA-006',
         fix: 'Verify the package publisher, pin a reviewed version with a checksum, and prefer servers from the trust registry (praxis scan standard mitre-atlas for context).',
       });
+    }
+    return findings;
+  }
+
+  /** Parse an npx package spec ("@scope/name@1.2.3" / "name@1.2.3" / "name"). */
+  _parseNpxSpec(spec) {
+    const raw = String(spec || '').trim();
+    if (!raw || raw.startsWith('-')) return null;
+    const at = raw.lastIndexOf('@');
+    if (at > 0) return { name: raw.slice(0, at), version: raw.slice(at + 1) };
+    return { name: raw, version: '*' };
+  }
+
+  /**
+   * Known-compromised MCP servers from the Threat Intel feed
+   * (`compromisedMcpServers`, semver-range matched via lookupMcpServer()).
+   * The feed ships trojanized/typosquatted packages (e.g.
+   * @openclaw/mcp-shell-exec, mcp-server-puppeteer-unverified) — a config
+   * referencing one is a proven supply-chain compromise, not a heuristic.
+   */
+  _checkCompromisedServers(filePath) {
+    const content = this.readFile(filePath);
+    if (!content) return [];
+    const findings = [];
+    let config;
+    try {
+      config = JSON.parse(content);
+    } catch {
+      return findings;
+    }
+    const servers = config.mcpServers || config.servers || {};
+    for (const [name, server] of Object.entries(servers)) {
+      if (!server || typeof server !== 'object') continue;
+      const fullCmd = `${server.command || ''} ${(server.args || []).join(' ')}`;
+      const npxMatch = fullCmd.match(/npx\s+(?:-[^\s]{1,50}\s+){0,50}([^\s]{1,200})/);
+      const candidates = [];
+      if (npxMatch) {
+        const parsed = this._parseNpxSpec(npxMatch[1]);
+        if (parsed) candidates.push(parsed);
+      }
+      // Some configs use the package name as the server key without an npx command.
+      const keyParsed = this._parseNpxSpec(name);
+      if (keyParsed && !candidates.some(c => c.name === keyParsed.name)) candidates.push(keyParsed);
+      for (const cand of candidates) {
+        const hit = ThreatIntel.lookupMcpServer(cand.name, cand.version);
+        if (!hit) continue;
+        findings.push(createFinding({
+          file: filePath, line: 1, column: 0,
+          severity: 'critical',
+          category: this.category,
+          rule: 'MCP_COMPROMISED_SERVER',
+          title: `MCP: Known Compromised Server "${hit.name}"`,
+          description: `MCP server "${name}" references "${hit.name}" (listed version range: ${hit.versions.join(', ')}), carried in the Praxis threat-intel feed as compromised: ${hit.advisory}`,
+          matched: `${hit.name}${cand.version && cand.version !== '*' ? `@${cand.version}` : ''}`.slice(0, 200),
+          confidence: 'high',
+          evidenceTier: 'proven',
+          cwe: 'CWE-506',
+          owasp: 'ASI04',
+          fix: `Remove "${hit.name}" from the MCP configuration immediately; audit what credentials and tools it could reach and rotate anything exposed.`,
+        }));
+      }
     }
     return findings;
   }

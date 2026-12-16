@@ -36,6 +36,20 @@ import { SECRET_PATTERNS } from '../utils/patterns.js';
 import { CacheManager } from '../utils/cache-manager.js';
 import * as intelOrchestrator from '../utils/intel/index.js';
 
+/**
+ * Scan-time intel warnings: stale/uninitialized feed plus a rejected remote
+ * ThreatPack overlay (FEAT-03 fail-closed parity with audit.js/red-team.js).
+ */
+function buildCiScanWarnings() {
+  const s = ThreatIntel.getStaleness();
+  const warnings = s.stale
+    ? [{ code: 'intel-stale', message: s.neverUpdated ? 'Threat-intel feed has never been updated (seed-only enrichment)' : `Threat-intel feed is ${Math.max(0, Math.round(s.ageMs / 86_400_000))}d old` }]
+    : [];
+  const tpWarning = ThreatIntel.getThreatPackSignatureWarning();
+  if (tpWarning) warnings.push(tpWarning);
+  return warnings;
+}
+
 // =============================================================================
 // MAIN COMMAND
 // =============================================================================
@@ -122,7 +136,7 @@ function emitCiOutputs({ sarifPath, options, reportsDir, allFindings, absolutePa
       threshold,
       scanComplete,
       scanErrors,
-      scanWarnings: (() => { const s = ThreatIntel.getStaleness(); return s.stale ? [{ code: 'intel-stale', message: s.neverUpdated ? 'Threat-intel feed has never been updated (seed-only enrichment)' : `Threat-intel feed is ${Math.max(0, Math.round(s.ageMs / 86_400_000))}d old` }] : []; })(),
+      scanWarnings: buildCiScanWarnings(),
       skippedAgents,
       dependencyAudit,
       floorPass: determinePass(scoreResult, [], 0, null, alwaysFailOn, floorFindings, minTier),
@@ -136,6 +150,8 @@ function emitCiOutputs({ sarifPath, options, reportsDir, allFindings, absolutePa
     const medium = allFindings.filter(f => f.severity === 'medium').length;
 
     console.log(`[praxis] Score: ${scoreResult.score}/100 (${scoreResult.grade.letter}) | Findings: ${allFindings.length} (${critical}C ${high}H ${medium}M) | CVEs: ${depVulns.length} | ${duration}s`);
+    const tpWarningCompact = ThreatIntel.getThreatPackSignatureWarning();
+    if (tpWarningCompact) console.error(`[praxis] ${tpWarningCompact.message}`);
 
     if (critical > 0) {
       console.log(`[praxis] Critical findings:`);

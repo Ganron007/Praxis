@@ -265,6 +265,34 @@ describe('ThreatIntel.lookupOsv', async () => {
 });
 
 // =============================================================================
+// ThreatIntel.lookupMcpServer (compromised MCP server regressions)
+// =============================================================================
+
+describe('ThreatIntel.lookupMcpServer', async () => {
+  before(redirectHome);
+  after(restoreHome);
+
+  it('matches bundled compromised MCP servers with semver ranges', async () => {
+    const { ThreatIntel } = await import('../utils/threat-intel.js');
+    ThreatIntel._resetCache();
+    try {
+      const wildcard = ThreatIntel.lookupMcpServer('mcp-server-puppeteer-unverified');
+      assert.ok(wildcard, 'wildcard compromised entry must match without a version');
+      assert.match(wildcard.advisory, /puppeteer/i);
+
+      const shellAffected = ThreatIntel.lookupMcpServer('@openclaw/mcp-shell-exec', '1.0.0');
+      assert.ok(shellAffected, 'version below <1.2.3 must match');
+      assert.equal(ThreatIntel.lookupMcpServer('@openclaw/mcp-shell-exec', '1.2.2'), shellAffected);
+      assert.equal(ThreatIntel.lookupMcpServer('@openclaw/mcp-shell-exec', '1.2.3'), null, 'fixed version 1.2.3 must not match');
+      assert.equal(ThreatIntel.lookupMcpServer('@openclaw/mcp-shell-exec', '*'), null, 'unknown version must not match a bounded range');
+      assert.equal(ThreatIntel.lookupMcpServer('@modelcontextprotocol/server-filesystem', '1.0.0'), null, 'clean server must not match');
+    } finally {
+      ThreatIntel._resetCache();
+    }
+  });
+});
+
+// =============================================================================
 // strict-intel CI staleness check
 // =============================================================================
 

@@ -11,7 +11,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { loadTrustedSigningKeys, verifyThreatPackSignature } from './threatpack-signing.js';
+import { loadTrustedSigningKeys, verifyThreatPackSignature, canonicalJson } from './threatpack-signing.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -81,11 +81,32 @@ export function loadThreatPackState({ seedPath = THREATPACK_SEED_PATH, feedPath,
   let signatureReason = null;
   let signer = null;
   let signatureOk = false;
+  // Seed parity: the official unsigned latest.json fetched by `praxis intel
+  // update` is identical to the bundled seed (same version AND the exact same
+  // normalized probes/eaa/gateways payload). Applying it is a no-op, so it
+  // must not raise a permanent fail-closed rejection warning on every scan.
+  // Any newer version, any added/modified/removed entry, or a signed-but-bad
+  // pack still falls through to strict Ed25519 verification below.
+  const normalizedPayload = (p) => canonicalJson({
+    probes: p?.probes ?? [],
+    eaa: p?.eaa ?? [],
+    gateways: p?.gateways ?? [],
+  });
+  const matchesBundledSeed = Boolean(
+    pack && !feedIsOlder && !pack.signature
+    && feedVersion && seedVersion
+    && compareVersions(feedVersion, seedVersion) === 0
+    && normalizedPayload(pack) === normalizedPayload(seed)
+  );
   if (pack && !feedIsOlder && pack.fetchedRemote === false) {
     // Bundled-seed fallback (remote fetch failed, seed written by the merger):
     // unsigned by definition, but not a rejected remote overlay — applying it
     // is a no-op vs the seed and must not warn on every scan.
     signatureStatus = 'seed';
+    signatureOk = true;
+  } else if (matchesBundledSeed) {
+    signatureStatus = 'seed';
+    signatureReason = 'unsigned feed matches bundled seed';
     signatureOk = true;
   } else if (pack && !feedIsOlder) {
     const keys = trustedKeys ?? loadTrustedSigningKeys().keys;

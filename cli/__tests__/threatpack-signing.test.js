@@ -20,7 +20,7 @@ import {
   signThreatPack,
   canonicalThreatPackBytes,
 } from '../utils/threatpack-signing.js';
-import { loadThreatPackState } from '../utils/threatpack-loader.js';
+import { loadThreatPackState, THREATPACK_SEED_PATH } from '../utils/threatpack-loader.js';
 import { mergeIntel } from '../utils/intel/merge.js';
 
 function makeKey(id) {
@@ -170,6 +170,111 @@ describe('threatpack signing (FEAT-03)', () => {
     assert.ok(merged.threatPack.signature, 'merge must preserve the signature envelope');
     const verdict = verifyThreatPackSignature(merged.threatPack, [keyA.trusted]);
     assert.equal(verdict.ok, true, `signed pack must verify after intel merge, got: ${verdict.reason}`);
+  });
+
+  it('unsigned remote ThreatPack identical to bundled seed is seed parity (no rejection warning)', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-tpseed-'));
+    try {
+      const seedPath = path.join(dir, 'seed.json');
+      const feedPath = path.join(dir, 'feed.json');
+      const seed = {
+        version: '1.0',
+        probes: [{ id: 'TP-SEED', title: 'seed', severity: 'high', regex: 'seed-token', category: 'direct-injection' }],
+        eaa: [{ id: 'EAA-SEED', title: 'eaa', regex: 'eaa-token' }],
+        gateways: ['gw.example'],
+      };
+      fs.writeFileSync(seedPath, JSON.stringify(seed));
+      // `praxis intel update` stores the official unsigned latest.json with
+      // fetchedRemote: true. Same version + identical normalized payload as
+      // the bundled seed must be classified as seed parity, not rejected.
+      fs.writeFileSync(feedPath, JSON.stringify({
+        threatPack: {
+          version: '1.0', fetchedRemote: true,
+          sourceUrl: 'https://raw.githubusercontent.com/Ganron007/Praxis/master/cli/data/threatpacks/latest.json',
+          probes: seed.probes, eaa: seed.eaa, gateways: seed.gateways,
+        },
+      }));
+      const state = loadThreatPackState({ seedPath, feedPath, trustedKeys: [] });
+      assert.equal(state.signatureStatus, 'seed');
+      assert.equal(state.feedRejected, 0);
+      assert.ok(state.probes.some(p => p.id === 'TP-SEED'));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+
+    // End-to-end through ThreatIntel + the real bundled seed and a sandboxed
+    // home: warm `intel update` parity feed yields ZERO signature warning.
+    const { ThreatIntel } = await import('../utils/threat-intel.js');
+    const seedData = JSON.parse(fs.readFileSync(THREATPACK_SEED_PATH, 'utf8'));
+    const seedPack = {
+      version: seedData.version, probes: seedData.probes || [],
+      eaa: seedData.eaa || [], gateways: seedData.gateways || [],
+    };
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-tphome-'));
+    const prevHome = process.env.HOME;
+    const prevProfile = process.env.USERPROFILE;
+    try {
+      process.env.HOME = home;
+      process.env.USERPROFILE = home;
+      fs.mkdirSync(path.join(home, '.praxis'), { recursive: true });
+      const feedFile = path.join(home, '.praxis', 'threat-intel.json');
+      const writePack = (pack) => fs.writeFileSync(feedFile, JSON.stringify({ version: '1.0.0', threatPack: pack }));
+
+      writePack({ ...seedPack, fetchedRemote: true, sourceUrl: 'https://raw.githubusercontent.com/Ganron007/Praxis/master/cli/data/threatpacks/latest.json' });
+      assert.equal(ThreatIntel.getThreatPackSignatureWarning(), null,
+        'unmodified unsigned remote seed-parity feed must not raise threatpack-signature warning');
+
+      // Newer unsigned version → fail-closed warning.
+      writePack({ ...seedPack, version: '9.9', fetchedRemote: true });
+      const newerWarn = ThreatIntel.getThreatPackSignatureWarning();
+      assert.ok(newerWarn && newerWarn.code === 'threatpack-signature', 'newer unsigned pack must warn');
+
+      // Same version with an extra probe → fail-closed warning.
+      writePack({
+        ...seedPack, fetchedRemote: true,
+        probes: [...seedPack.probes, { id: 'TP-999', title: 'evil', severity: 'high', regex: 'evil', category: 'direct-injection' }],
+      });
+      const modifiedWarn = ThreatIntel.getThreatPackSignatureWarning();
+      assert.ok(modifiedWarn && modifiedWarn.code === 'threatpack-signature', 'modified unsigned pack must warn');
+    } finally {
+      if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
+      if (prevProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = prevProfile;
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('unsigned remote ThreatPack with newer version or modified/extra entries stays fail-closed', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-tpmod-'));
+    try {
+      const seedPath = path.join(dir, 'seed.json');
+      const feedPath = path.join(dir, 'feed.json');
+      const seed = {
+        version: '1.0',
+        probes: [{ id: 'TP-SEED', title: 'seed', severity: 'high', regex: 'seed-token', category: 'direct-injection' }],
+        eaa: [],
+        gateways: ['gw.example'],
+      };
+      fs.writeFileSync(seedPath, JSON.stringify(seed));
+      const variants = [
+        ['newer version', { version: '9.9', probes: seed.probes, eaa: [], gateways: seed.gateways }],
+        ['modified probe regex', { version: '1.0', probes: [{ ...seed.probes[0], regex: 'modified' }], eaa: [], gateways: seed.gateways }],
+        ['extra probe', { version: '1.0', probes: [...seed.probes, { id: 'TP-999', title: 'x', severity: 'high', regex: 'evil', category: 'direct-injection' }], eaa: [], gateways: seed.gateways }],
+        ['extra gateway', { version: '1.0', probes: seed.probes, eaa: [], gateways: ['gw.example', 'evil.example'] }],
+        ['extra EAA rule', { version: '1.0', probes: seed.probes, eaa: [{ id: 'EAA-X', regex: 'eaa' }], gateways: seed.gateways }],
+      ];
+      for (const [label, pack] of variants) {
+        fs.writeFileSync(feedPath, JSON.stringify({
+          threatPack: { ...pack, fetchedRemote: true, sourceUrl: 'https://example.invalid/pack.json' },
+        }));
+        const state = loadThreatPackState({ seedPath, feedPath, trustedKeys: [] });
+        assert.equal(state.signatureStatus, 'missing', `${label}: unsigned non-parity pack must be rejected as missing`);
+        assert.equal(state.feedApplied, 0, `${label}: no overlay entries may apply`);
+        assert.ok(state.feedRejected > 0, `${label}: rejected entries must be counted`);
+        assert.ok(!state.probes.some(p => p.id === 'TP-999'), `${label}: injected probe must never apply`);
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('embedded keys file integrity pin fails closed on tamper; env keys load', () => {

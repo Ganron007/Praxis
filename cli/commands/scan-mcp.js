@@ -324,7 +324,15 @@ export async function scanMcpCommand(target, options = {}) {
   }
 
   const liveFindings = liveTest?.findings ? [...liveTest.findings] : [];
-  if (tools.length === 0 && liveFindings.length === 0 && !liveTest?.performed) {
+  // A client config (mcp.json / claude_desktop_config.json listing mcpServers)
+  // legitimately has zero `tools` — still analyze it for known-compromised
+  // servers and threat-intel matches instead of early-returning "no tools".
+  const hasConfigServers = Boolean(
+    manifest && typeof manifest === 'object'
+    && ((manifest.mcpServers && typeof manifest.mcpServers === 'object')
+      || (manifest.servers && typeof manifest.servers === 'object'))
+  );
+  if (tools.length === 0 && liveFindings.length === 0 && !liveTest?.performed && !hasConfigServers) {
     if (options.quiet) throw new Error('No tools found in MCP manifest');
     if (options.json) {
       const emptyReport = { server: serverName, source, toolCount: 0, findings: [], summary: getSummary([]), ...(liveTest ? { liveTest } : {}) };
@@ -812,6 +820,43 @@ function extractTools(manifest) {
 // ANALYSIS
 // =============================================================================
 
+/** Parse an npx package spec ("@scope/name@1.2.3" / "name@1.2.3" / "name"). */
+function parsePackageSpec(spec) {
+  const raw = String(spec || '').trim();
+  if (!raw || raw.startsWith('-')) return null;
+  const at = raw.lastIndexOf('@');
+  if (at > 0) return { name: raw.slice(0, at), version: raw.slice(at + 1) };
+  return { name: raw, version: '*' };
+}
+
+/**
+ * Candidate packages referenced by an MCP client config manifest
+ * (`mcpServers`/`servers` entries, npx commands, or the server key/name).
+ */
+function packageCandidatesFromConfig(manifest) {
+  const out = [];
+  const seen = new Set();
+  const add = (parsed) => {
+    if (!parsed || !parsed.name || seen.has(parsed.name)) return;
+    seen.add(parsed.name);
+    out.push(parsed);
+  };
+  const servers = manifest && typeof manifest === 'object'
+    ? (manifest.mcpServers || manifest.servers)
+    : null;
+  if (servers && typeof servers === 'object') {
+    for (const [name, server] of Object.entries(servers)) {
+      if (!server || typeof server !== 'object') continue;
+      const fullCmd = `${server.command || ''} ${(server.args || []).join(' ')}`;
+      const npxMatch = fullCmd.match(/npx\s+(?:-[^\s]{1,50}\s+){0,50}([^\s]{1,200})/);
+      if (npxMatch) add(parsePackageSpec(npxMatch[1]));
+      add(parsePackageSpec(name));
+    }
+  }
+  if (manifest && typeof manifest.name === 'string') add(parsePackageSpec(manifest.name));
+  return out;
+}
+
 function analyzeManifest(manifest, tools, serverName, _source) {
   const findings = [];
   const rawJson = JSON.stringify(manifest);
@@ -826,6 +871,21 @@ function analyzeManifest(manifest, tools, serverName, _source) {
       severity: 'critical',
       tool: null,
       matched: `SHA-256: ${hash} — ${intelMatch.description}`,
+    });
+  }
+
+  // 1b. Known-compromised MCP servers from the Threat Intel feed (semver-range
+  //     matched via ThreatIntel.lookupMcpServer — e.g. @openclaw/mcp-shell-exec,
+  //     mcp-server-puppeteer-unverified).
+  for (const cand of packageCandidatesFromConfig(manifest)) {
+    const hit = ThreatIntel.lookupMcpServer(cand.name, cand.version);
+    if (!hit) continue;
+    findings.push({
+      check: 'threat-intel',
+      name: `Known compromised MCP server: ${hit.name}`,
+      severity: 'critical',
+      tool: null,
+      matched: `${hit.name}${cand.version && cand.version !== '*' ? `@${cand.version}` : ''} — ${hit.advisory}`.slice(0, 200),
     });
   }
 
