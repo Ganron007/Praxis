@@ -42,6 +42,7 @@ Praxis 3.0.0 graduates the platform from Public Beta to Stable GA. This major re
 - Bare secret echoes in `aiReason`, `aiFix`, audit JSON, and remediation plans.
 - Remote-auth pre-flight `401` console noise and duplicate unauthenticated polling.
 - Commander 15 removed-command argument handling and invalid-integer diagnostics.
+- POSIX npm CLI discovery, explicit Node-script override handling, and CRLF-stable MCP registry integrity across Linux/Windows CI.
 - Node 24/runtime, ESLint 10, TypeScript 7, and upgraded atomic-write compatibility.
 
 ## Measured Impact

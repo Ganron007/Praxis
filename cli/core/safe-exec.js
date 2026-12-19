@@ -80,15 +80,26 @@ export function resolveTrustedExecutable(command, { cwd = process.cwd(), env = p
 }
 
 function nodeCliScript(name) {
-  const candidate = path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', name);
-  return fs.existsSync(candidate) ? candidate : null;
+  const nodeDir = path.dirname(process.execPath);
+  const candidates = [
+    path.join(nodeDir, 'node_modules', 'npm', 'bin', name),
+    path.join(nodeDir, '..', 'lib', 'node_modules', 'npm', 'bin', name),
+  ];
+  return candidates.find(candidate => fs.existsSync(candidate)) || null;
 }
 
 /** Resolve npm (and npx) to Node + npm's CLI script, avoiding .cmd shell shims. */
 export function resolveNpmCommand(args = [], options = {}) {
   const override = options.env?.PRAXIS_NPM_CLI_PATH || process.env.PRAXIS_NPM_CLI_PATH;
   if (override) {
-    const file = trustedFile(path.resolve(override));
+    const resolved = path.resolve(override);
+    const file = (() => {
+      try {
+        return fs.statSync(resolved).isFile() ? fs.realpathSync(resolved) : null;
+      } catch {
+        return null;
+      }
+    })();
     if (!file) throw new Error(`invalid PRAXIS_NPM_CLI_PATH: ${override}`);
     return { command: process.execPath, args: [file, ...args] };
   }

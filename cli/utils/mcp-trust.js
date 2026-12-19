@@ -24,7 +24,10 @@ function load() {
   if (_cache) return _cache;
   try {
     const raw = fs.readFileSync(REGISTRY_PATH, 'utf8');
-    const hash = crypto.createHash('sha256').update(raw).digest('hex').toUpperCase();
+    // Git may check the JSON out with CRLF on Windows. The embedded digest is
+    // defined over canonical LF bytes; normalize line endings before hashing
+    // without weakening tamper detection.
+    const hash = crypto.createHash('sha256').update(raw.replace(/\r\n/g, '\n')).digest('hex').toUpperCase();
     const data = JSON.parse(raw);
     _cache = {
       servers: data.servers || {},
