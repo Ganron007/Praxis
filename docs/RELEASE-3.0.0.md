@@ -43,6 +43,7 @@ Praxis 3.0.0 graduates the platform from Public Beta to Stable GA. This major re
 - Remote-auth pre-flight `401` console noise and duplicate unauthenticated polling.
 - Commander 15 removed-command argument handling and invalid-integer diagnostics.
 - POSIX npm CLI discovery, explicit Node-script override handling, and CRLF-stable MCP registry integrity across Linux/Windows CI.
+- `scan standard --format compliance` now honors the selected standard and renders honest 3-state control statuses instead of the legacy OWASP-LLM/NIST summary.
 - Node 24/runtime, ESLint 10, TypeScript 7, and upgraded atomic-write compatibility.
 
 ## Measured Impact
@@ -59,7 +60,7 @@ All benchmark figures are fresh Stage 3 measurements and show **zero drift** fro
 
 ## Verification Record
 
-- **Tests:** **956** total — **955 passed**, **1 POSIX-only skip on Windows**, **0 failed**, **0 deprecation warnings** under `NODE_OPTIONS=--trace-deprecation`.
+- **Tests:** **957** total — **956 passed**, **1 POSIX-only skip on Windows**, **0 failed**, **0 deprecation warnings** under `NODE_OPTIONS=--trace-deprecation`.
 - **Lint:** ESLint 10 clean — **0 errors, 0 warnings**.
 - **Audits:** **0 vulnerabilities** across root and VS Code extension, full and `--omit=dev` trees.
 - **Determinism:** **0% drift**.

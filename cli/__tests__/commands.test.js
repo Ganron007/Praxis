@@ -360,6 +360,20 @@ describe('scan standard format handling (final-QA)', () => {
     } finally { cleanup(dir); }
   });
 
+  it('--format compliance renders the selected standard with honest 3-state statuses', () => {
+    const dir = mkTmpDir('praxis-std-compliance-');
+    try {
+      fs.writeFileSync(path.join(dir, 'app.js'), 'console.log("safe");\n');
+      const res = runCli(['scan', 'standard', 'owasp-ml', dir, '--format', 'compliance']);
+      assert.equal(res.status, 0, res.stderr);
+      assert.match(res.stdout, /ML03: Model Inversion Attack/);
+      assert.doesNotMatch(res.stdout, /LLM01: Prompt Injection/);
+      assert.match(res.stdout, /not a compliance certification/i);
+      assert.match(res.stdout, /NOT STATICALLY ASSESSABLE/);
+      assert.match(res.stdout, /NO FINDINGS MAPPED/);
+    } finally { cleanup(dir); }
+  });
+
   it('--format sarif emits real ruleIds, never the collapsed finding id', () => {
     const dir = mkTmpDir('praxis-std-sarif-');
     try {
