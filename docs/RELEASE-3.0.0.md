@@ -45,6 +45,7 @@ Praxis 3.0.0 graduates the platform from Public Beta to Stable GA. This major re
 - POSIX npm CLI discovery, explicit Node-script override handling, and CRLF-stable MCP registry integrity across Linux/Windows CI.
 - `scan standard --format compliance` now honors the selected standard and renders honest 3-state control statuses instead of the legacy OWASP-LLM/NIST summary.
 - `project memory` now reads and mutates the same externalized scan-state directory used by scans, so persisted false-positive memory is visible and manageable.
+- CLI action failures, including insecure provider endpoint refusal, now print clean error messages without raw stack traces.
 - Node 24/runtime, ESLint 10, TypeScript 7, and upgraded atomic-write compatibility.
 
 ## Measured Impact
@@ -61,7 +62,7 @@ All benchmark figures are fresh Stage 3 measurements and show **zero drift** fro
 
 ## Verification Record
 
-- **Tests:** **958** total — **957 passed**, **1 POSIX-only skip on Windows**, **0 failed**, **0 deprecation warnings** under `NODE_OPTIONS=--trace-deprecation`.
+- **Tests:** **959** total — **958 passed**, **1 POSIX-only skip on Windows**, **0 failed**, **0 deprecation warnings** under `NODE_OPTIONS=--trace-deprecation`.
 - **Lint:** ESLint 10 clean — **0 errors, 0 warnings**.
 - **Audits:** **0 vulnerabilities** across root and VS Code extension, full and `--omit=dev` trees.
 - **Determinism:** **0% drift**.

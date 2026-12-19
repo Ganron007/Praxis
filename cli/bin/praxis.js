@@ -1003,5 +1003,10 @@ if (process.argv.length === 2 && process.stdin.isTTY) {
   console.log();
   process.exit(0);
 } else {
-  await program.parseAsync();
+  try {
+    await program.parseAsync();
+  } catch (err) {
+    console.error(`error: ${err?.message || String(err)}`);
+    process.exitCode = 1;
+  }
 }

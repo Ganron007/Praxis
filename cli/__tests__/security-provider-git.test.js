@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-sec-provider-'));
 const cleanup = dir => fs.rmSync(dir, { recursive: true, force: true });
@@ -82,6 +82,19 @@ describe('Stage 2A — LLM secret redaction and endpoint policy', () => {
       if (old === undefined) delete process.env.PRAXIS_ALLOW_INSECURE_HTTP;
       else process.env.PRAXIS_ALLOW_INSECURE_HTTP = old;
     }
+  });
+
+  it('refuses cleartext non-loopback endpoints with a clean CLI error', () => {
+    const dir = tmp();
+    try {
+      fs.writeFileSync(path.join(dir, 'app.js'), 'console.log("safe");\n');
+      const cli = path.resolve('cli/bin/praxis.js');
+      const res = spawnSync(process.execPath, [cli, 'scan', 'ai', dir, '--json', '--no-deps', '--ai-limit', '1', '--base-url', 'http://example.com/v1/chat/completions'], { encoding: 'utf8' });
+      const out = `${res.stdout || ''}\n${res.stderr || ''}`;
+      assert.equal(res.status, 1, out);
+      assert.match(out, /Insecure HTTP LLM endpoint refused/);
+      assert.doesNotMatch(out, /\n\s+at\s.*:\d+:\d+/, 'policy errors must not print a stack trace');
+    } finally { cleanup(dir); }
   });
 
   it('disables redirects and sanitizes credential-bearing provider errors', async () => {
