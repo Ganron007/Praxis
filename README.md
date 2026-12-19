@@ -53,11 +53,11 @@ praxis vibe|score|hooks  emoji-graded (A–F) / numeric (0–100) score · Claud
 
 <p align="center"><img src="assets/praxis-architecture.svg" alt="Praxis architecture" width="100%"></p>
 
-| Suite | Result (3.0.0; zero drift from v2.3.0) |
+| Suite | Result (3.0.0) |
 | --- | --- |
 | OWASP BenchmarkPython | P89.3 · R68.1 · FPR 4.8% · Youden J 63.4 · off-cat 62 |
 | CyberSecEval prompt injection | 33.1% recall @ 0% FPR over 119 controls |
-| BenchProctor 2026.12.01 (scoped, 7 targets) | J 10.7–34.0 · naming precision 1.0 |
+| BenchProctor 2026.12.15 (scoped, 7 targets, Scorer 3.0.0) | J 11.4–14.2 · naming precision 1.0 · 19 Python / 18 JS-TS categories |
 | Paired AI ground-truth corpus (56 cases) | P100 · R100 · FPR 0% |
 
 See the [3.0.0 release notes](docs/RELEASE-3.0.0.md#measured-impact) for the full record.
@@ -135,5 +135,5 @@ The export manifest identifies pattern rules and explains limitations for AST/ta
 
 ## Acknowledgments
 
-- **Ground-truth SAST benchmark:** [BenchProctor](https://github.com/TheAuditorTool/BenchProctor) (Apache-2.0, release `2026.12.01`, Scorer 2.0) — an open, balanced 50/50 corpus that judges flows by sink statement, MITRE CWE View 1000 families, realistic JS/TS route mounting, and anti-shortcut safe decoys.
+- **Ground-truth SAST benchmark:** [BenchProctor](https://github.com/TheAuditorTool/BenchProctor) (Apache-2.0, release `2026.12.15`, Scorer 3.0.0) — an open, balanced 50/50 corpus that judges flows by sink statement, MITRE CWE View 1000 families, realistic JS/TS route mounting, and anti-shortcut safe decoys.
 - **How Praxis uses it:** Praxis evaluates a scoped standalone slice (`python/{flask,fastapi,django}`, `javascript/{express,koa}`, `typescript/{express_ts,nestjs}`, filtered via `--categories` to supported SAST CWEs) externally (not vendored) to stress-test its JS/TS and Python taint/SARIF engine alongside Praxis's own AI/LLM/RAG/MCP ground-truth suite.

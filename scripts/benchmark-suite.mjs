@@ -417,7 +417,7 @@ async function runCyberSecEval(opts) {
   return summary;
 }
 
-// BENCH-01: BenchProctor 2026.12.01 (Scorer 2.0), Praxis-scoped targets only.
+// BENCH-01: BenchProctor standalone evaluation, Praxis-scoped targets only.
 // Opt-in via --benchproctor; skips cleanly when the corpus is absent (CI).
 const BENCHPROCTOR_TARGETS = [
   ['python', 'flask'],
@@ -428,13 +428,22 @@ const BENCHPROCTOR_TARGETS = [
   ['typescript', 'express_ts'],
   ['typescript', 'nestjs'],
 ];
-const BENCHPROCTOR_SCOPED_CATEGORIES = [
+const BENCHPROCTOR_ORIGINAL_CATEGORIES = [
   'cmdi', 'ldapi', 'weakrand', 'xxe', 'trustbound', 'ssrf', 'redirect',
   'xss', 'deserial', 'securecookie', 'sqli', 'pathtraver', 'xpathi',
   'weakhash', 'codeinj',
 ];
+// 2026.12.15 added six language-neutral classes. Four are already covered by
+// existing Praxis JS/TS/Python rules: LOG_INJECTION (CWE-117), BOLA_DIRECT_ID
+// (CWE-639), TLS verification disabling (CWE-295), and WEAK_PASSWORD_HASH
+// (CWE-916). CSV injection and unverified signatures have no existing Praxis
+// producer; the two C/C++-only classes are outside this harness's language scope.
+const BENCHPROCTOR_EXPANDED_CATEGORIES = [
+  ...BENCHPROCTOR_ORIGINAL_CATEGORIES,
+  'loginjection', 'idor', 'tlsverify', 'weak_password_hash',
+];
 
-function parseBenchProctorText(text) {
+export function parseBenchProctorText(text, categories = BENCHPROCTOR_EXPANDED_CATEGORIES) {
   const macro = text.match(/MACRO AVERAGE\s+([\d.]+)%\s+([\d.]+)%\s+([+-][\d.]+)%/);
   const flat = text.match(/^TOTAL\s+\d+\s+\d+\s+\d+\s+\d+\s+([\d.]+)%\s+([\d.]+)%\s+([+-][\d.]+)%/m);
   let namingPrecision = null;
@@ -443,7 +452,7 @@ function parseBenchProctorText(text) {
   let weighted = 0;
   for (const line of namingSection.split('\n')) {
     const m = line.match(/^\s*(\w+)\s+\d+\s+(\d+)\s+([\d.]+)\s*$/);
-    if (m && BENCHPROCTOR_SCOPED_CATEGORIES.includes(m[1])) {
+    if (m && categories.includes(m[1])) {
       tpSum += Number(m[2]);
       weighted += Number(m[2]) * Number(m[3]);
     }
@@ -460,27 +469,83 @@ function parseBenchProctorText(text) {
   };
 }
 
+/** Parse Scorer 3.0.0's schema-3 standalone JSON report. */
+export function parseBenchProctorJson(report) {
+  if (report?.report_schema !== 3) throw new Error('BenchProctor JSON report is not schema 3');
+  const pct = value => {
+    if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error('BenchProctor JSON report has an undefined metric');
+    return Math.round(value * 1000) / 10;
+  };
+  const macro = report.category_averaged || {};
+  const flat = report.flat || {};
+  const naming = report.naming_precision || {};
+  return {
+    youdenJ: pct(macro.score),
+    tpr: pct(macro.tpr),
+    fpr: pct(macro.fpr),
+    flatYoudenJ: pct(flat.score),
+    flatTpr: pct(flat.tpr),
+    flatFpr: pct(flat.fpr),
+    namingPrecision: typeof naming.value === 'number' && Number.isFinite(naming.value)
+      ? Math.round(naming.value * 1000) / 1000
+      : 'n/a',
+    categoryCount: Number(macro.categories) || 0,
+    totalCases: Number(report.counts?.vulnerable || 0) + Number(report.counts?.safe || 0),
+    vulnerableCases: Number(report.counts?.vulnerable) || 0,
+    safeCases: Number(report.counts?.safe) || 0,
+    tp: Number(flat.tp) || 0,
+    fp: Number(flat.fp) || 0,
+    fn: Number(flat.fn) || 0,
+    tn: Number(flat.tn) || 0,
+  };
+}
+
+function benchProctorKey(folder) {
+  const csvName = fs.readdirSync(folder).find(f => /^expectedresults-(\d{4}\.\d{2}\.\d{2})\.csv$/i.test(f));
+  if (!csvName) return null;
+  const version = csvName.match(/^expectedresults-(\d{4}\.\d{2}\.\d{2})\.csv$/i)?.[1] || '2026.12.15';
+  return { csvName, version };
+}
+
+function benchProctorAvailableCategories(csvPath) {
+  const categories = new Set();
+  for (const raw of fs.readFileSync(csvPath, 'utf8').split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const category = line.split(',')[1]?.trim();
+    if (category) categories.add(category);
+  }
+  return categories;
+}
+
 async function runBenchProctor(opts) {
   const bpRoot = path.join(opts.benchRoot, 'BenchProctor', 'Benchmarks', 'standalone');
   if (!fs.existsSync(bpRoot)) {
     return {
-      suite: 'BenchProctor 2026.12.01',
+      suite: 'BenchProctor 2026.12.15 (Scorer 3.0.0)',
       skipped: true,
       reason: `BenchProctor corpus not present at ${bpRoot} (clone https://github.com/TheAuditorTool/BenchProctor --depth 1 into scan-results/_bench/BenchProctor)`,
     };
   }
   const outDir = path.join(opts.outDir, 'benchproctor');
   fs.mkdirSync(outDir, { recursive: true });
+  const repoRoot = path.resolve(bpRoot, '..', '..');
+  const consolidatedScorer = path.join(repoRoot, 'scripts', 'score_standalone.py');
   const targets = {};
+  let releaseVersion = null;
+
   for (const [lang, fw] of BENCHPROCTOR_TARGETS) {
     const folder = path.join(bpRoot, lang, fw);
     const testcode = path.join(folder, 'testcode');
-    const csvName = fs.readdirSync(folder).find(f => /^expectedresults.*\.csv$/i.test(f));
-    const scorer = path.join(bpRoot, lang, 'score_sarif.py');
-    if (!csvName || !fs.existsSync(testcode) || !fs.existsSync(scorer)) {
+    const key = fs.existsSync(folder) ? benchProctorKey(folder) : null;
+    const legacyScorer = path.join(bpRoot, lang, 'score_sarif.py');
+    const scorer = fs.existsSync(consolidatedScorer) ? consolidatedScorer : legacyScorer;
+    const consolidated = scorer === consolidatedScorer;
+    if (!key || !fs.existsSync(testcode) || !fs.existsSync(scorer)) {
       targets[`${lang}/${fw}`] = { skipped: true, reason: 'missing testcode/answer key/scorer' };
       continue;
     }
+    releaseVersion ||= key.version;
     const targetOut = path.join(outDir, `${lang}-${fw}`);
     fs.mkdirSync(targetOut, { recursive: true });
     const args = [
@@ -502,24 +567,54 @@ async function runBenchProctor(opts) {
       else throw err;
     }
     const elapsedMs = Date.now() - start;
-    fs.writeFileSync(path.join(targetOut, 'praxis.sarif'), stdout, 'utf8');
-    let scoreText = '';
-    try {
-      const scored = await execFileAsync('python', [
-        scorer, path.join(targetOut, 'praxis.sarif'), path.join(folder, csvName),
-        '--categories', BENCHPROCTOR_SCOPED_CATEGORIES.join(','),
-      ], { cwd: ROOT, maxBuffer: 64 * 1024 * 1024 });
-      scoreText = scored.stdout || '';
-    } catch (err) {
-      scoreText = String(err.stdout || '');
-      if (!scoreText) throw err;
-    }
-    fs.writeFileSync(path.join(targetOut, 'score.txt'), scoreText, 'utf8');
-    targets[`${lang}/${fw}`] = { elapsedMs, ...parseBenchProctorText(scoreText) };
+    const sarifPath = path.join(targetOut, 'praxis.sarif');
+    fs.writeFileSync(sarifPath, stdout, 'utf8');
+
+    const csvPath = path.join(folder, key.csvName);
+    const availableCategories = benchProctorAvailableCategories(csvPath);
+    const scoreScope = async (label, categories) => {
+      const scopedCategories = categories.filter(category => availableCategories.has(category));
+      const unavailableCategories = categories.filter(category => !availableCategories.has(category));
+      if (!scopedCategories.length) throw new Error(`BenchProctor ${lang}/${fw} has no categories in the declared ${label} scope`);
+      const scorerArgs = [scorer, sarifPath, csvPath, '--categories', scopedCategories.join(',')];
+      if (consolidated) scorerArgs.push('--json');
+      let output = '';
+      try {
+        const scored = await execFileAsync('python', scorerArgs, { cwd: ROOT, maxBuffer: 64 * 1024 * 1024 });
+        output = scored.stdout || '';
+      } catch (err) {
+        if (consolidated && err.stderr) {
+          let refusal;
+          try { refusal = JSON.parse(String(err.stderr)); } catch { /* plain-text refusal below */ }
+          throw new Error(`BenchProctor scorer refused ${lang}/${fw}: ${refusal?.refused?.message || String(err.stderr).trim()}`);
+        }
+        output = String(err.stdout || '');
+        if (!output) throw err;
+      }
+      fs.writeFileSync(path.join(targetOut, `score-${label}.${consolidated ? 'json' : 'txt'}`), output, 'utf8');
+      const parsed = consolidated ? parseBenchProctorJson(JSON.parse(output)) : parseBenchProctorText(output, scopedCategories);
+      return { ...parsed, categories: scopedCategories, unavailableCategories };
+    };
+
+    const original = await scoreScope('original', BENCHPROCTOR_ORIGINAL_CATEGORIES);
+    const expanded = await scoreScope('expanded', BENCHPROCTOR_EXPANDED_CATEGORIES);
+    targets[`${lang}/${fw}`] = {
+      elapsedMs,
+      benchmarkVersion: key.version,
+      scorerVersion: consolidated ? '3.0.0' : 'legacy',
+      original,
+      expanded,
+      ...expanded,
+    };
   }
+  const version = releaseVersion || '2026.12.15';
+  const scorerVersion = fs.existsSync(consolidatedScorer) ? '3.0.0' : 'legacy';
   const summary = {
-    suite: 'BenchProctor 2026.12.01 (Scorer 2.0)',
-    scopedCategories: BENCHPROCTOR_SCOPED_CATEGORIES,
+    suite: `BenchProctor ${version} (${scorerVersion === '3.0.0' ? 'Scorer 3.0.0' : 'legacy scorer'})`,
+    benchmarkVersion: version,
+    scorerVersion,
+    originalScopedCategories: BENCHPROCTOR_ORIGINAL_CATEGORIES,
+    scopedCategories: BENCHPROCTOR_EXPANDED_CATEGORIES,
     targets,
   };
   fs.writeFileSync(path.join(outDir, 'scorecard.json'), JSON.stringify(summary, null, 2), 'utf8');

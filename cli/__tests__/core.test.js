@@ -1037,3 +1037,50 @@ describe('programmatic entrypoint (cli/index.js)', async () => {
   });
 });
 
+describe('BenchProctor scorer parsing', async () => {
+  const { parseBenchProctorText, parseBenchProctorJson } = await import('../../scripts/benchmark-suite.mjs');
+
+  it('parses Scorer 3.0.0 schema-3 JSON without null metrics', () => {
+    const parsed = parseBenchProctorJson({
+      report_schema: 3,
+      category_averaged: { tpr: 0.31, fpr: 0.14, score: 0.17, categories: 15 },
+      flat: { tpr: 0.31, fpr: 0.14, score: 0.17, tp: 79, fp: 35, fn: 176, tn: 220 },
+      naming_precision: { value: 1, detections: 79 },
+      counts: { vulnerable: 255, safe: 255 },
+    });
+    assert.deepEqual(parsed, {
+      youdenJ: 17,
+      tpr: 31,
+      fpr: 14,
+      flatYoudenJ: 17,
+      flatTpr: 31,
+      flatFpr: 14,
+      namingPrecision: 1,
+      categoryCount: 15,
+      totalCases: 510,
+      vulnerableCases: 255,
+      safeCases: 255,
+      tp: 79,
+      fp: 35,
+      fn: 176,
+      tn: 220,
+    });
+    assert.ok(Object.values(parsed).every(value => value !== null));
+  });
+
+  it('parses legacy scorer text and weights naming precision by true positives', () => {
+    const parsed = parseBenchProctorText([
+      'MACRO AVERAGE 25.0% 10.0% +15.0%',
+      'TOTAL 100 40 10 50 25.0% 10.0% +15.0%',
+      'NAMING PRECISION',
+      'sqli 20 18 0.900',
+      'xss 10 9 1.000',
+    ].join('\n'));
+    assert.equal(parsed.youdenJ, 15);
+    assert.equal(parsed.tpr, 25);
+    assert.equal(parsed.fpr, 10);
+    assert.equal(parsed.flatYoudenJ, 15);
+    assert.equal(parsed.namingPrecision, 0.933);
+  });
+});
+

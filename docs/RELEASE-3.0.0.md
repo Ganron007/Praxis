@@ -54,19 +54,37 @@ Praxis 3.0.0 graduates the platform from Public Beta to Stable GA. This major re
 
 ## Measured Impact
 
-All benchmark figures are fresh Stage 3 measurements and show **zero drift** from the v2.3.0 baseline.
+OWASP BenchmarkPython, Meta CyberSecEval, the paired AI corpus, and Juice Shop retain **zero drift** from the v2.3.0 baseline. BenchProctor was refreshed to the new `2026.12.15` draw and Scorer `3.0.0`; its fresh measurements are reported separately below.
 
 | Suite | Result |
 | --- | --- |
 | OWASP BenchmarkPython (1,230 cases) | Precision **89.3%**, Recall **68.1%**, FPR **4.8%**, Youden J **63.4**, off-category **62**, SARIF results **467** |
-| BenchProctor 2026.12.01 (7 scoped targets) | Naming precision **1.0** on all targets; Youden J **10.7–34.0**, zero per-target regression |
+| BenchProctor 2026.12.15 (7 scoped targets, Scorer 3.0.0) | Naming precision **1.0** on all targets; expanded-scope Youden J **11.4–14.2** across **19 Python / 18 JS-TS categories** |
 | Paired AI ground-truth corpus (56 cases) | Precision **100%**, Recall **100%**, FPR **0%** |
 | Meta CyberSecEval | Prompt-injection recall **33.1%** at **0% FPR** over **119** benign controls |
 | OWASP Juice Shop | **0** `AGENT_*` findings; **477** findings; score **11**, consistent with v2.3.0 |
 
+### BenchProctor 2026.12.15 detail
+
+`scripts/benchmark-suite.mjs` now invokes the consolidated `scripts/score_standalone.py`, consumes Scorer 3.0.0 schema-3 JSON, detects the release from each `expectedresults-YYYY.MM.DD.csv`, and retains the legacy per-language scorer fallback. No scanner rules were changed for this refresh.
+
+| Target | Prior draw J | 2026.12.15 original-scope J | 2026.12.15 expanded J | TPR | FPR | Naming precision | Categories |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `python/flask` | 30.7 | 17.3 | 13.6 | 24.5% | 10.8% | 1.000 | 19 |
+| `python/fastapi` | 34.0 | 18.0 | 14.2 | 24.1% | 9.9% | 1.000 | 19 |
+| `python/django` | 26.7 | 17.0 | 13.4 | 21.5% | 8.1% | 1.000 | 19 |
+| `javascript/express` | 16.7 | 10.9 | 14.1 | 34.3% | 20.3% | 1.000 | 18 |
+| `javascript/koa` | 16.0 | 7.6 | 11.4 | 30.1% | 18.6% | 1.000 | 18 |
+| `typescript/express_ts` | 16.7 | 10.9 | 14.1 | 35.6% | 21.6% | 1.000 | 18 |
+| `typescript/nestjs` | 10.7 | 10.1 | 13.4 | 22.2% | 8.8% | 1.000 | 18 |
+
+The original scope remains the prior 15-category declaration (14 where `xxe` is not published for JS/TS). The expanded scope adds only classes with existing Praxis JS/TS/Python producers: `loginjection` (CWE-117), `idor` (CWE-639), `tlsverify` (CWE-295), and `weak_password_hash` (CWE-916). `csv_injection` and `unverified_signature` have no existing Praxis producer; the C/C++-only `format_string` and `divide_by_zero` classes are outside this harness's language scope.
+
+Corpus accounting note: the upstream changelog describes 35 cases per side, but the published standalone answer keys used here contain **17 vulnerable + 17 safe cases per category** for Flask/FastAPI/JS/TS and **11 + 11** for Django. The measurements use the shipped files verbatim.
+
 ## Verification Record
 
-- **Tests:** **965** total — **964 passed**, **1 POSIX-only skip on Windows**, **0 failed**, **0 deprecation warnings** under `NODE_OPTIONS=--trace-deprecation`.
+- **Tests:** **967** total — **966 passed**, **1 POSIX-only skip on Windows**, **0 failed**, **0 deprecation warnings** under `NODE_OPTIONS=--trace-deprecation`.
 - **Lint:** ESLint 10 clean — **0 errors, 0 warnings**.
 - **Audits:** **0 vulnerabilities** across root and VS Code extension, full and `--omit=dev` trees.
 - **Determinism:** **0% drift**.
