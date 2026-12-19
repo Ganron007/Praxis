@@ -25,7 +25,7 @@ import path from 'path';
 import fg from '../core/glob.js';
 import chalk from 'chalk';
 import ora from 'ora';
-import { execFileSync } from 'child_process';
+import { execFileSafe } from '../core/safe-exec.js';
 import { SECRET_PATTERNS, SKIP_DIRS } from '../utils/patterns.js';
 import { isDocumentedSecretExample } from '../utils/entropy.js';
 
@@ -328,7 +328,7 @@ async function findSourceFiles(rootPath) {
 
 function checkGitignored(rootPath, relPath) {
   try {
-    execFileSync('git', ['check-ignore', '-q', relPath], { cwd: rootPath, stdio: 'pipe' });
+    execFileSafe('git', ['check-ignore', '-q', relPath], { cwd: rootPath, stdio: 'pipe' });
     return true; // exit 0 means it IS ignored
   } catch {
     return false; // exit 1 means it is NOT ignored
@@ -337,7 +337,7 @@ function checkGitignored(rootPath, relPath) {
 
 function checkGitHistory(rootPath) {
   try {
-    const result = execFileSync('git', ['log', '--all', '--diff-filter=A', '--name-only', '--pretty=format:'], {
+    const result = execFileSafe('git', ['log', '--all', '--diff-filter=A', '--name-only', '--pretty=format:'], {
       cwd: rootPath,
       stdio: ['pipe', 'pipe', 'pipe'],
       maxBuffer: 5 * 1024 * 1024,

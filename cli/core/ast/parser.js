@@ -17,7 +17,7 @@
  */
 
 import * as acorn from 'acorn';
-import tsPlugin from 'acorn-typescript';
+import { tsPlugin } from '@sveltejs/acorn-typescript';
 
 // =============================================================================
 // TOKEN TYPES & NODE TYPES
@@ -934,8 +934,8 @@ class ASTParserInstance {
 
     // Find function body range and parse inner statements
     const startLine = fnKw.line;
-    let endLine = startLine;
-    let body = [];
+    let endLine;
+    let body;
 
     if (this.lang !== 'python') {
       ({ body, endLine } = this._parseJsBraceBody(startLine));
@@ -1113,9 +1113,9 @@ class ASTParserInstance {
         const paramsInfo = this._extractArrowParams(hist);
         if (paramsInfo) {
           const alreadyCovered = this._pendingFnNodes.some(f => f.range.startLine <= paramsInfo.line && paramsInfo.line <= f.range.endLine);
-          let body = [];
+          let body;
           let endLine = tok.line;
-          let spanEnd = i + 1;
+          let spanEnd;
           if (this.tokens[i + 1]?.value === '{') {
             const saved = this.pos;
             this.pos = i + 1;
@@ -1467,7 +1467,7 @@ class ASTParserInstance {
   parseTryStatement() {
     const tryKw = this.next();
     const body = [];
-    let endLine = tryKw.line;
+    let endLine;
 
     if (this.lang === 'python') {
       // Consume `try:` header, then the indented body; except/finally clauses

@@ -36,14 +36,14 @@ import { createInterface } from 'readline';
 const __filename = fileURLToPath(import.meta.url); // praxis-ignore — module's own path via import.meta.url, not user input
 const __dirname = dirname(__filename);
 const praxisDir = path.resolve(__dirname, '../..');
-import { execFileSync } from 'child_process';
+import { execFileSafe } from '../core/safe-exec.js';
 import chalk from 'chalk';
 import ora from 'ora';
 import { autoDetectProvider } from '../providers/llm-provider.js';
 import { auditCommand } from './audit.js';
 import { ASTParser } from '../core/ast/index.js';
 import * as output from '../utils/output.js';
-import { validatePlan, applyPlan, restoreSnapshots, isProtectedFixPath } from '../core/fix-plan.js';
+import { validatePlan, applyPlan, restoreSnapshots, isProtectedFixPath, appendFixLedger } from '../core/fix-plan.js';
 
 const SEV_RANK   = { critical: 4, high: 3, medium: 2, low: 1, info: 0 };
 const FIX_LOG_DIR  = '.praxis';
@@ -90,7 +90,7 @@ async function processFileFix({ provider, root, filePath, fileFindings, idx, opt
       const plan = planResult.plan;
 
       // Validate (allows new safe files like .env.example)
-      const validation = validatePlan(root, plan);
+      const validation = validatePlan(root, plan, { targetFile: filePath });
       if (!validation.ok) {
         console.log(chalk.yellow(`      Plan invalid: ${validation.reason}`));
         logFailure(root, { timestamp: new Date().toISOString(), file: filePath, findings: fileFindings.map(f => ({ title: f.title, line: f.line, rule: f.rule })), reason: 'validation-rejected', detail: validation.reason, plan });
@@ -115,7 +115,7 @@ async function processFileFix({ provider, root, filePath, fileFindings, idx, opt
       // Each distinct plan needs approval, unless an explicit auto mode is enabled.
       if (decision === null) {
         const risk = (plan.risk || 'medium').toLowerCase();
-        const policy = evaluateAutoAccept(options, risk);
+        const policy = evaluateAutoAccept(options, risk, plan, filePath);
         if (policy.accept) {
           decision = 'a';
           console.log(chalk.gray(`      (${policy.label}: auto-accepting)`));
@@ -123,7 +123,7 @@ async function processFileFix({ provider, root, filePath, fileFindings, idx, opt
           console.log(chalk.yellow(`      (ci: skipping ${risk}-risk plan — use --yolo to auto-accept)`));
           return { skippedEntry: { file: filePath, findings: fileFindings, reason: `ci-risk-too-high:${risk}` } };
         } else {
-          decision = await promptDecision(plan, root);
+          decision = await promptDecision(plan, root, filePath);
         }
       }
 
@@ -138,7 +138,7 @@ async function processFileFix({ provider, root, filePath, fileFindings, idx, opt
       // Revalidate after approval and roll back a partially applied plan on error.
       let applyErr = null;
       try {
-        snapshots = applyPlan(root, plan);
+        snapshots = applyPlan(root, plan, { targetFile: filePath });
       } catch (err) {
         applyErr = err.message;
       }
@@ -206,12 +206,12 @@ async function processFileFix({ provider, root, filePath, fileFindings, idx, opt
     let commitHash = null;
     if (branchCreated) {
       try {
-        execFileSync('git', ['add', '--', ...written], { cwd: root, stdio: 'pipe' });
+        execFileSafe('git', ['add', '--', ...written], { cwd: root, stdio: 'pipe' });
         const titles = fileFindings.slice(0, 3).map(f => f.title).join(', ');
         const more   = fileFindings.length > 3 ? ` (+${fileFindings.length - 3} more)` : '';
         const msg    = `fix(security): ${filePath} — ${titles}${more}`;
-        execFileSync('git', ['commit', '-m', msg], { cwd: root, stdio: 'pipe' });
-        commitHash = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf-8' }).trim();
+        execFileSafe('git', ['commit', '-m', msg], { cwd: root, stdio: 'pipe' });
+        commitHash = execFileSafe('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf-8' }).trim();
       } catch {
         // commit failed — most likely nothing staged because edits were no-ops
       }
@@ -275,6 +275,11 @@ async function agentFixCommandInner(targetPath = '.', options = {}) {
     } else if (state === 'dirty') {
       output.error('Working tree has uncommitted changes.');
       console.log(chalk.gray('  Commit or stash first, or pass --allow-dirty.'));
+      process.exitCode = 1;
+      return;
+    } else if (state === 'error') {
+      output.error('Could not verify the Git working-tree state; refusing to modify files.');
+      console.log(chalk.gray('  Fix Git access or pass --allow-dirty only if you accept the risk.'));
       process.exitCode = 1;
       return;
     }
@@ -349,7 +354,7 @@ async function agentFixCommandInner(targetPath = '.', options = {}) {
         ? `praxis/fixes-${stamp}`
         : String(options.branch);
       try {
-        execFileSync('git', ['checkout', '-b', branchName], { cwd: root, stdio: 'pipe' });
+        execFileSafe('git', ['checkout', '-b', branchName], { cwd: root, stdio: 'pipe' });
         branchCreated = branchName;
         console.log(chalk.gray(`  Branch: ${chalk.cyan(branchName)}`));
       } catch (err) {
@@ -439,8 +444,15 @@ async function agentFixCommandInner(targetPath = '.', options = {}) {
   console.log();
 }
 
-export function evaluateAutoAccept(options = {}, risk = 'medium') {
+export function evaluateAutoAccept(options = {}, risk = 'medium', plan = null, targetFile = '') {
   const normalizedRisk = String(risk || 'medium').toLowerCase();
+  if (plan) {
+    const files = Array.isArray(plan.files) ? plan.files : [];
+    const norm = value => String(value || '').replace(/\\/g, '/').replace(/^\.\//, '');
+    if (files.length !== 1 || norm(files[0]?.path) !== norm(targetFile)) {
+      return { accept: false, skipInCi: Boolean(options.ci), label: 'plan requires per-file approval' };
+    }
+  }
   if (options.yolo) return { accept: true, skipInCi: false, label: 'yolo' };
   if (options.ci) {
     return normalizedRisk === 'low'
@@ -586,7 +598,7 @@ verification failure (build break, failing test, or finding still present) and f
       },
     },
   };
-  let plan = null;
+  let plan;
   let rawResponse = '';
   try {
     plan = await provider.completeStructured(systemPrompt, userPrompt, PLAN_SCHEMA, { maxTokens: 8192, toolName: 'fix_plan' });
@@ -793,7 +805,7 @@ function severityLabel(sev) {
 
 function isDockerAvailable() {
   try {
-    execFileSync('docker', ['info'], { stdio: 'ignore' });
+    execFileSafe('docker', ['info'], { stdio: 'ignore' });
     return true;
   } catch {
     return false;
@@ -826,28 +838,13 @@ function detectTestCommand(root) {
 function runProjectCommand(root, command, timeoutMs = 300000) {
   const [cmd0, ...args] = command;
   try {
-    let stdout;
-    if (process.platform === 'win32' && /^npm$/.test(cmd0)) {
-      // npm is a .cmd shim on Windows — spawnSync of .cmd files returns EINVAL
-      // without a shell. Commands are fixed internal strings (no user input).
-      const line = `npm.cmd ${args.map(a => `"${a}"`).join(' ')}`;
-      stdout = execFileSync(line, {
-        cwd: root,
-        shell: true,
-        encoding: 'utf-8',
-        timeout: timeoutMs,
-        maxBuffer: 10 * 1024 * 1024,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-    } else {
-      stdout = execFileSync(cmd0, args, {
-        cwd: root,
-        encoding: 'utf-8',
-        timeout: timeoutMs,
-        maxBuffer: 10 * 1024 * 1024,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-    }
+    const stdout = execFileSafe(cmd0, args, {
+      cwd: root,
+      encoding: 'utf-8',
+      timeout: timeoutMs,
+      maxBuffer: 10 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
     return { ok: true, exitCode: 0, output: String(stdout).slice(-800) };
   } catch (err) {
     const output = String((err.stdout || '') + '\n' + (err.stderr || '')).slice(-800);
@@ -858,12 +855,12 @@ function runProjectCommand(root, command, timeoutMs = 300000) {
 
 async function rescanForFile(root, filePath, options) {
   if (options.sandbox && isDockerAvailable()) {
-    const stdout = execFileSync('docker', [
+    const stdout = execFileSafe('docker', [
       'run', '--rm',
       '-v', `${root}:/workspace`,
       '-v', `${praxisDir}:/opt/praxis:ro`,
       '-w', '/workspace',
-      'node:18-alpine',
+      'node:24-alpine',
       'node', '/opt/praxis/cli/bin/praxis.js', 'scan', '.', '--json', '--no-deps', '--no-ai'
     ], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] });
 
@@ -983,24 +980,18 @@ export async function verifyFile(root, filePath, originalFindings, options = {})
 // =============================================================================
 
 export function logFix(root, entry) {
-  const dir  = path.join(root, FIX_LOG_DIR);
-  const file = path.join(dir, FIX_LOG_FILE);
-  fs.mkdirSync(dir, { recursive: true });
-  fs.appendFileSync(file, JSON.stringify(entry) + '\n', 'utf8');
+  appendFixLedger(root, entry);
 }
 
 // Append a structured record for every plan that didn't produce an apply.
 // Useful for debugging regressions (the LLM said X, we rejected because Y).
 function logFailure(root, entry) {
-  const dir  = path.join(root, FIX_LOG_DIR);
-  const file = path.join(dir, 'failures.jsonl');
-  fs.mkdirSync(dir, { recursive: true });
   // Truncate raw response to keep the log readable
   const truncated = { ...entry };
   if (typeof truncated.raw === 'string' && truncated.raw.length > 4000) {
     truncated.raw = truncated.raw.slice(0, 4000) + '... [truncated]';
   }
-  fs.appendFileSync(file, JSON.stringify(truncated) + '\n', 'utf8');
+  appendFixLedger(root, truncated, 'failures.jsonl');
 }
 
 // Turn a structured plan failure into a user-facing one-liner.
@@ -1033,7 +1024,7 @@ function describePlanFailure(failure) {
 
 async function openPullRequest(root, branch, applied) {
   const ghAvailable = (() => {
-    try { execFileSync('gh', ['--version'], { stdio: 'pipe' }); return true; }
+    try { execFileSafe('gh', ['--version'], { stdio: 'pipe' }); return true; }
     catch { return false; }
   })();
   if (!ghAvailable) {
@@ -1044,7 +1035,7 @@ async function openPullRequest(root, branch, applied) {
   // Push branch
   console.log(chalk.gray('  Pushing branch...'));
   try {
-    execFileSync('git', ['push', '-u', 'origin', branch], { cwd: root, stdio: 'pipe' });
+    execFileSafe('git', ['push', '-u', 'origin', branch], { cwd: root, stdio: 'pipe' });
   } catch (err) {
     console.log(chalk.red(`  Push failed: ${err.message}`));
     return;
@@ -1074,9 +1065,9 @@ async function openPullRequest(root, branch, applied) {
   const title = `Security fixes: ${applied.length} file(s)`;
 
   console.log(chalk.gray('  Opening PR...'));
-  let prUrl = null;
+  let prUrl;
   try {
-    prUrl = execFileSync('gh', ['pr', 'create', '--title', title, '--body', body], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
+    prUrl = execFileSafe('gh', ['pr', 'create', '--title', title, '--body', body], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
     console.log(chalk.green(`  PR opened: ${prUrl}`));
   } catch (err) {
     console.log(chalk.red(`  PR creation failed: ${err.message}`));
@@ -1098,7 +1089,7 @@ async function openPullRequest(root, branch, applied) {
       `Review the fix PR and merge if it looks good.`,
     ].join('\n');
     try {
-      execFileSync('gh', ['pr', 'comment', String(originPr), '--body', note], { cwd: root, stdio: 'pipe' });
+      execFileSafe('gh', ['pr', 'comment', String(originPr), '--body', note], { cwd: root, stdio: 'pipe' });
       console.log(chalk.green(`  Commented on origin PR #${originPr}`));
     } catch (err) {
       console.log(chalk.yellow(`  Could not comment on origin PR #${originPr}: ${err.message}`));
@@ -1137,12 +1128,13 @@ function detectOriginPrNumber() {
 
 function checkGitState(root) {
   try {
-    execFileSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd: root, stdio: 'pipe' });
-  } catch {
-    return 'not-a-repo';
+    execFileSafe('git', ['rev-parse', '--is-inside-work-tree'], { cwd: root, stdio: 'pipe' });
+  } catch (err) {
+    const detail = `${err.stderr || ''} ${err.message || ''}`;
+    return /not a git repository/i.test(detail) ? 'not-a-repo' : 'error';
   }
   try {
-    const out = execFileSync('git', ['status', '--porcelain'], { cwd: root, stdio: 'pipe' }).toString();
+    const out = execFileSafe('git', ['status', '--porcelain'], { cwd: root, stdio: 'pipe' }).toString();
     const meaningful = out.split('\n').filter(line => {
       const path = line.slice(3).trim();
       if (!path) return false;
@@ -1152,13 +1144,13 @@ function checkGitState(root) {
     });
     return meaningful.length === 0 ? 'clean' : 'dirty';
   } catch {
-    return 'clean';
+    return 'error';
   }
 }
 
 function getCurrentBranch(root) {
   try {
-    return execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: root, stdio: 'pipe' }).toString().trim();
+    return execFileSafe('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: root, stdio: 'pipe' }).toString().trim();
   } catch {
     return null;
   }
@@ -1215,7 +1207,7 @@ async function confirm(question) {
 
 // Plan decision prompt with [e]dit support: opens the plan in $EDITOR for the
 // user to tweak, then re-validates. Loops until accept/skip/quit.
-async function promptDecision(plan, root) {
+async function promptDecision(plan, root, filePath) {
   while (true) {
     const raw = (await prompt(chalk.cyan('      [a]ccept  [s]kip  [e]dit  [q]uit > '))).trim().toLowerCase();
     if (['a', 'accept', 'y', 'yes'].includes(raw)) return 'a';
@@ -1226,7 +1218,7 @@ async function promptDecision(plan, root) {
       if (!edited) {
         console.log(chalk.yellow('      Edit cancelled — keeping original plan.'));
       } else {
-        const validation = validatePlan(root, edited);
+        const validation = validatePlan(root, edited, { targetFile: filePath });
         if (!validation.ok) {
           console.log(chalk.red(`      Edited plan invalid: ${validation.reason}`));
           console.log(chalk.gray('      Returning to prompt — try editing again, or skip.'));
@@ -1258,7 +1250,7 @@ async function editPlanInEditor(plan, root) {
     const parts = editor.trim().match(/"[^"]+"|\S+/g) || [];
     const [rawCmd, ...editorArgs] = parts;
     const editorCmd = rawCmd.replace(/^"|"$/g, '');
-    execFileSync(editorCmd, [...editorArgs.map(a => a.replace(/^"|"$/g, '')), tmpFile], { stdio: 'inherit', shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(editorCmd) });
+    execFileSafe(editorCmd, [...editorArgs.map(a => a.replace(/^"|"$/g, '')), tmpFile], { stdio: 'inherit' });
     const updated = JSON.parse(fs.readFileSync(tmpFile, 'utf8'));
     fs.unlinkSync(tmpFile);
     return updated;
@@ -1268,3 +1260,5 @@ async function editPlanInEditor(plan, root) {
     return null;
   }
 }
+
+export const _internals = { checkGitState };

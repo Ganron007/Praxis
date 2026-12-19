@@ -23,7 +23,7 @@ function agentStatus(report, agent) {
 export function mountInventory(root) {
   const report = state.selectedReport;
   const tab = state.inventoryTab || 'abom';
-  let body = '';
+  let body;
   if (tab === 'roster') {
     const counts = new Map();
     for (const f of report?.findings || []) counts.set(f.source || 'Unknown', (counts.get(f.source || 'Unknown') || 0) + 1);

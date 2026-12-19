@@ -62,6 +62,7 @@ import fs from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import { BaseAgent, createFinding, LEGAL_FINDING_CATEGORIES } from '../agents/base-agent.js';
+import { resolveProjectFile } from '../core/fs.js';
 
 const PLUGIN_DIR = '.praxis/agents';
 
@@ -187,16 +188,16 @@ export function listPluginFiles(rootPath) {
  * Scaffold a new plugin file in .praxis/agents/
  */
 export function scaffoldPlugin(rootPath, pluginName) {
-  const pluginDir = path.join(rootPath, PLUGIN_DIR);
+  let pluginDir = resolveProjectFile(rootPath, PLUGIN_DIR);
   if (!fs.existsSync(pluginDir)) {
     fs.mkdirSync(pluginDir, { recursive: true });
   }
+  resolveProjectFile(rootPath, PLUGIN_DIR);
 
   const safeName  = pluginName.replace(/[^a-zA-Z0-9_-]/g, '-');
   const className = safeName.replace(/-([a-z])/g, (_, c) => c.toUpperCase()).replace(/^[a-z]/, c => c.toUpperCase());
-  // .mjs so the plugin loads as ESM on every supported Node (Node 18 has no
-  // syntax detection for ambiguous .js in type-less projects).
-  const filePath  = path.join(pluginDir, `${safeName}.mjs`);
+  // .mjs keeps plugin ESM semantics explicit on every supported runtime.
+  const filePath  = resolveProjectFile(rootPath, path.join(PLUGIN_DIR, `${safeName}.mjs`));
 
   if (fs.existsSync(filePath)) {
     throw new Error(`Plugin already exists: ${filePath}`);
@@ -286,6 +287,6 @@ export default class ${className} extends BaseAgent {
 }
 `;
 
-  fs.writeFileSync(filePath, template, 'utf-8');
+  fs.writeFileSync(filePath, template, { encoding: 'utf-8', flag: 'wx' });
   return filePath;
 }

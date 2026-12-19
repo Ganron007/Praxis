@@ -3422,7 +3422,7 @@ describe('ConfigAuditor DOCKER_NO_USER (regression)', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-dockeruser-'));
     try {
       const file = path.join(dir, 'Dockerfile');
-      fs.writeFileSync(file, 'FROM node:20\nUSER 0\nCMD ["node", "index.js"]\n');
+      fs.writeFileSync(file, 'FROM node:24\nUSER 0\nCMD ["node", "index.js"]\n');
       const findings = await agent.analyze({ rootPath: dir, files: [file], recon: {}, options: {} });
       assert.ok(findings.some(f => f.rule === 'DOCKER_NO_USER'));
     } finally { cleanup(dir); }

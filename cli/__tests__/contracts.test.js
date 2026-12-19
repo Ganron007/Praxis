@@ -625,7 +625,7 @@ describe('Phase A, B & D — Precision, Differential AI/SARIF & Standards Contra
         const parsed = JSON.parse(body || '{}');
         const userMsg = parsed.messages?.find(m => m.role === 'user')?.content || '';
 
-        let reply = '[]';
+        let reply;
         if (userMsg.includes('Analyze these') && userMsg.includes('findingId')) {
           const jsonPart = userMsg.slice(userMsg.indexOf('Findings:\n') + 'Findings:\n'.length);
           const items = JSON.parse(jsonPart);
@@ -768,7 +768,7 @@ describe('Phase A, B & D — Precision, Differential AI/SARIF & Standards Contra
         requestCount++;
         const parsed = JSON.parse(body || '{}');
         const userMsg = parsed.messages?.find(m => m.role === 'user')?.content || '';
-        let reply = '[]';
+        let reply;
         if (userMsg.includes('Analyze these') && userMsg.includes('findingId')) {
           const jsonPart = userMsg.slice(userMsg.indexOf('Findings:\n') + 'Findings:\n'.length);
           const items = JSON.parse(jsonPart);
@@ -1262,6 +1262,15 @@ describe('command references resolve to the registry (CODE-04)', () => {
     const binSource = fs.readFileSync(CLI_ENTRY, 'utf8');
     const fixBlock = binSource.slice(binSource.indexOf(".command('env-template')"));
     assert.ok(fixBlock.slice(0, 400).includes("'--force'"), 'fix env-template must register --force (fix.js hint promises it)');
+  });
+
+  it('reports invalid integer options as clean Commander errors', () => {
+    const res = spawnSync(process.execPath, [CLI_ENTRY, 'scan', 'ai', '.', '--budget', 'nope'], { encoding: 'utf8', timeout: 30000 });
+    const out = `${res.stdout || ''}\n${res.stderr || ''}`;
+    assert.equal(res.status, 1, out);
+    assert.match(out, /argument 'nope' is invalid/i);
+    assert.match(out, /Invalid integer value for --budget/);
+    assert.doesNotMatch(out, /\n\s+at\s.*:\d+:\d+/, 'must not print a stack trace');
   });
 
   it('removed redteam surfaces fail with clean unknown-command errors (CORE-10)', () => {
@@ -1964,7 +1973,7 @@ describe('DELTA provider hardening contracts', () => {
 });
 
 describe('CFG-01 safe transparent LLM configuration', () => {
-  const CFG_KEYS = ['OPENAI_API_KEY', 'PRAXIS_LLM_MODEL', 'CFG_TEST_KEY', 'PRAXIS_HOME', 'PRAXIS_LLM_PROVIDER', 'OPENAI_BASE_URL'];
+  const CFG_KEYS = ['OPENAI_API_KEY', 'PRAXIS_LLM_MODEL', 'PRAXIS_HOME', 'PRAXIS_LLM_PROVIDER', 'OPENAI_BASE_URL'];
   async function withCleanEnv(fn) {
     const saved = {};
     for (const k of CFG_KEYS) { saved[k] = process.env[k]; delete process.env[k]; }
@@ -1979,31 +1988,31 @@ describe('CFG-01 safe transparent LLM configuration', () => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-cfg-cwd-'));
     const emptyCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-cfg-empty-'));
     const savedHome = process.env.PRAXIS_HOME;
-    const savedKey = process.env.CFG_TEST_KEY;
+    const savedKey = process.env.PRAXIS_LLM_MODEL;
     try {
       process.env.PRAXIS_HOME = home;
-      delete process.env.CFG_TEST_KEY;
+      delete process.env.PRAXIS_LLM_MODEL;
       assert.equal(getGlobalEnvPath(), path.join(home, '.praxis', '.env'));
       fs.mkdirSync(path.join(home, '.praxis'), { recursive: true });
-      fs.writeFileSync(path.join(home, '.praxis', '.env'), 'CFG_TEST_KEY=global-value\n');
-      fs.writeFileSync(path.join(cwd, '.env'), 'CFG_TEST_KEY=cwd-value\n');
+      fs.writeFileSync(path.join(home, '.praxis', '.env'), 'PRAXIS_LLM_MODEL=global-value\n');
+      fs.writeFileSync(path.join(cwd, '.env'), 'PRAXIS_LLM_MODEL=cwd-value\n');
 
       loadUserEnv(cwd);
-      assert.equal(process.env.CFG_TEST_KEY, 'cwd-value', 'cwd/.env beats global');
-      assert.equal(getEnvSource('CFG_TEST_KEY'), 'cwd:.env');
+      assert.equal(process.env.PRAXIS_LLM_MODEL, 'cwd-value', 'cwd/.env beats global');
+      assert.equal(getEnvSource('PRAXIS_LLM_MODEL'), 'cwd:.env');
 
-      delete process.env.CFG_TEST_KEY;
+      delete process.env.PRAXIS_LLM_MODEL;
       loadUserEnv(emptyCwd);
-      assert.equal(process.env.CFG_TEST_KEY, 'global-value', 'global fills when cwd has no file');
-      assert.equal(getEnvSource('CFG_TEST_KEY'), 'global:~/.praxis/.env');
+      assert.equal(process.env.PRAXIS_LLM_MODEL, 'global-value', 'global fills when cwd has no file');
+      assert.equal(getEnvSource('PRAXIS_LLM_MODEL'), 'global:~/.praxis/.env');
 
-      process.env.CFG_TEST_KEY = 'real-env-value';
+      process.env.PRAXIS_LLM_MODEL = 'real-env-value';
       loadUserEnv(cwd);
-      assert.equal(process.env.CFG_TEST_KEY, 'real-env-value', 'real env wins over both files');
-      assert.equal(getEnvSource('CFG_TEST_KEY'), 'env');
+      assert.equal(process.env.PRAXIS_LLM_MODEL, 'real-env-value', 'real env wins over both files');
+      assert.equal(getEnvSource('PRAXIS_LLM_MODEL'), 'env');
     } finally {
       if (savedHome === undefined) delete process.env.PRAXIS_HOME; else process.env.PRAXIS_HOME = savedHome;
-      if (savedKey === undefined) delete process.env.CFG_TEST_KEY; else process.env.CFG_TEST_KEY = savedKey;
+      if (savedKey === undefined) delete process.env.PRAXIS_LLM_MODEL; else process.env.PRAXIS_LLM_MODEL = savedKey;
       fs.rmSync(home, { recursive: true, force: true });
       fs.rmSync(cwd, { recursive: true, force: true });
       fs.rmSync(emptyCwd, { recursive: true, force: true });

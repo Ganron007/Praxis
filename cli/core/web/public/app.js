@@ -3,7 +3,7 @@
  * Config is re-fetched on EVERY refresh (v2.1.0 stale-badge lesson):
  * the mode badge and LLM status always reflect the live server.
  */
-import { api, poll, setUnauthorizedHandler, requestAuth, setToken, isAuthSuppressed, onAuthSuppressed } from './api.js';
+import { api, poll, setUnauthorizedHandler, requestAuth, setToken, getToken, isAuthSuppressed, isAuthPending, onAuthSuppressed } from './api.js';
 import { esc, toast, onAction, initDelegation } from './dom.js';
 import { state, loadBootstrap } from './state.js';
 import { registerRoute, setRouteContext, initRouter, go, renderCurrentView } from './router.js';
@@ -145,12 +145,20 @@ async function cancelJob(jobId) {
 }
 
 async function refreshAll() {
+  // Do not start another unauthenticated request while the token modal is
+  // pending or after the user explicitly cancels. Previously every 3s poll
+  // issued three fresh 401s while the modal was open.
+  if (isAuthPending() || isAuthSuppressed()) return;
   // Background poll calls are `silent`: they join an open token modal, open
   // one on the first 401, and stay quiet after an explicit cancel (no
   // 3-modal spam per poll against a remote server).
   try {
     state.config = await api('GET', '/api/config', undefined, { silent: true });
-  } catch { /* keep last-known config; next tick retries */ }
+  } catch (err) {
+    // Config is the auth canary. If it is unauthorized, projects/jobs would
+    // only duplicate the same 401; wait for sign-in before polling them.
+    if (err.status === 401) return;
+  }
   try { state.projects = (await api('GET', '/api/projects', undefined, { silent: true })).projects || []; } catch {}
   let jobs = [];
   try { jobs = (await api('GET', '/api/jobs', undefined, { silent: true })).jobs || []; } catch {}
@@ -321,11 +329,21 @@ function init() {
   });
 
   initRouter();
-  refreshAll().then(() => {
+  const refresh = () => refreshAll().then(() => {
     // Deep-link: land on the selected report's findings when arriving with params.
     lastScansJobsSig = jobsSignature(state.jobs);
     renderCurrentView();
   }).catch(() => {});
+  // Remote auth is known from the non-secret shell bootstrap, so prompt before
+  // the first API call instead of generating an avoidable 401 console error.
+  if (state.bootstrap.authRequired && !getToken()) {
+    requestAuth({ interactive: true }).then(token => {
+      if (token) setToken(token);
+      refresh();
+    });
+  } else {
+    refresh();
+  }
   poll(() => refreshAll(), 3000);
 }
 

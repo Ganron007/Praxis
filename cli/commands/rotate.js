@@ -23,7 +23,7 @@
 import fs from 'fs';
 import path from 'path';
 import readline from 'readline';
-import { execFileSync } from 'child_process';
+import { execFileSafe } from '../core/safe-exec.js';
 import chalk from 'chalk';
 import ora from 'ora';
 import { discoverProjectFiles, scanFileSecrets } from '../core/scanner.js';
@@ -398,9 +398,9 @@ function openBrowser(url) {
   if (!safeUrl) return false;
   try {
     const platform = process.platform;
-    if (platform === 'win32') execFileSync('cmd', ['/c', 'start', '', safeUrl], { stdio: 'ignore' }); // praxis-ignore — safeUrl is https-only & metachar-validated
-    else if (platform === 'darwin') execFileSync('open', [safeUrl], { stdio: 'ignore' }); // praxis-ignore
-    else execFileSync('xdg-open', [safeUrl], { stdio: 'ignore' }); // praxis-ignore
+    if (platform === 'win32') execFileSafe('cmd', ['/c', 'start', '', safeUrl], { stdio: 'ignore' }); // praxis-ignore — safeUrl is https-only & metachar-validated
+    else if (platform === 'darwin') execFileSafe('open', [safeUrl], { stdio: 'ignore' }); // praxis-ignore
+    else execFileSafe('xdg-open', [safeUrl], { stdio: 'ignore' }); // praxis-ignore
     return true;
   } catch {
     return false;

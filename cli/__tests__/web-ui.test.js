@@ -538,7 +538,7 @@ describe('web — HTTP guards and read-only guarantee', () => {
     assert.ok(findingsJs.includes('data-action="open-finding"'), 'findings rows must open via delegated data-action');
   });
 
-  it('pins v2.3.0 screenshot-audit regressions (hidden pill, mobile menu, drawer escaping, favicon)', async () => {
+  it('pins GA screenshot-audit regressions (hidden pill, mobile menu, drawer escaping, favicon)', async () => {
     const { STATIC_ASSETS } = await import('../core/web/ui.js');
     const readAsset = (urlPath) => fs.readFileSync(STATIC_ASSETS[urlPath].file, 'utf8');
     // Author display rules on .pill must not override the [hidden] attribute:
@@ -663,7 +663,7 @@ describe('web — HTTP guards and read-only guarantee', () => {
     assert.deepEqual(missing, {}, `static UI classes missing from CSS bundle: ${JSON.stringify(missing)}`);
   });
 
-  it('pins v2.3.0 browser-verified UX fixes (drill-down, standards search focus, modal Enter/dismiss, portfolio Scan)', async () => {
+  it('pins GA browser-verified UX fixes (drill-down, standards search focus, modal Enter/dismiss, portfolio Scan)', async () => {
     const { STATIC_ASSETS } = await import('../core/web/ui.js');
     const readAsset = (urlPath) => fs.readFileSync(STATIC_ASSETS[urlPath].file, 'utf8');
     const app = readAsset('/assets/app.js');
@@ -711,9 +711,14 @@ describe('web — HTTP guards and read-only guarantee', () => {
     assert.ok(dom.includes("closest('[data-submit]')"), 'dom.js must delegate Enter key on [data-submit]');
     assert.ok(apiJs.includes('inflightAuth'), 'api.js must coalesce concurrent 401 prompts onto one modal');
     assert.ok(apiJs.includes('authSuppressed'), 'api.js must suppress poll auth popups after explicit cancel');
+    assert.ok(apiJs.includes('export function isAuthPending()'), 'api.js must expose pending-auth state to the poll loop');
+    assert.ok(app.includes('isAuthPending() || isAuthSuppressed()'), 'refreshAll must not poll while auth is pending or cancelled');
+    assert.ok(app.includes('if (err.status === 401) return;'), 'config 401 must stop projects/jobs from duplicating auth failures');
     assert.ok(app.includes('requestAuth({ interactive: true })'), 'Sign in action must re-open the token modal explicitly');
     assert.ok(app.includes("silent: true"), 'background refreshAll calls must be marked silent');
     assert.ok(app.includes('id="btn-signin"') || (await import('../core/web/ui.js')).renderFrontend().includes('id="btn-signin"'), 'shell must carry the Sign in button');
+    assert.ok((await import('../core/web/ui.js')).renderFrontend({ authRequired: true }).includes('"authRequired":true'), 'remote shell bootstrap must advertise auth requirement before API calls');
+    assert.ok(app.includes('state.bootstrap.authRequired && !getToken()'), 'app must prompt from bootstrap before the first authenticated API request');
 
     // 5) Portfolio project cards carry an actionable Scan button.
     assert.ok(portfolio.includes('data-action="scan-project"'), 'portfolio project rows must render a Scan button');

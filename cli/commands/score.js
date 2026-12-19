@@ -94,7 +94,7 @@ export async function scoreCommand(targetPath = '.', options = {}) {
   const spinner = jsonMode ? null : ora({ text: 'Scanning for secrets and vulnerabilities...', color: 'cyan' }).start();
 
   let findings = [];
-  let filesScanned = 0;
+  let filesScanned;
 
   try {
     const files = await discoverProjectFiles(absolutePath, {

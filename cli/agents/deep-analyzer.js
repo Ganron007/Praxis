@@ -773,11 +773,11 @@ export class DeepAnalyzer {
       .replace(/\s*```\s*$/i, '')
       .trim();
 
-    let parsed = null;
+    let parsed;
     try {
       parsed = JSON.parse(cleaned);
     } catch {
-      parsed = null;
+      // Fall back to extracting a JSON array from the surrounding prose.
     }
 
     // Reasoning models often emit prose before/after the JSON despite

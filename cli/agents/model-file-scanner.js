@@ -102,7 +102,7 @@ export class ModelFileScanner extends BaseAgent {
     const { rootPath } = context;
     const findings = [];
 
-    let modelFiles = [];
+    let modelFiles;
     try {
       modelFiles = await fg(MODEL_GLOBS, {
         cwd: rootPath,

@@ -116,6 +116,10 @@ export class PromptInjectionProber extends BaseAgent {
         let match;
         while ((match = probe.regex.exec(content)) !== null) {
           const idx = match.index;
+          const zeroLength = match[0].length === 0;
+          // Advance before any suppression continue: a zero-length probe on a
+          // suppressed/rule-table line must never spin synchronously forever.
+          if (zeroLength) probe.regex.lastIndex = idx + 1;
           const before = content.slice(0, idx);
           const lineNum = before.split('\n').length;
           const lastNl = before.lastIndexOf('\n');
@@ -143,7 +147,7 @@ export class PromptInjectionProber extends BaseAgent {
           findings.push(finding);
 
           if (!probe.regex.global) break;
-          if (match.index === probe.regex.lastIndex) probe.regex.lastIndex++;
+          if (!zeroLength && match.index === probe.regex.lastIndex) probe.regex.lastIndex++;
         }
       }
     }

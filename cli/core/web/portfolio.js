@@ -29,7 +29,7 @@ export function buildPortfolio(projects, loadLatest, { now = Date.now(), staleMs
   const categoryTotals = new Map();
 
   for (const project of projects || []) {
-    let latest = null;
+    let latest;
     try { latest = loadLatest(project); } catch { latest = null; }
     if (!latest?.report) {
       rows.push({

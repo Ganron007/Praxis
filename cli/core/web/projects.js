@@ -106,7 +106,7 @@ export function listProjects() {
         present = fs.statSync(p.root).isDirectory();
       } catch { present = false; }
     }
-    let defaultReportsDir = null;
+    let defaultReportsDir;
     try {
       defaultReportsDir = resolveScanDirs(p.root, null).reportsDir;
     } catch { defaultReportsDir = null; }

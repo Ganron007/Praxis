@@ -74,7 +74,7 @@ export async function legalCommand(targetPath = '.', options = {}) {
     : ora({ text: 'Scanning dependency manifests…', color: 'cyan' }).start();
 
   const agent = new LegalRiskAgent();
-  let findings = [];
+  let findings;
 
   try {
     findings = await agent.analyze({ rootPath: absolutePath, files: [] });

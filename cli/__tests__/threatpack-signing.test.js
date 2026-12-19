@@ -127,12 +127,14 @@ describe('threatpack signing (FEAT-03)', () => {
       assert.equal(state.feedApplied, 0);
       assert.match(state.signatureReason, /no signature/);
 
-      // Bundled-seed fallback (fetchedRemote:false, unsigned) — not a rejected
-      // remote overlay: status 'seed', seed probes stay authoritative, and
-      // scan-time warnings must not fire for this state.
+      // A modified unsigned pack must fail closed even when transport metadata
+      // claims it is the bundled-seed fallback.
       fs.writeFileSync(feedPath, JSON.stringify({ threatPack: { ...basePack(), fetchedRemote: false } }));
       state = loadThreatPackState({ seedPath, feedPath, trustedKeys });
-      assert.equal(state.signatureStatus, 'seed');
+      assert.equal(state.signatureStatus, 'missing');
+      assert.equal(state.feedApplied, 0);
+      assert.equal(state.feedRejected, 2);
+      assert.ok(!state.probes.some(p => p.id === 'TP-X'));
       assert.ok(state.probes.some(p => p.id === 'TP-SEED'));
 
       // Older signed feed — version gate still rejects.

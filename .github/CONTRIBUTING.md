@@ -1,7 +1,7 @@
 # Contributing to Praxis
 
 Thanks for considering a contribution. Praxis is a single-binary, AI-native
-security CLI — ESM Node.js ≥18, no CLI build step, runs from source.
+security CLI — ESM Node.js ≥24.15, no CLI build step, runs from source.
 
 ## Quick start
 
@@ -50,7 +50,7 @@ node cli/bin/praxis.js scan .            # dogfood self-scan (CI runs this)
 node scripts/check-determinism.mjs .     # two scans must agree on file::rule
 ```
 
-CI runs the test matrix on Node 18, 20, 22 and 24, plus a determinism gate and a package
+CI runs the test matrix on Node 24 and 26 (Linux) plus Node 24 (Windows), plus a determinism gate and a package
 build. A detection change is expected to alter results — the determinism gate exists so
 that identical inputs produce stable finding identities. Intended rule changes
 between commits do not excuse drift between two runs of the same checkout.

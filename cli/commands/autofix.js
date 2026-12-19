@@ -26,7 +26,7 @@
 
 import fs from 'fs';
 import path from 'path';
-import { execFileSync } from 'child_process';
+import { execFileSafe } from '../core/safe-exec.js';
 import chalk from 'chalk';
 import * as output from '../utils/output.js';
 import { resolveProjectFile } from '../core/fs.js';
@@ -159,7 +159,7 @@ export async function autofixCommand(options = {}) {
 
   console.log(chalk.gray(`  Creating branch: ${branchName}`));
   try {
-    execFileSync('git', ['checkout', '-b', branchName], { cwd: rootPath, stdio: 'pipe' });
+    execFileSafe('git', ['checkout', '-b', branchName], { cwd: rootPath, stdio: 'pipe' });
   } catch (err) {
     output.error(`Failed to create branch: ${err.message}`);
     process.exitCode = 1;
@@ -190,8 +190,8 @@ export async function autofixCommand(options = {}) {
   if (applied.length === 0) {
     console.log(chalk.yellow('\n  No files were changed. Cleaning up branch...'));
     try {
-      execFileSync('git', ['checkout', currentBranch], { cwd: rootPath, stdio: 'pipe' });
-      execFileSync('git', ['branch', '-D', branchName], { cwd: rootPath, stdio: 'pipe' });
+      execFileSafe('git', ['checkout', currentBranch], { cwd: rootPath, stdio: 'pipe' });
+      execFileSafe('git', ['branch', '-D', branchName], { cwd: rootPath, stdio: 'pipe' });
     } catch { /* ignore cleanup errors */ }
     return;
   }
@@ -201,7 +201,7 @@ export async function autofixCommand(options = {}) {
 
   try {
     const filesToStage = [...new Set(applied.map(f => path.resolve(rootPath, f.file)))];
-    execFileSync('git', ['add', ...filesToStage], { cwd: rootPath, stdio: 'pipe' });
+    execFileSafe('git', ['add', ...filesToStage], { cwd: rootPath, stdio: 'pipe' });
 
     const commitMsg = [
       `fix(security): apply praxis autofix annotations`,
@@ -213,12 +213,12 @@ export async function autofixCommand(options = {}) {
       'Review each annotation and apply the suggested code change.',
     ].join('\n');
 
-    execFileSync('git', ['commit', '-m', commitMsg], { cwd: rootPath, stdio: 'pipe' });
+    execFileSafe('git', ['commit', '-m', commitMsg], { cwd: rootPath, stdio: 'pipe' });
     console.log(chalk.green('  Committed.'));
   } catch (err) {
     output.error(`Commit failed: ${err.message}`);
     // Restore branch state
-    try { execFileSync('git', ['checkout', currentBranch], { cwd: rootPath, stdio: 'pipe' }); } catch { /* ignore */ }
+    try { execFileSafe('git', ['checkout', currentBranch], { cwd: rootPath, stdio: 'pipe' }); } catch { /* ignore */ }
     process.exitCode = 1;
     return;
   }
@@ -226,7 +226,7 @@ export async function autofixCommand(options = {}) {
   // ── Push and open PR ─────────────────────────────────────────────────────
   console.log(chalk.gray('  Pushing branch...'));
   try {
-    execFileSync('git', ['push', '-u', 'origin', branchName], { cwd: rootPath, stdio: 'pipe' });
+    execFileSafe('git', ['push', '-u', 'origin', branchName], { cwd: rootPath, stdio: 'pipe' });
   } catch (err) {
     console.log(chalk.yellow(`  Push failed: ${err.message}`));
     console.log(chalk.gray(`  Branch created locally: ${branchName}`));
@@ -243,7 +243,7 @@ export async function autofixCommand(options = {}) {
 
   if (ghAvailable) {
     try {
-      const result = execFileSync('gh', [
+      const result = execFileSafe('gh', [
         'pr', 'create',
         '--title', prTitle,
         '--body', prBody,
@@ -382,7 +382,7 @@ function findLastReport(rootPath) {
 
 function isGitRepo(rootPath) {
   try {
-    execFileSync('git', ['rev-parse', '--git-dir'], { cwd: rootPath, stdio: 'pipe' });
+    execFileSafe('git', ['rev-parse', '--git-dir'], { cwd: rootPath, stdio: 'pipe' });
     return true;
   } catch {
     return false;
@@ -391,7 +391,7 @@ function isGitRepo(rootPath) {
 
 function getCurrentBranch(rootPath) {
   try {
-    return execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: rootPath, encoding: 'utf-8', stdio: 'pipe' }).trim();
+    return execFileSafe('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: rootPath, encoding: 'utf-8', stdio: 'pipe' }).trim();
   } catch {
     return 'main';
   }
@@ -399,7 +399,7 @@ function getCurrentBranch(rootPath) {
 
 function isCommandAvailable(cmd) {
   try {
-    execFileSync(cmd, ['--version'], { stdio: 'pipe' });
+    execFileSafe(cmd, ['--version'], { stdio: 'pipe' });
     return true;
   } catch {
     return false;

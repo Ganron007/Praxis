@@ -29,9 +29,9 @@ the VS Code extension.
 ## GitHub and Marketplace
 
 1. Commit the complete release and push it. Wait for CI to pass on that exact
-   commit, including all four Node versions, determinism, package/editor checks,
-   and the local Action smoke test.
-2. Create an annotated immutable version tag, such as `v2.3.0`, on that commit.
+   commit, including the Linux Node 24/26 and Windows Node 24 matrix legs,
+   determinism, package/editor checks, and the local Action smoke test.
+2. Create an annotated immutable version tag, such as `v3.0.0`, on that commit.
    Never replace a previously published version tag with different source.
 3. Pack the committed source with `npm pack`. Attach the tarball and its SHA-256
    checksum to the GitHub release, using the reviewed release notes.
@@ -48,7 +48,7 @@ the VS Code extension.
 The maintainer publishes npm separately from the same clean, committed checkout:
 
 ```bash
-git checkout v2.3.0
+git checkout v3.0.0
 npm ci
 npm publish
 ```

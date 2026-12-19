@@ -16,7 +16,35 @@
 
 import fs from 'fs';
 import path from 'path';
+import { redactFinding } from '../core/output/redact.js';
 import { getEnvSource } from '../core/env.js';
+
+function isLoopbackHostname(hostname) {
+  const host = String(hostname || '').replace(/^\[|\]$/g, '').toLowerCase();
+  return host === 'localhost' || host === '127.0.0.1' || host === '::1';
+}
+
+function sanitizeEndpoint(raw) {
+  const text = String(raw || '');
+  try {
+    const url = new URL(text);
+    if (url.username) url.username = '***';
+    if (url.password) url.password = '***';
+    if (url.search) url.search = '?***';
+    if (url.hash) url.hash = '#***';
+    return url.toString();
+  } catch {
+    return text
+      .replace(/(https?:\/\/)[^@\s]+@/gi, '$1***@')
+      .replace(/([?&](?:access_token|token|api_key|key)=)[^&\s]+/gi, '$1***');
+  }
+}
+
+function sanitizeProviderText(text, apiKey = '') {
+  let out = sanitizeEndpoint(text);
+  if (apiKey) out = out.split(String(apiKey)).join('***');
+  return out;
+}
 
 // =============================================================================
 // PROVIDER INTERFACE
@@ -37,7 +65,10 @@ class BaseLLMProvider {
         parsed = null;
       }
       if (!parsed || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:')) {
-        throw new Error(`Invalid LLM base URL scheme (http/https only): ${String(options.baseUrl).slice(0, 80)}`);
+        throw new Error(`Invalid LLM base URL scheme (http/https only): ${sanitizeEndpoint(options.baseUrl).slice(0, 120)}`);
+      }
+      if (parsed.protocol === 'http:' && !isLoopbackHostname(parsed.hostname) && process.env.PRAXIS_ALLOW_INSECURE_HTTP !== '1') {
+        throw new Error(`Insecure HTTP LLM endpoint refused: ${sanitizeEndpoint(options.baseUrl).slice(0, 120)} (use HTTPS, loopback, or PRAXIS_ALLOW_INSECURE_HTTP=1)`);
       }
     }
     this.baseUrl = options.baseUrl || null;
@@ -158,14 +189,17 @@ class BaseLLMProvider {
   }
 
   buildClassificationPrompt(findings, _context) {
-    const items = findings.map(f => ({
-      id: `${f.file}:${f.line}`,
-      rule: f.rule,
-      severity: f.severity,
-      title: f.title,
-      matched: f.matched?.slice(0, 100),
-      description: f.description,
-    }));
+    const items = findings.map(f => {
+      const safe = redactFinding(f);
+      return {
+        id: `${safe.file}:${safe.line}`,
+        rule: safe.rule,
+        severity: safe.severity,
+        title: safe.title,
+        matched: safe.matched?.slice(0, 100),
+        description: safe.description,
+      };
+    });
 
     return `Classify each finding as REAL or FALSE_POSITIVE. For REAL findings, provide a specific fix.
 
@@ -225,7 +259,7 @@ class AnthropicProvider extends BaseLLMProvider {
 
   async complete(systemPrompt, userPrompt, options = {}) {
     const timeoutMs = options.timeoutMs ?? 60_000;
-    const response = await fetch(this.baseUrl, {
+    const response = await fetch(this.baseUrl, { redirect: 'error',
       method: 'POST',
       headers: {
         'x-api-key': this.apiKey,
@@ -243,7 +277,7 @@ class AnthropicProvider extends BaseLLMProvider {
 
     if (!response.ok) {
       const body = await response.text().catch(() => '');
-      throw new Error(`Anthropic API error: HTTP ${response.status} ${body.slice(0, 200)}`);
+      throw new Error(`Anthropic API error: HTTP ${response.status} ${sanitizeProviderText(body.slice(0, 200), this.apiKey)}`);
     }
 
     const data = await response.json();
@@ -264,7 +298,7 @@ class AnthropicProvider extends BaseLLMProvider {
    */
   async completeWithTools(systemPrompt, userPrompt, toolName, inputSchema, options = {}) {
     const timeoutMs = options.timeoutMs ?? 60_000;
-    const response = await fetch(this.baseUrl, {
+    const response = await fetch(this.baseUrl, { redirect: 'error',
       method: 'POST',
       headers: {
         'x-api-key': this.apiKey,
@@ -288,7 +322,7 @@ class AnthropicProvider extends BaseLLMProvider {
 
     if (!response.ok) {
       const body = await response.text().catch(() => '');
-      throw new Error(`Anthropic API error: HTTP ${response.status} ${body.slice(0, 200)}`);
+      throw new Error(`Anthropic API error: HTTP ${response.status} ${sanitizeProviderText(body.slice(0, 200), this.apiKey)}`);
     }
 
     const data = await response.json();
@@ -325,7 +359,7 @@ class OpenAIProvider extends BaseLLMProvider {
 
     const send = async (maxTokens) => {
       const reqBody = { ...body, max_tokens: maxTokens };
-      const response = await fetch(this.baseUrl, {
+      const response = await fetch(this.baseUrl, { redirect: 'error',
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${this.apiKey}`,
@@ -375,7 +409,7 @@ class OpenAIProvider extends BaseLLMProvider {
       body.max_tokens = options.maxTokens || 16384;
     }
 
-    const response = await fetch(this.baseUrl, {
+    const response = await fetch(this.baseUrl, { redirect: 'error',
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${this.apiKey}`,
@@ -388,7 +422,7 @@ class OpenAIProvider extends BaseLLMProvider {
 
     if (!response.ok) {
       const errBody = await response.text().catch(() => '');
-      throw new Error(`${this.name} API error: HTTP ${response.status} ${errBody.slice(0, 200)}`);
+      throw new Error(`${this.name} API error: HTTP ${response.status} ${sanitizeProviderText(errBody.slice(0, 200), this.apiKey)}`);
     }
 
     const reader  = response.body.getReader();
@@ -439,7 +473,7 @@ class GoogleProvider extends BaseLLMProvider {
     const generationConfig = { maxOutputTokens: options.maxTokens || 2048 };
     if (options.jsonMode) generationConfig.responseMimeType = 'application/json';
 
-    const response = await fetch(url, { // praxis-ignore SSRF_USER_URL_FETCH - operator-set base URL, scheme-validated in constructor
+    const response = await fetch(url, { redirect: 'error', // praxis-ignore SSRF_USER_URL_FETCH - operator-set base URL, scheme-validated in constructor
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -503,7 +537,7 @@ class OllamaProvider extends BaseLLMProvider {
     if (numCtx) body.options = { num_ctx: Number(numCtx) };
     let response;
     try {
-      response = await fetch(this.baseUrl, {
+      response = await fetch(this.baseUrl, { redirect: 'error',
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -511,12 +545,12 @@ class OllamaProvider extends BaseLLMProvider {
       });
     } catch (err) {
       const cause = err?.cause?.code || err?.cause?.message || err?.message || String(err);
-      throw new Error(`Ollama request to ${this.baseUrl} failed (${cause})`);
+      throw new Error(`Ollama request to ${sanitizeEndpoint(this.baseUrl)} failed (${sanitizeProviderText(cause, this.apiKey)})`, { cause: err });
     }
 
     if (!response.ok) {
       const detail = await response.text().catch(() => '');
-      throw new Error(`Ollama error: HTTP ${response.status}${detail ? ` ${detail.slice(0, 200)}` : ''}`);
+      throw new Error(`Ollama error: HTTP ${response.status}${detail ? ` ${sanitizeProviderText(detail.slice(0, 200), this.apiKey)}` : ''}`);
     }
 
     const data = await response.json();
@@ -569,7 +603,7 @@ class GemmaProvider extends OllamaProvider {
   async classify(findings, context) {
     const prompt = this.buildClassificationPrompt(findings, context);
 
-    const response = await fetch(this.baseUrl, {
+    const response = await fetch(this.baseUrl, { redirect: 'error',
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -659,7 +693,7 @@ class OpenAICompatibleProvider extends OpenAIProvider {
     }
 
     const send = async (maxTokens) => {
-      const response = await fetch(this.baseUrl, {
+      const response = await fetch(this.baseUrl, { redirect: 'error',
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${this.apiKey}`,
@@ -671,7 +705,7 @@ class OpenAICompatibleProvider extends OpenAIProvider {
 
       if (!response.ok) {
         const errBody = await response.text().catch(() => '');
-        throw new Error(`${this.name} API error: HTTP ${response.status} ${errBody.slice(0, 200)}`);
+        throw new Error(`${this.name} API error: HTTP ${response.status} ${sanitizeProviderText(errBody.slice(0, 200), this.apiKey)}`);
       }
       return response.json();
     };
@@ -701,7 +735,7 @@ class OpenAICompatibleProvider extends OpenAIProvider {
    * Used by DeepAnalyzer multi-tier pipeline on non-Anthropic providers.
    */
   async completeWithTools(systemPrompt, userPrompt, toolName, inputSchema, options = {}) {
-    const response = await fetch(this.baseUrl, {
+    const response = await fetch(this.baseUrl, { redirect: 'error',
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${this.apiKey}`,
@@ -729,7 +763,7 @@ class OpenAICompatibleProvider extends OpenAIProvider {
 
     if (!response.ok) {
       const body = await response.text().catch(() => '');
-      throw new Error(`${this.name} API error: HTTP ${response.status} ${body.slice(0, 200)}`);
+      throw new Error(`${this.name} API error: HTTP ${response.status} ${sanitizeProviderText(body.slice(0, 200), this.apiKey)}`);
     }
 
     const data = await response.json();
@@ -1010,7 +1044,7 @@ function isCwdDir(rootPath) {
  * CLI flags). Never returns or logs any raw key material.
  */
 export function describeLlmConfig(rootPath, options = {}) {
-  let provider = null;
+  let provider;
   try { provider = autoDetectProvider(rootPath, options); } catch { provider = null; }
   if (!provider) {
     return { configured: false, provider: null, model: null, endpointHost: null, source: 'none', local: false };

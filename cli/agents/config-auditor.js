@@ -26,7 +26,7 @@ export const DOCKERFILE_PATTERNS = [
     severity: 'medium',
     cwe: 'CWE-1104',
     description: ':latest tag is mutable and can change unexpectedly. Pin to a specific version.',
-    fix: 'Pin to specific version: FROM node:20-alpine instead of FROM node:latest',
+    fix: 'Pin to specific version: FROM node:24-alpine instead of FROM node:latest',
   },
   {
     rule: 'DOCKER_ADD_REMOTE',

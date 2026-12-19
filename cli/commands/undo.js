@@ -17,7 +17,7 @@
 import fs from 'fs';
 import path from 'path';
 import writeFileAtomic from 'write-file-atomic';
-import { reversePlan } from '../core/fix-plan.js';
+import { reversePlan, resolveFixLedger } from '../core/fix-plan.js';
 import chalk from 'chalk';
 import * as output from '../utils/output.js';
 
@@ -25,11 +25,11 @@ const FIX_LOG_PATH = '.praxis/fixes.jsonl';
 
 export async function undoCommand(targetPath = '.', options = {}) {
   const root    = path.resolve(targetPath);
-  const logPath = path.join(root, FIX_LOG_PATH);
-
-  if (!fs.existsSync(logPath)) {
-    output.error(`No fix log found at ${FIX_LOG_PATH}`);
-    console.log(chalk.gray('  Run `praxis fix interactive` or `praxis fix quick` first to apply fixes.'));
+  let logPath;
+  try {
+    logPath = resolveFixLedger(root).file;
+  } catch (err) {
+    output.error(`Unsafe or missing fix log: ${err.message}`);
     process.exitCode = 1;
     return;
   }
@@ -73,6 +73,11 @@ export async function undoCommand(targetPath = '.', options = {}) {
     }
 
     try {
+      const planFiles = Array.isArray(entry.plan?.files) ? entry.plan.files : [];
+      const norm = value => String(value || '').replace(/\\/g, '/').replace(/^\.\//, '');
+      if (entry.file && planFiles.length && !planFiles.some(f => norm(f?.path) === norm(entry.file))) {
+        throw new Error('ledger entry target does not match its plan');
+      }
       reversePlan(root, entry.plan);
       console.log(chalk.green('    Reverted.'));
       reverted++;

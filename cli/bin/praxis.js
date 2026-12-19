@@ -26,7 +26,7 @@
  * unchanged for back-compat — that surface lives in `cli/bin/praxis.js`.
  */
 
-import { program } from 'commander';
+import { program, InvalidArgumentError } from 'commander';
 import chalk from 'chalk';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
@@ -98,7 +98,7 @@ function parseIntArg(flagName) {
   return (value) => {
     const parsed = Number.parseInt(value, 10);
     if (!Number.isFinite(parsed) || String(parsed) !== String(value).trim()) {
-      throw new Error(`Invalid integer value for ${flagName}: "${value}"`);
+      throw new InvalidArgumentError(`Invalid integer value for ${flagName}: "${value}"`);
     }
     return parsed;
   };
@@ -309,6 +309,7 @@ scan
 // the stub makes the old spelling fail with a clear unknown-command error.
 scan
   .command('redteam', { hidden: true })
+  .argument('[args...]')
   .description('Removed in v2.0.0 — use `praxis scan ai`')
   .action(() => {
     console.error(`error: unknown command 'scan redteam'`);
@@ -323,6 +324,7 @@ scan
 for (const removed of ['redteam', 'red-team']) {
   program
     .command(removed, { hidden: true })
+    .argument('[args...]')
     .description('Removed in v2.0.0 — use `praxis scan ai`')
     .action(() => {
       console.error(`error: unknown command '${removed}'`);
@@ -1001,5 +1003,5 @@ if (process.argv.length === 2 && process.stdin.isTTY) {
   console.log();
   process.exit(0);
 } else {
-  program.parse();
+  await program.parseAsync();
 }

@@ -55,6 +55,7 @@ export async function webCommand(options = {}) {
   output.success(`Praxis Web listening on http://${bind.host}:${actual.port}`);
   if (bind.remote) {
     output.warning('REMOTE BIND — this server exposes source code and scan results. Anyone who can reach it, and knows the token, can read them.');
+    output.warning('PLAINTEXT HTTP: praxis web has no TLS. Non-loopback deployments must sit behind a trusted HTTPS/TLS reverse proxy; never expose this listener directly to an untrusted network.');
   } else {
     output.info('Loopback only. Use --allow-remote --token <16+ chars> to expose it deliberately.');
   }

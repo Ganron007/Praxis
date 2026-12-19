@@ -22,7 +22,7 @@ export const AUTOFIX_RULES = [
     match: /FROM\s+(\S+):latest/gi,
     replace: (line) => {
       return line.replace(/FROM\s+(\S+):latest/i, (_, image) => {
-        const pinned = { node: 'node:20-alpine', python: 'python:3.12-slim', nginx: 'nginx:1.25-alpine', ruby: 'ruby:3.3-slim' };
+        const pinned = { node: 'node:24-alpine', python: 'python:3.12-slim', nginx: 'nginx:1.25-alpine', ruby: 'ruby:3.3-slim' };
         return `FROM ${pinned[image] || image + ':latest'} # TODO: pin to specific version`;
       });
     },

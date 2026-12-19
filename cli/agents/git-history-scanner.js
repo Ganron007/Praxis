@@ -8,7 +8,7 @@
  * they're deleted but they're still accessible.
  */
 
-import { execSync, execFileSync, spawn } from 'child_process';
+import { execFileSafe, spawnSafe } from '../core/safe-exec.js';
 import path from 'path';
 import { createHash } from 'crypto';
 import { BaseAgent, createFinding } from './base-agent.js';
@@ -121,7 +121,7 @@ export class GitHistoryScanner extends BaseAgent {
         return false;
       };
 
-      const processLine = (line) => {
+      const processLine = async (line) => {
         if (line.startsWith('commit ')) {
           currentCommit = line.slice(7, 17);
         }
@@ -158,7 +158,7 @@ export class GitHistoryScanner extends BaseAgent {
             const key = `${p.rule}:${createHash('sha256').update(match[0]).digest('hex')}`;
             if (seen.has(key)) continue;
             seen.add(key);
-            const stillExists = this.existsInWorkingTree(rootPath, match[0]);
+            const stillExists = await this.existsInWorkingTree(rootPath, match[0], { signal });
 
             findings.push(createFinding({
               file: path.join(rootPath, currentFile),
@@ -194,13 +194,21 @@ export class GitHistoryScanner extends BaseAgent {
       const budgetMs = Math.max(this.timeoutMs || 60000, Number(options?.timeout) || 0);
 
       await new Promise((resolve, reject) => {
-        const child = spawn('git', gitArgs, {
+        const child = spawnSafe('git', gitArgs, {
           cwd: rootPath,
           stdio: ['ignore', 'pipe', 'pipe'],
         });
         let remainder = '';
         let stderr = '';
         let timedOut = false;
+        let lineChain = Promise.resolve();
+        const queueLine = (line) => {
+          lineChain = lineChain.then(() => processLine(line));
+          lineChain.catch(err => {
+            clearTimeout(timer);
+            reject(err);
+          });
+        };
         const onAbort = () => {
           timedOut = true;
           try { child.kill('SIGKILL'); } catch { /* ignore */ }
@@ -216,7 +224,7 @@ export class GitHistoryScanner extends BaseAgent {
           const combined = remainder + chunk;
           const parts = combined.split('\n');
           remainder = parts.pop() ?? '';
-          for (const line of parts) processLine(line);
+          for (const line of parts) queueLine(line);
         });
         child.stderr.setEncoding('utf8');
         child.stderr.on('data', (chunk) => {
@@ -227,10 +235,11 @@ export class GitHistoryScanner extends BaseAgent {
           signal?.removeEventListener?.('abort', onAbort);
           reject(new Error(`Git history scan failed: ${err.message}`));
         });
-        child.on('close', (code) => {
+        child.on('close', async (code) => {
           clearTimeout(timer);
           signal?.removeEventListener?.('abort', onAbort);
-          if (remainder) processLine(remainder);
+          try { await lineChain; } catch (err) { reject(err); return; }
+          if (remainder) await processLine(remainder);
           if (timedOut) {
             reject(new Error(`Git history scan failed: timed out after ${Math.round(budgetMs / 1000)}s`));
           } else if (code !== 0) {
@@ -251,27 +260,56 @@ export class GitHistoryScanner extends BaseAgent {
 
   isGitRepo(dir) {
     try {
-      execSync('git rev-parse --is-inside-work-tree', { cwd: dir, stdio: 'pipe' });
+      execFileSafe('git', ['rev-parse', '--is-inside-work-tree'], { cwd: dir, stdio: 'pipe' });
       return true;
-    } catch {
-      return false;
+    } catch (err) {
+      const detail = `${err.stderr || ''} ${err.message || ''}`;
+      if (/not a git repository/i.test(detail)) return false;
+      throw new Error(`GitHistoryScanner incomplete: cannot inspect repository: ${detail}`, { cause: err });
     }
   }
 
-  existsInWorkingTree(rootPath, secret) {
-    try {
-      const result = execFileSync('git', [
-        '-C', rootPath, 'grep', '-F', '-l', secret
+  async existsInWorkingTree(rootPath, secret, { signal } = {}) {
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) { reject(new Error('aborted')); return; }
+      const child = spawnSafe('git', [
+        '-C', rootPath, 'grep', '-F', '-l', '-f', '-', '--', '.',
       ], {
         cwd: rootPath,
-        encoding: 'utf-8',
-        timeout: 5000,
         stdio: ['pipe', 'pipe', 'pipe'],
       });
-      return result.trim().length > 0;
-    } catch {
-      return false;
-    }
+      let stdout = '';
+      let stderr = '';
+      let settled = false;
+      const finish = (err, value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+        if (err) reject(err); else resolve(value);
+      };
+      const onAbort = () => {
+        try { child.kill('SIGKILL'); } catch { /* ignore */ }
+        finish(new Error('working-tree grep aborted'));
+      };
+      const timer = setTimeout(() => {
+        try { child.kill('SIGKILL'); } catch { /* ignore */ }
+        finish(new Error('working-tree grep timed out'));
+      }, 5000);
+      signal?.addEventListener?.('abort', onAbort, { once: true });
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', chunk => { if (stdout.length < 1024 * 1024) stdout += chunk; });
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', chunk => { if (stderr.length < 4096) stderr += chunk; });
+      child.on('error', err => finish(err));
+      child.on('close', code => {
+        if (code === 0) finish(null, stdout.trim().length > 0);
+        else if (code === 1) finish(null, false);
+        else finish(new Error(`working-tree grep failed (${code}): ${stderr.trim().slice(0, 200)}`));
+      });
+      child.stdin.on('error', () => { /* process error/close handles this */ });
+      child.stdin.end(`${secret}\n`);
+    });
   }
 
   elevateSeverity(sev) {

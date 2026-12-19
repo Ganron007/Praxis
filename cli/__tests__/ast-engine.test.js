@@ -46,6 +46,28 @@ describe('Praxis AST & CST Parser', () => {
   });
 });
 
+describe('Svelte Acorn TypeScript parser regressions', () => {
+  it('accepts const type parameters, decorators, assertions, and enum bindings', () => {
+    const cases = [
+      ['const-generic.ts', 'function f<const T>(x: T): T { return x; }'],
+      ['decorators.ts', '@sealed class C { @dec method(x: number): string { return String(x); } }'],
+      ['assertions.ts', 'const a = (x as string); const b = <string>x;'],
+      ['enum.ts', 'enum E { A, B }\nconst e: E = E.A;'],
+    ];
+    for (const [file, code] of cases) {
+      assert.equal(ASTParser.validateSyntax(code, file), true, file);
+      const { ast } = ASTParser.parse(code, file);
+      assert.equal(ast.type, NodeType.PROGRAM, file);
+      assert.ok(ast.body.length > 0, file);
+    }
+  });
+
+  it('restores parser state after a syntax error', () => {
+    assert.equal(ASTParser.validateSyntax('function broken( { const x = ;', 'broken.ts'), false);
+    assert.equal(ASTParser.validateSyntax('function f<const T>(x: T): T { return x; }', 'good.ts'), true);
+  });
+});
+
 describe('Praxis ScopeTree & Symbol Resolver', () => {
   it('constructs lexical scopes and resolves parameters', () => {
     const code = `

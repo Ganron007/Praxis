@@ -8,6 +8,7 @@
  */
 
 import path from 'path';
+import { SECRET_PATTERNS } from '../../utils/patterns.js';
 
 const SECRET_RULE_RE = /secret|api[\s_-]?key|access[\s_-]?key|token|password|credential|private[\s_-]?key|service[\s_-]?account|(?:aws|gcp|google|github|gitlab|openai|anthropic|crypto)[\s_-]?(?:access|secret|session|api)?[\s_-]?key|hardcoded[\s_-]?key/i;
 
@@ -51,6 +52,10 @@ export function redactFinding(finding) {
         : entry.text,
     }));
   }
+  if (secret) {
+    if (out.aiReason !== undefined) out.aiReason = maskLineSecrets(String(out.aiReason), rawMatch);
+    if (out.aiFix !== undefined) out.aiFix = maskLineSecrets(String(out.aiFix), rawMatch);
+  }
   if (out.file) {
     out.file = String(out.file).split(path.sep).join('/').replace(/\\/g, '/');
   }
@@ -65,6 +70,17 @@ export function maskLineSecrets(line, rawSecret) {
   let masked = String(line ?? '');
   // PEM private-key blocks (header line; body follows on later lines).
   masked = masked.replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----.*$/gm, '[REDACTED]');
+  // AI verdicts may echo a secret after the scanner has already stripped the
+  // finding's raw `matched` value. Re-apply the canonical secret patterns so
+  // bare tokens in prose cannot survive solely because rawMatch is absent.
+  for (const pattern of SECRET_PATTERNS) {
+    const flags = pattern.regex.flags.includes('g') ? pattern.regex.flags : `${pattern.regex.flags}g`;
+    const re = new RegExp(pattern.regex.source, flags);
+    masked = masked.replace(re, match => {
+      const text = String(match);
+      return `${text.slice(0, 4)}${'*'.repeat(Math.min(Math.max(text.length - 4, 4), 12))}`;
+    });
+  }
   if (rawSecret && typeof rawSecret === 'string' && rawSecret.length >= 4) {
     const prefix = rawSecret.slice(0, Math.min(4, rawSecret.length));
     const replacement = `${prefix}${'*'.repeat(Math.min(Math.max(rawSecret.length - 4, 4), 12))}`;

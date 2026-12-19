@@ -19,7 +19,7 @@
  */
 
 import { createInterface } from 'readline';
-import { execFileSync, spawnSync } from 'child_process';
+import { execFileSafe, spawnSyncSafe } from '../core/safe-exec.js';
 import os from 'os';
 import path from 'path';
 import chalk from 'chalk';
@@ -223,7 +223,7 @@ async function handleSlashCommand(line, state, options) {
     case 'diff': {
       // Show working-tree diff so the user can review changes from /agent
       try {
-        const out = execFileSync('git', ['diff', '--no-color', ...args], { cwd: state.root, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
+        const out = execFileSafe('git', ['diff', '--no-color', ...args], { cwd: state.root, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
         if (!out.trim()) {
           console.log(chalk.gray('  No changes.'));
         } else {
@@ -239,7 +239,7 @@ async function handleSlashCommand(line, state, options) {
     case 'git': {
       // Pass through to git so the user can poke around (status, log, stash, etc.)
       // without leaving the shell. Inherit stdio so paged commands work.
-      const result = spawnSync('git', args, { cwd: state.root, stdio: 'inherit' });
+      const result = spawnSyncSafe('git', args, { cwd: state.root, stdio: 'inherit' });
       if (result.error) console.log(chalk.red(`  ${result.error.message}`));
       return true;
     }

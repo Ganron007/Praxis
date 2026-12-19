@@ -51,8 +51,7 @@ export function selectReviewCandidates(files = [], rootPath = process.cwd(), max
     try { stat = fs.statSync(file); } catch { continue; }
     if (!stat.isFile() || stat.size < 80 || stat.size > 40000) continue;
 
-    let content = '';
-    content = readFileCapped(file);
+    const content = readFileCapped(file);
     if (!content) continue;
 
     let score = 0;

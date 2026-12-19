@@ -12,7 +12,7 @@
  *   praxis scan changed main         Scan changes since branching from main
  */
 
-import { execFileSync } from 'child_process';
+import { execFileSafe } from '../core/safe-exec.js';
 import path from 'path';
 import chalk from 'chalk';
 import ora from 'ora';
@@ -45,7 +45,7 @@ export async function diffCommand(ref, options = {}) {
 
   let changedFiles;
   try {
-    const output = execFileSync('git', gitArgs, {
+    const output = execFileSafe('git', gitArgs, {
       cwd: absolutePath,
       encoding: 'utf-8',
       timeout: 10_000,
@@ -79,7 +79,7 @@ export async function diffCommand(ref, options = {}) {
     // Fallback for repos with no commits yet
     if (err.message?.includes('unknown revision')) {
       try {
-        const output = execFileSync('git', ['diff', '--cached', '--name-only', '--diff-filter=ACMR'], {
+        const output = execFileSafe('git', ['diff', '--cached', '--name-only', '--diff-filter=ACMR'], {
           cwd: absolutePath,
           encoding: 'utf-8',
           timeout: 10_000,

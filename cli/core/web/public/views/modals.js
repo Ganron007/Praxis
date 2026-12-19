@@ -166,7 +166,10 @@ onAction('fix-apply', async (ds, _el) => {
     const cb = pendingFixApply;
     pendingFixApply = null;
     closeFixModals();
-    toast(`Fix applied to ${res.file} — ledgered in .praxis/fixes.jsonl (undo via CLI: praxis fix undo ${rootLabel}). Re-run the scan to refresh findings.`, 'success');
+    const ledgerNote = res.ledgerWritten === false
+      ? `Fix applied to ${res.file}, but the undo ledger was not written (${res.ledgerWarning || 'unknown error'}).`
+      : `Fix applied to ${res.file} — ledgered in .praxis/fixes.jsonl (undo via CLI: praxis fix undo ${rootLabel}). Re-run the scan to refresh findings.`;
+    toast(ledgerNote, res.ledgerWritten === false ? 'error' : 'success');
     if (cb) cb(res);
   } catch (err) {
     pendingFixApply = null;

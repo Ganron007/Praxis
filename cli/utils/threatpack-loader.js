@@ -20,6 +20,30 @@ export const THREATPACK_SEED_PATH = path.resolve(__dirname, '..', 'data', 'threa
 
 const NESTED_QUANTIFIER = /\((?:[^()\\]|\\.)*[+*]\)[+*{]/;
 
+function hasUnsafeQuantifiedGroup(body) {
+  // Conservative structural checks for the ambiguity classes that defeat the
+  // legacy textual guard: overlapping alternation branches and quantifiers
+  // nested inside another quantified group.
+  const group = /\((?:\?:)?([^()]*)\)\s*(?:\+|\*|\{\d+(?:,\d*)?\})/g;
+  let match;
+  while ((match = group.exec(body)) !== null) {
+    const inner = match[1];
+    if (inner.includes('|')) {
+      const branches = inner.split('|').map(b => b.replace(/[?*]$/, '').trim());
+      for (let i = 0; i < branches.length; i++) {
+        for (let j = i + 1; j < branches.length; j++) {
+          const a = branches[i];
+          const b = branches[j];
+          if (!a || !b) return true;
+          if (a === b || a.startsWith(b) || b.startsWith(a)) return true;
+        }
+      }
+    }
+    if (/\.\s*[+*]/.test(inner)) return true;
+  }
+  return false;
+}
+
 export function readJsonSafe(file) {
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -47,10 +71,16 @@ export function compileSafeProbeRegex(pattern) {
     for (const f of m[1]) if ('imsu'.includes(f) && !flags.includes(f)) flags += f;
     body = body.slice(m[0].length);
   }
-  if (NESTED_QUANTIFIER.test(body)) {
-    throw new Error('ReDoS-unsafe probe regex (nested quantifiers)');
+  if (NESTED_QUANTIFIER.test(body) || hasUnsafeQuantifiedGroup(body)) {
+    throw new Error('ReDoS-unsafe probe regex (nested/ambiguous quantifiers)');
   }
-  return new RegExp(body, flags);
+  const regex = new RegExp(body, flags);
+  try {
+    if (regex.test('')) throw new Error('ReDoS-unsafe probe regex (matches empty string)');
+  } finally {
+    regex.lastIndex = 0;
+  }
+  return regex;
 }
 
 /**
@@ -98,13 +128,7 @@ export function loadThreatPackState({ seedPath = THREATPACK_SEED_PATH, feedPath,
     && compareVersions(feedVersion, seedVersion) === 0
     && normalizedPayload(pack) === normalizedPayload(seed)
   );
-  if (pack && !feedIsOlder && pack.fetchedRemote === false) {
-    // Bundled-seed fallback (remote fetch failed, seed written by the merger):
-    // unsigned by definition, but not a rejected remote overlay — applying it
-    // is a no-op vs the seed and must not warn on every scan.
-    signatureStatus = 'seed';
-    signatureOk = true;
-  } else if (matchesBundledSeed) {
+  if (matchesBundledSeed) {
     signatureStatus = 'seed';
     signatureReason = 'unsigned feed matches bundled seed';
     signatureOk = true;
@@ -114,7 +138,7 @@ export function loadThreatPackState({ seedPath = THREATPACK_SEED_PATH, feedPath,
     signatureStatus = verdict.status;
     signatureReason = verdict.reason;
     signer = verdict.signer || null;
-    signatureOk = verdict.ok;
+    signatureOk = verdict.ok === true;
   } else if (pack && feedIsOlder) {
     signatureStatus = 'older-rejected';
     signatureReason = `feed version ${feedVersion} is older than bundled seed ${seedVersion}`;
@@ -157,6 +181,7 @@ export function loadThreatPackState({ seedPath = THREATPACK_SEED_PATH, feedPath,
     feedRejected,
     signatureStatus,
     signatureReason,
+    signatureOk,
     signer,
     probes,
     eaa,

@@ -34,7 +34,9 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { createInterface } from 'readline';
-import { execSync, execFileSync } from 'child_process';
+import { execFileSafe } from '../core/safe-exec.js';
+import { createHash } from 'crypto';
+import { appendFixLedger } from '../core/fix-plan.js';
 import chalk from 'chalk';
 import ora from 'ora';
 import writeFileAtomic from 'write-file-atomic';
@@ -439,7 +441,7 @@ function updateEnvExample(rootPath, envVars) {
 
 function checkPublicRepo(rootPath) {
   try {
-    const remotes = execSync('git remote -v', { cwd: rootPath, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'ignore'] }); // praxis-ignore
+    const remotes = execFileSafe('git', ['remote', '-v'], { cwd: rootPath, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'ignore'] });
     if (remotes.includes('github.com') || remotes.includes('gitlab.com')) {
       // We can't easily check visibility without an API call, so warn if it looks like a hosted repo
       console.log();
@@ -457,7 +459,7 @@ function checkPublicRepo(rootPath) {
 function stageFiles(files, rootPath) {
   if (files.length === 0) return;
   try {
-    execFileSync('git', ['add', ...files], { cwd: rootPath, stdio: 'inherit' }); // praxis-ignore
+    execFileSafe('git', ['add', ...files], { cwd: rootPath, stdio: 'inherit' });
     output.success(`Staged ${files.length} file(s) with git add`);
   } catch {
     output.warning('Could not stage files — run git add manually.');
@@ -772,36 +774,36 @@ async function remediateCommandInner(targetPath = '.', options = {}) {
   // reported "No fix log found" (E2E defect, 2026-12-12). Best-effort: the
   // backup directory remains as fallback if the ledger write fails.
   try {
-    const ledgerDir = path.join(absolutePath, '.praxis');
-    fs.mkdirSync(ledgerDir, { recursive: true });
     const entries = modifiedFiles.map(f => {
       const item = plan.find(p => p.file === f);
       const relPath = path.relative(absolutePath, f);
+      const fileChange = {
+        path: relPath,
+        // Chain edits per line: each step's find is the previous step's
+        // cumulative result, so undo can reverse multi-secret lines.
+        edits: (() => {
+          const prevByLine = new Map();
+          return item.changes.map(c => {
+            const find = prevByLine.get(c.lineNum) ?? c.originalLine;
+            prevByLine.set(c.lineNum, c.newLine);
+            return { find, replace: c.newLine };
+          });
+        })(),
+      };
+      fileChange._afterHash = createHash('sha256').update(fs.readFileSync(f, 'utf8')).digest('hex');
       return {
         timestamp: new Date().toISOString(),
         file: relPath,
         findings: item.changes.map(c => ({ title: 'Hardcoded secret removed (fix quick)', line: c.lineNum, severity: 'high', rule: 'SECRET_REMEDIATION' })),
         plan: {
           summary: 'fix quick: secrets moved to environment variables',
-          files: [{
-            path: relPath,
-            // Chain edits per line: each step's find is the previous step's
-            // cumulative result, so undo can reverse multi-secret lines.
-            edits: (() => {
-              const prevByLine = new Map();
-              return item.changes.map(c => {
-                const find = prevByLine.get(c.lineNum) ?? c.originalLine;
-                prevByLine.set(c.lineNum, c.newLine);
-                return { find, replace: c.newLine };
-              });
-            })(),
-          }],
+          files: [fileChange],
         },
         verified: true,
         verificationClass: 'quick',
       };
     });
-    fs.appendFileSync(path.join(ledgerDir, 'fixes.jsonl'), entries.map(e => JSON.stringify(e)).join('\n') + '\n', 'utf8');
+    for (const entry of entries) appendFixLedger(absolutePath, entry);
   } catch { /* best-effort ledger; .praxis-backup/ remains the fallback */ }
 
   // ── 10. Update .env.example ───────────────────────────────────────────────

@@ -25,6 +25,10 @@ export function isAuthSuppressed() {
   return authSuppressed;
 }
 
+export function isAuthPending() {
+  return Boolean(inflightAuth);
+}
+
 function setAuthSuppressed(v) {
   if (authSuppressed === v) return;
   authSuppressed = v;

@@ -2,7 +2,7 @@
 
 Security CLI for AI applications and codebases. Praxis runs 28 built-in scanners
 in parallel batches, maps findings to security standards, and supports reviewed
-LLM remediations with verification and an undo log. Requires Node.js 18 or newer.
+LLM remediations with verification and an undo log. Requires Node.js 24.15 or newer.
 
 For a local static audit, use `praxis scan . --no-ai --no-deps`. Default dependency
 audits contact package services, and configured LLM providers may classify findings.
@@ -53,7 +53,7 @@ npm link                         # exposes `praxis` globally
 node cli/bin/praxis.js --help
 ```
 
-Requires Node.js ≥ 18. No build step — Praxis runs from source via the `bin`
+Requires Node.js ≥ 24.15. No build step — Praxis runs from source via the `bin`
 entry in `package.json`.
 
 ---
@@ -535,7 +535,7 @@ Initialize security configs in your project.
 
 ### `project doctor`
 
-Diagnose environment: Node.js, git, cache, dependencies — plus the effective LLM configuration. Since v2.3.0 (`CFG-01`) doctor reports the **provider, model, endpoint host, and exact config source** (`env:…`, `cwd:.env`, or `global:~/.praxis/.env`) for whichever credential an LLM feature would use, and never prints key material; the same non-secret status is exposed by `praxis web` (`GET /api/config` → `llm`).
+Diagnose environment: Node.js, git, cache, dependencies — plus the effective LLM configuration. Doctor reports the **provider, model, endpoint host, and exact config source** (`env:…`, `cwd:.env`, or `global:~/.praxis/.env`) for whichever credential an LLM feature would use, and never prints key material; the same non-secret status is exposed by `praxis web` (`GET /api/config` → `llm`).
 
 ### `project hooks [action]`
 
@@ -684,7 +684,7 @@ single or concurrent scans, watch live progress over SSE, browse findings, and r
 multi-repo **Portfolio** view — aggregated baselines per project plus a findings
 heatmap (projects × categories) with drill-down into per-source findings. Projects
 without a completed scan (or with a stale baseline) are shown honestly as such.
-Since v2.3.0 (`UI-01`) the UI is a zero-build modular app with six strictly
+The UI is a zero-build modular app with six strictly
 compartmentalized views — **Overview** (executive posture only), **Findings**
 (filterable workbench with a slide-over detail drawer showing evidence-tier and
 AI-advisory badges), **Standards** (3-state workspace with drill-down into
@@ -721,13 +721,19 @@ praxis web --port 8080
   so no scan request can ask the server to scan `/` or a home directory.
 - **Anti-CSRF.** Mutating requests must carry a header a cross-origin form cannot set,
   plus a same-origin `Origin` (defends against DNS rebinding).
-- **Allowlist-only static serving.** The shell HTML is generated in memory; since
-  v2.3.0 the modular frontend under `cli/core/web/public/` is served only through
+- **Allowlist-only static serving.** The shell HTML is generated in memory; the
+  modular frontend under `cli/core/web/public/` is served only through
   an explicit startup-validated allowlist (`STATIC_ASSETS`) with a fixed MIME per
   entry — request paths are never joined to the filesystem, so traversal probes
   and unknown paths return `404`. The page CSP is `script-src 'self'; style-src
   'self'` (no `unsafe-inline`); see `docs/design/WEB-UI.md` threat **T6**.
-- **Bounded work.** Concurrency, queue depth and request body size are all capped.
+- **Bounded work.** Concurrency, queue depth and request body size are all capped;
+  malformed or oversized JSON bodies return `400`/`413`, and SSE connections are
+  capped at 32 with keepalive and cleanup.
+- **Remote transport warning.** `--allow-remote` prints an explicit plaintext-HTTP
+  warning; non-loopback deployments must terminate TLS at a trusted reverse proxy.
+- **Serialized fix approval.** Per-project apply locking prevents concurrent
+  nonce races; replayed, stale, or TOCTOU-mismatched previews fail closed.
 - **Fix approval (opt-in).** With `--enable-fix` (loopback binds only — startup is
   refused otherwise), a finding's drawer offers *Preview fix…*: the server builds a
   plan with the CLI planner, returns the diff with a single-use nonce (5-minute TTL,
@@ -753,7 +759,7 @@ Vibe-graded security score with emoji and shareable badge.
 
 Compute a 0–100 security health score.
 
-Scoring (ENG-03): category weights sum to 100 — `llm: 20, secrets: 15, injection: 15, auth: 13, deps: 11, supply-chain: 11, api: 8, config: 7`. Each finding's deduction is weighted by confidence **and** evidence tier (`proven` 1.0 × `heuristic` 0.85 × `advisory` 0.5), with a bounded `low: 1` deduction per category. `ScoringEngine.compute()` returns `tierCounts {proven, heuristic, advisory}`, also emitted in scan JSON. Scores are not comparable to pre-2.2.0 releases.
+Scoring (ENG-03): category weights sum to 100 — `llm: 20, secrets: 15, injection: 15, auth: 13, deps: 11, supply-chain: 11, api: 8, config: 7`. Each finding's deduction is weighted by confidence **and** evidence tier (`proven` 1.0 × `heuristic` 0.85 × `advisory` 0.5), with a bounded `low: 1` deduction per category. `ScoringEngine.compute()` returns `tierCounts {proven, heuristic, advisory}`, also emitted in scan JSON. Scores are not comparable across major engine revisions.
 
 | Flag | Description |
 | --- | --- |
@@ -906,7 +912,7 @@ Praxis incorporates a pure-ESM scope and dataflow engine (`cli/core/ast/`): Acor
 
 Praxis loads configuration at startup with per-variable precedence (highest
 first): **CLI flags → real environment variables → your working directory's
-`.env` → `~/.praxis/.env`** (the global fallback added in v2.3.0, `CFG-01` —
+`.env` → `~/.praxis/.env`** (the global fallback, `CFG-01` —
 created `0600` on POSIX, so globally installed users don't need a key in every
 repo). `.env.example` in the repo is the documented template; `.env` files are
 gitignored. A **scanned target's `.env` is never read for keys** unless that
@@ -1120,7 +1126,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: Ganron007/Praxis@v2.3.0
+      - uses: Ganron007/Praxis@v3.0.0
         with:
           path: '.'
           threshold: '80'
@@ -1133,7 +1139,7 @@ jobs:
           always-fail-on: 'critical'
 ```
 
-Use a release tag or commit for reproducibility; `v2` is the floating 2.x release-line tag (`v1` remains pinned at 1.6.0).
+Use a release tag or commit for reproducibility; `v3` is the floating 3.x release-line tag (`v2` remains pinned at 2.3.0 and `v1` at 1.6.0).
 Inside this repository, `uses: ./` runs the checked-out source.
 
 Outputs: `score`, `grade`, `findings`, `secrets`, `vulns`, `cves`,
@@ -1158,10 +1164,10 @@ to a workflow warning and never affect the gate.
 
 ### Plain CLI in CI
 
-After 2.3.0 is published to npm, install that exact version in your CI setup:
+After 3.0.0 is published to npm, install that exact version in your CI setup:
 
 ```bash
-npm install -g praxis-sec@2.3.0
+npm install -g praxis-sec@3.0.0
 praxis scan ci . --fail-on high --sarif results.sarif
 ```
 

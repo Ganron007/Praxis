@@ -31,7 +31,7 @@ Praxis depends on two MIT-licensed parser packages, shipped via npm with
 their own `LICENSE` files in `node_modules` (obligations satisfied there):
 
 - **acorn** — JavaScript parser (ESTree), since 1.5.0 (`CORE-19` Phase 1)
-- **acorn-typescript** — Acorn plugin for TypeScript/TSX syntax
+- **@sveltejs/acorn-typescript** — maintained Acorn plugin for TypeScript/TSX syntax (MIT)
 
 ## Standards referenced (not vendored)
 

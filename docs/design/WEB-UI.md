@@ -2,7 +2,7 @@
 
 > **Status:** implemented — read-only scan orchestration by default; opt-in,
 > loopback-only fix approval behind `--enable-fix` (v1.6.0, `FEAT-01`); since
-> v2.3.0 (`UI-01`) the frontend is a zero-build modular ES-module app under
+> v3.0.0 the frontend is a zero-build modular ES-module app under
 > `cli/core/web/public/` served through an explicit asset allowlist (§3, T6).
 >
 > This document exists because a web UI for Praxis is the one place where adding a
@@ -21,7 +21,7 @@ A local web app for driving scans and managing scan projects:
 - watch live progress
 - browse findings (grouped/filterable per source: producing agent, secret scanner, governance, LLM review), Standards Matrix coverage across all eight standards (OWASP LLM Top 10, MITRE ATLAS, NIST AI 600-1, AVID, OWASP ML, EU AI Act, ISO/IEC 42001, Google SAIF) with per-source filtering, and Agent BOM (ABOM)
 
-Since v2.3.0 this is a six-view app shell — **Overview** (executive posture only),
+In v3.0.0 this is a six-view app shell — **Overview** (executive posture only),
 **Findings** (master-detail with a slide-over drawer), **Standards** (3-state
 workspace), **Inventory** (ABOM & attack surface + agent roster), **Portfolio**
 (multi-repo heatmap), and **Scans** — with hash routing and a responsive mobile
@@ -44,7 +44,7 @@ execution by design if done carelessly. Threats, ranked:
 | T3 | **Finding data leaks other projects** | Findings contain file paths and source excerpts. A multi-project UI that serves them to any caller leaks the whole workspace. | Every API call is scoped to a registered project id. No endpoint enumerates arbitrary paths. Loopback-only by default. |
 | T4 | **Remote binding without auth** | `0.0.0.0` with no auth exposes everything above to the network. | **Loopback-only by default.** A non-loopback bind requires an explicit `--allow-remote` flag **and** refuses to start unless a token is provided; the token is required in a header. |
 | T5 | **CSRF / DNS rebinding from a browser** | A malicious page can POST to `127.0.0.1:PORT` while the victim has the UI open. | Mutating endpoints require `X-Praxis-Client: praxis-web` plus same-origin `Origin` verification, and `GET` loopback requests validate strict `Host`/port headers against DNS rebinding. |
-| T6 | **Path traversal in served assets** | Serving the frontend from disk invites `../../`. | Since v2.3.0 (`UI-01`): the shell HTML is generated in memory and `/assets/*` is served **only** from an explicit in-memory allowlist (`STATIC_ASSETS`, pre-validated at startup to resolve inside `cli/core/web/public/` with a fixed MIME per entry — including the official `/assets/praxis-mark.svg` as `image/svg+xml; charset=utf-8`). The request path is never joined to a filesystem path — unknown, encoded-traversal, and direct-source paths all return `404`. The page CSP is `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:` (no `unsafe-inline` anywhere), so a traversal that reached an asset could not execute inline script either. (v1 generated the whole frontend in memory and served nothing from disk.) |
+| T6 | **Path traversal in served assets** | Serving the frontend from disk invites `../../`. | The shell HTML is generated in memory and `/assets/*` is served **only** from an explicit in-memory allowlist (`STATIC_ASSETS`, pre-validated at startup to resolve inside `cli/core/web/public/` with a fixed MIME per entry — including the official `/assets/praxis-mark.svg` as `image/svg+xml; charset=utf-8`). The request path is never joined to a filesystem path — unknown, encoded-traversal, and direct-source paths all return `404`. The page CSP is `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:` (no `unsafe-inline` anywhere), so a traversal that reached an asset could not execute inline script either. |
 | T7 | **Resource exhaustion** | 28 agents × many projects; a scan queue can be flooded. | Bounded concurrency, queue cap, max project count, per-request body limit, and in-memory per-IP rate limiting (180 req/min). |
 | T8 | **Scan data egress** | `--deep` sends code to an LLM provider. | The UI does **not** enable `--deep`; LLM-backed analysis stays a CLI opt-in so egress is always an explicit human decision. |
 
@@ -69,6 +69,12 @@ Gated by an explicit operator opt-in, designed so every layer fails closed:
 4. **Human in the loop.** The diff is rendered in the UI; approval is a
    deliberate click. Without `--enable-fix` the UI renders no fix controls
    and the endpoints return 404.
+5. **Serialized applies and bounded streams.** A per-project lock prevents
+   concurrent nonce races; malformed/oversized bodies return `400`/`413`;
+   SSE is capped at 32 connections with keepalive and cleanup.
+6. **Honest remote auth.** The non-secret shell bootstrap advertises remote-auth
+   mode before API calls, so the token modal opens without pre-auth `401`
+   console errors. Remote startup prints an explicit plaintext-HTTP/TLS warning.
 
 Residual risks accepted explicitly: the planner is still LLM-authored (the
 preview is the human review gate, identical in spirit to CLI `fix`
@@ -93,7 +99,7 @@ cli/core/web/
   server.js                  node:http server, routing, guards, allowlist asset serving
   projects.js                project registry (pinned, resolved paths)
   jobs.js                    bounded job queue driving Orchestrator
-  ui.js                      slim shell renderer + AGENT_ROSTER + STATIC_ASSETS allowlist (v2.3.0)
+  ui.js                      slim shell renderer + AGENT_ROSTER + STATIC_ASSETS allowlist
   portfolio.js               cross-project aggregates for the Portfolio heatmap
   public/                    zero-build frontend (served only via the STATIC_ASSETS allowlist)
     praxis-mark.svg          official Praxis shield mark (favicon, sidebar/topbar, Remote Auth, empty states)

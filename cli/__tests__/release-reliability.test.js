@@ -687,19 +687,17 @@ describe('dependency audit reporting', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-release-deps-'));
     try {
       const project = path.join(root, 'project');
-      const bin = path.join(root, 'bin');
       fs.mkdirSync(project);
-      fs.mkdirSync(bin);
       fs.writeFileSync(path.join(project, 'package.json'), '{"name":"fixture","version":"1.0.0"}');
-      const env = { ...process.env, PATH: bin + path.delimiter + process.env.PATH };
+      const fakeNpm = path.join(root, 'fake-npm.js');
+      const env = { ...process.env, PRAXIS_NPM_CLI_PATH: fakeNpm };
       const args = [cli, 'scan', 'ci', project, '--json', '--threshold', '0'];
       for (const payload of [
         { error: { code: 'TEST_UNAVAILABLE' } },
         { auditReportVersion: 2, vulnerabilities: { fixture: { severity: 'high', via: [], range: '*', fixAvailable: false } } },
       ]) {
         const json = JSON.stringify(payload);
-        const command = process.platform === 'win32' ? '@echo off\r\necho ' + json + '\r\nexit /b 1\r\n' : '#!/bin/sh\necho \'' + json + '\'\nexit 1\n';
-        fs.writeFileSync(path.join(bin, process.platform === 'win32' ? 'npm.cmd' : 'npm'), command, { mode: 0o755 });
+        fs.writeFileSync(fakeNpm, `console.log(${JSON.stringify(json)}); process.exit(1);\n`);
         const result = spawnSync(process.execPath, [...args, '--fail-on', 'high'], { cwd: repo, env, encoding: 'utf8', timeout: 10000 });
         assert.equal(result.status, 1, result.stderr);
         const report = JSON.parse(result.stdout);
@@ -737,7 +735,7 @@ describe('fix and undo safety', () => {
     for (const candidate of ['../outside/app.js', path.join(outside, 'app.js'), 'link/app.js', 'link/.env.example', '.git/.env.example', '.praxis/.gitignore', 'dist/.env.example']) {
       const plan = { files: [{ path: candidate, create: true, content: 'new' }] };
       assert.equal(validatePlan(project, plan).ok, false, candidate);
-      assert.throws(() => applyPlan(project, plan), /escapes|protected|overwrite/);
+      assert.throws(() => applyPlan(project, plan), /escapes|unsafe|protected|overwrite/);
     }
     for (const plan of [null, { files: [null] }, { files: [{ path: '.gitignore', append: null }] }]) {
       assert.equal(validatePlan(project, plan).ok, false);

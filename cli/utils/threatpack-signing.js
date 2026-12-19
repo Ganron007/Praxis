@@ -82,7 +82,7 @@ export function signThreatPack(pack, privateKeyPem, keyId) {
  */
 export function loadTrustedSigningKeys({ keysFile = TRUSTED_KEYS_PATH, env = process.env } = {}) {
   const keys = [];
-  let integrityOk = false;
+  let integrityOk;
   try {
     const raw = fs.readFileSync(keysFile, 'utf8');
     const hash = crypto.createHash('sha256').update(raw).digest('hex').toUpperCase();

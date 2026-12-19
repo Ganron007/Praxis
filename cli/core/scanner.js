@@ -244,6 +244,8 @@ export function scanFileSecrets(filePath, options = {}) {
 
         let match;
         while ((match = re.exec(line)) !== null) {
+          const zeroLength = match[0].length === 0;
+          if (zeroLength) re.lastIndex = match.index + 1;
           if (isDocumentedSecretExample(pattern.rule, match[0])) continue;
           // Intel-feed patterns have no documented-example registry: apply the
           // same placeholder discipline directly (replace-with-your-key,
@@ -269,7 +271,7 @@ export function scanFileSecrets(filePath, options = {}) {
           });
 
           if (!re.global) break;
-          if (match.index === re.lastIndex) re.lastIndex++;
+          if (!zeroLength && match.index === re.lastIndex) re.lastIndex++;
         }
       }
     }

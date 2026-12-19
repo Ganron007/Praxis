@@ -2,7 +2,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { spawnSync, execFileSync } from 'child_process';
+import { execFileSafe, spawnSyncSafe } from '../core/safe-exec.js';
 import { fileURLToPath } from 'url';
 import { findAutofixRule, applyAutofix } from '../utils/autofix-rules.js';
 
@@ -134,7 +134,7 @@ export function evaluateGate(head, base, inputs) {
 }
 
 function scan(inputs, cwd, options = {}) {
-  const result = spawnSync(process.execPath, [cli, ...buildScanArgs(inputs, options)], {
+  const result = spawnSyncSafe(process.execPath, [cli, ...buildScanArgs(inputs, options)], {
     cwd, env: process.env, encoding: 'utf8', timeout: 20 * 60 * 1000, maxBuffer: 32 * 1024 * 1024,
   });
   // GitHub annotations go to stderr, keeping the JSON channel valid.
@@ -145,7 +145,7 @@ function scan(inputs, cwd, options = {}) {
 export async function runAction(env = process.env, deps = {}) {
   const execGh = typeof deps.execGh === 'function'
     ? deps.execGh
-    : (args, opts) => execFileSync('gh', args, opts);
+    : (args, opts) => execFileSafe('gh', args, opts);
   const inputs = {
     path: env.PRAXIS_INPUT_PATH, threshold: env.PRAXIS_INPUT_THRESHOLD,
     failOn: env.PRAXIS_INPUT_FAIL_ON, alwaysFailOn: env.PRAXIS_INPUT_ALWAYS_FAIL_ON,
@@ -166,12 +166,12 @@ export async function runAction(env = process.env, deps = {}) {
     const worktree = path.join(temp, 'base');
     let added = false;
     try {
-      execFileSync('git', ['fetch', '--depth', '1', 'origin', sha], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
-      execFileSync('git', ['worktree', 'add', '--detach', worktree, sha], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+      execFileSafe('git', ['fetch', '--depth', '1', 'origin', sha], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], allowFileProtocol: true });
+      execFileSafe('git', ['worktree', 'add', '--detach', worktree, sha], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
       added = true;
       base = scan(inputs, worktree, { base: true });
     } finally {
-      if (added) execFileSync('git', ['worktree', 'remove', '--force', worktree], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+      if (added) execFileSafe('git', ['worktree', 'remove', '--force', worktree], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
     }
   }
   const gate = evaluateGate(head, base, inputs);
@@ -222,11 +222,11 @@ export async function runAction(env = process.env, deps = {}) {
         // Shallow PR checkouts may not contain the base commit locally;
         // fetch it on demand so the diff can be computed.
         try {
-          execFileSync('git', ['cat-file', '-e', `${shaS}^{commit}`], { cwd: root, stdio: 'ignore' });
+          execFileSafe('git', ['cat-file', '-e', `${shaS}^{commit}`], { cwd: root, stdio: 'ignore' });
         } catch {
-          try { execFileSync('git', ['fetch', '--depth', '1', 'origin', shaS], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] }); } catch { /* git diff below will surface the warning path */ }
+          try { execFileSafe('git', ['fetch', '--depth', '1', 'origin', shaS], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], allowFileProtocol: true }); } catch { /* git diff below will surface the warning path */ }
         }
-        const diffText = execFileSync('git', ['diff', '--unified=0', shaS, 'HEAD'], { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+        const diffText = execFileSafe('git', ['diff', '--unified=0', shaS, 'HEAD'], { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
         const diffMap = parseDiffAddedLines(diffText);
         const rulesRaw = String(env.PRAXIS_INPUT_INLINE_SUGGESTION_RULES || '').trim();
         const allowlist = rulesRaw ? new Set(rulesRaw.split(',').map(s => s.trim()).filter(Boolean)) : null;

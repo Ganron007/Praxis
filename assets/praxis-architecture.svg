@@ -298,7 +298,7 @@
   <!-- ========================================================================= -->
   <g transform="translate(480, 1300)">
     <text text-anchor="middle" font-family="'Segoe UI', sans-serif" font-size="13.5" font-weight="600" fill="#c084fc">
-      Node.js ≥ 18 · Pure ESM · 28 Security Agents · 3-Tier Verification Ladder · Provider-Agnostic LLM Autopilot
+      Node.js ≥ 24.15 · Pure ESM · 28 Security Agents · 3-Tier Verification Ladder · Provider-Agnostic LLM Autopilot
     </text>
   </g>
 </svg>

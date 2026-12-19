@@ -14,7 +14,7 @@ import fs from 'fs';
 import path from 'path';
 import chalk from 'chalk';
 import { displayPath } from '../core/paths.js';
-import { execFileSync } from 'child_process';
+import { execFileSafe } from '../core/safe-exec.js';
 import { SKIP_DIRS, SKIP_EXTENSIONS, SKIP_FILENAMES, SECRET_PATTERNS } from '../utils/patterns.js';
 import { getLightweightCodePatterns } from '../utils/lightweight-patterns.js';
 import { scanFileSecrets, discoverProjectFiles } from '../core/scanner.js';
@@ -678,7 +678,7 @@ async function postSlackAlert(webhookUrl, findings, scoreResult, rootPath) {
 async function postPRComments(findings, rootPath) {
   // Check if gh is available
   try {
-    execFileSync('gh', ['--version'], { stdio: 'pipe' });
+    execFileSafe('gh', ['--version'], { stdio: 'pipe' });
   } catch {
     console.log(chalk.gray('  [PR] gh CLI not found — skipping PR comments'));
     return;
@@ -687,7 +687,7 @@ async function postPRComments(findings, rootPath) {
   // Get current PR number
   let prNumber;
   try {
-    const prJson = execFileSync('gh', ['pr', 'view', '--json', 'number'], {
+    const prJson = execFileSafe('gh', ['pr', 'view', '--json', 'number'], {
       cwd: rootPath, encoding: 'utf-8', stdio: 'pipe',
     });
     prNumber = JSON.parse(prJson).number;
@@ -698,7 +698,7 @@ async function postPRComments(findings, rootPath) {
   // Get current commit SHA
   let sha;
   try {
-    sha = execFileSync('git', ['rev-parse', 'HEAD'], {
+    sha = execFileSafe('git', ['rev-parse', 'HEAD'], {
       cwd: rootPath, encoding: 'utf-8', stdio: 'pipe',
     }).trim();
   } catch {
@@ -723,7 +723,7 @@ async function postPRComments(findings, rootPath) {
     ].filter(l => l !== undefined).join('\n');
 
     try {
-      execFileSync('gh', [
+      execFileSafe('gh', [
         'api',
         `repos/{owner}/{repo}/pulls/${prNumber}/comments`,
         '--method', 'POST',
@@ -765,8 +765,7 @@ async function scanConfigFiles(files, rootPath) {
 
     // Git blame (best-effort)
     try {
-      const { execFileSync } = await import('child_process');
-      const blame = execFileSync('git', ['log', '-1', '--format=%an (%ar)', '--', filePath], { cwd: rootPath, encoding: 'utf-8', timeout: 5000 }).trim();
+      const blame = execFileSafe('git', ['log', '-1', '--format=%an (%ar)', '--', filePath], { cwd: rootPath, encoding: 'utf-8', timeout: 5000 }).trim();
       if (blame) console.log(chalk.gray(`    Last modified by: ${blame}`));
     } catch { /* not a git repo or git not available */ }
 

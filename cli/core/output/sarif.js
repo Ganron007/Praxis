@@ -180,7 +180,7 @@ function collectRules(findings) {
     if (f.category) ruleTags.push(f.category);
     if (f.owasp) ruleTags.push(f.owasp);
     // GitHub Code Scanning groups by CWE tags; preparing SARIF 2.1.0 for
-    // BenchProctor Scorer 2.0 consumers (v2.2.0) — additive only (METH-01).
+    // BenchProctor Scorer 2.0 consumers — additive only (METH-01).
     if (f.cwe) {
       ruleTags.push(f.cwe);
       const cweNum = String(f.cwe).match(/(\d+)/)?.[1];

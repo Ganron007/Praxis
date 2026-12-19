@@ -56,8 +56,8 @@ export async function initCommand(options = {}) {
     return handleOpenClawInit(targetDir, options.force, results);
   }
 
-  // Handle --hermes --from <url>
-  if (options.hermes) {
+  // Handle --hermes or an explicit --from setup URL.
+  if (options.hermes || options.from) {
     return handleHermesInit(targetDir, options);
   }
 
@@ -351,8 +351,11 @@ async function handleHermesInit(targetDir, options) {
   // Fetch the config bundle
   let data;
   try {
-    const { default: fetch } = await import('node-fetch').catch(() => ({ default: globalThis.fetch }));
-    const res = await fetch(fromUrl, { headers: { 'Accept': 'application/json' } });
+    const res = await fetch(fromUrl, {
+      headers: { Accept: 'application/json' },
+      redirect: 'error',
+      signal: AbortSignal.timeout(15_000),
+    });
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
       throw new Error(body.error ?? `HTTP ${res.status}`);

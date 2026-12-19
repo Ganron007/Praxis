@@ -141,7 +141,7 @@ export class SupplyChainAudit extends BaseAgent {
       let st;
       try { st = fs.lstatSync(depDir); } catch { return null; } // not installed
       if (!st.isSymbolicLink()) return depDir;
-      let resolved = null;
+      let resolved;
       try { resolved = fs.realpathSync(depDir); } catch { resolved = null; }
       const cmp = resolved && process.platform === 'win32' ? resolved.toLowerCase() : resolved;
       if (cmp && (cmp === rootReal || cmp.startsWith(rootReal + path.sep))) return depDir;

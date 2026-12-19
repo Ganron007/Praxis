@@ -171,7 +171,7 @@ export async function scanSkillCommand(target, options = {}) {
       const skillFiles = [];
       const walk = (dir, depth) => {
         if (depth > 4 || skillFiles.length >= 20) return;
-        let entries = [];
+        let entries;
         try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
         for (const e of entries) {
           if (skillFiles.length >= 20) break;

@@ -2,7 +2,7 @@
 
 The extension runs the Praxis CLI and displays its findings as diagnostics.
 Its version is independent of the CLI: this source release prepares extension
-1.3.0 for use with CLI 2.3.0 or newer.
+1.3.0 for use with CLI 3.0.0 or newer.
 
 ## Availability
 

@@ -20,7 +20,7 @@
 import fs from 'fs';
 import path from 'path';
 import chalk from 'chalk';
-import { spawn } from 'child_process';
+import { spawnSafe, execFileSafe } from '../core/safe-exec.js';
 import { createHash } from 'crypto';
 import * as output from '../utils/output.js';
 import { ThreatIntel } from '../utils/threat-intel.js';
@@ -593,20 +593,7 @@ async function probeStdioMcpServer(cmdSpec, envOverrides) {
     ? { ...process.env, ...envOverrides }
     : process.env;
 
-  // Windows: bare npx/npm resolve to .cmd shims, which spawn() refuses
-  // without a shell (EINVAL). Resolve them to their node entry scripts and
-  // spawn node directly — no shell interpolation of manifest-controlled args.
-  let spawnCmd = cmd;
-  let spawnArgs = args;
-  if (process.platform === 'win32' && ['npx', 'npm'].includes(String(cmd).toLowerCase())) {
-    const cliScript = path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', cmd.toLowerCase() === 'npx' ? 'npx-cli.js' : 'npm-cli.js');
-    if (fs.existsSync(cliScript)) {
-      spawnCmd = process.execPath;
-      spawnArgs = [cliScript, ...args];
-    }
-  }
-
-  const proc = spawn(spawnCmd, spawnArgs, {
+  const proc = spawnSafe(cmd, args, {
     shell: false,
     env: childEnv,
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -616,6 +603,24 @@ async function probeStdioMcpServer(cmdSpec, envOverrides) {
   let stdoutBuf = '';
   let nonJsonLines = 0;
   let procError = null;
+  let deadline;
+  let killTimer = null;
+  const MAX_STDOUT_BYTES = 2 * 1024 * 1024;
+  const PROBE_DEADLINE_MS = 45_000;
+  const terminate = () => {
+    try { proc.kill('SIGTERM'); } catch { /* ignore */ }
+    if (killTimer) return;
+    killTimer = setTimeout(() => {
+      try {
+        if (process.platform === 'win32') {
+          execFileSafe('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore', timeout: 5000 });
+        } else {
+          proc.kill('SIGKILL');
+        }
+      } catch { /* best effort */ }
+    }, 2000);
+    killTimer.unref?.();
+  };
   // Bounded stderr tail for diagnostics (premature exit / handshake timeout
   // under load is otherwise opaque — the server's own error is the clue).
   let stderrTail = '';
@@ -646,6 +651,12 @@ async function probeStdioMcpServer(cmdSpec, envOverrides) {
 
   proc.stdout.setEncoding('utf8');
   proc.stdout.on('data', chunk => {
+    if (Buffer.byteLength(stdoutBuf + chunk, 'utf8') > MAX_STDOUT_BYTES) {
+      procError = new Error(`MCP server exceeded ${MAX_STDOUT_BYTES} bytes of stdout`);
+      rejectAllPending(procError);
+      terminate();
+      return;
+    }
     stdoutBuf += chunk;
     const lines = stdoutBuf.split('\n');
     stdoutBuf = lines.pop() ?? '';
@@ -665,6 +676,13 @@ async function probeStdioMcpServer(cmdSpec, envOverrides) {
       }
     }
   });
+
+  deadline = setTimeout(() => {
+    procError = new Error(`MCP stdio probe exceeded ${PROBE_DEADLINE_MS}ms deadline`);
+    rejectAllPending(procError);
+    terminate();
+  }, PROBE_DEADLINE_MS);
+  deadline.unref?.();
 
   const rpcCall = (id, method, params, timeoutMs = 10000) => new Promise((resolve, reject) => {
     if (procError) {
@@ -763,10 +781,12 @@ async function probeStdioMcpServer(cmdSpec, envOverrides) {
   } catch (err) {
     fuzzChecks.push({ probe: 'stdio_handshake', passed: false, error: err.message });
   } finally {
+    if (deadline) clearTimeout(deadline);
+    if (killTimer) clearTimeout(killTimer);
     for (const { timer } of pending.values()) clearTimeout(timer);
     pending.clear();
     try { proc.stdin.end(); } catch { /* ignore */ }
-    try { proc.kill(); } catch { /* ignore */ }
+    terminate();
   }
 
   return {

@@ -8,7 +8,7 @@
 
 import fs from 'fs';
 import path from 'path';
-import { execFileSync } from 'child_process';
+import { execFileSafe } from '../core/safe-exec.js';
 
 /**
  * Well-known Chrome/Chromium paths by platform.
@@ -66,7 +66,7 @@ export function generatePDF(htmlPath, outputPath) {
       '--print-to-pdf-no-header',
       htmlPath,
     ];
-    execFileSync(chrome, args, { timeout: 30000, stdio: 'pipe' }); // praxis-ignore — execFileSync with fixed chrome binary path; no user input in command
+    execFileSafe(chrome, args, { timeout: 30000, stdio: 'pipe' }); // praxis-ignore — execFileSync with fixed chrome binary path; no user input in command
     return outputPath;
   } catch {
     return null;

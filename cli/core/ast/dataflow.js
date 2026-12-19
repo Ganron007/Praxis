@@ -502,7 +502,7 @@ export class DataflowAnalyzer {
     for (const file of files) {
       const ext = path.extname(file).toLowerCase();
       if (!SUPPORTED_EXTS.has(ext)) continue;
-      let content = '';
+      let content;
       try { content = fs.readFileSync(file, 'utf8'); } catch { continue; }
       if (!content) continue;
 
@@ -1228,7 +1228,7 @@ export class DataflowAnalyzer {
         const rhsIdent = rhsText.match(/^([A-Za-z_$][\w$]*)$/)?.[1];
         const cont = rhsIdent && containers.has(rhsIdent) ? containers.get(rhsIdent) : null;
         namesRaw.split(',').map(s => s.trim()).filter(Boolean).forEach((entry, idx) => {
-          let local = null;
+          let local;
           let slotState = rhsState;
           if (objDestructureM) {
             const partM = entry.match(/^(?:([A-Za-z_$][\w$]*)|'([^']+)'|"([^"]+)")(?:\s*:\s*([A-Za-z_$][\w$]*))?(?:\s*=.*)?$/);
@@ -1369,7 +1369,7 @@ export class DataflowAnalyzer {
     for (const file of files) {
       const ext = path.extname(file).toLowerCase();
       if (!SUPPORTED_EXTS.has(ext)) continue;
-      let content = '';
+      let content;
       try { content = fs.readFileSync(file, 'utf8'); } catch { continue; }
       const { findings, safeCallLines } = DataflowAnalyzer.analyzeCode(content, file, moduleIndex);
       allFindings.push(...findings);

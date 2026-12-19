@@ -22,8 +22,10 @@
  */
 
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
-import { execSync } from 'child_process';
+import { execFileSafe } from '../core/safe-exec.js';
+import { queryOSV } from './live-advisories.js';
 import chalk from 'chalk';
 import ora from 'ora';
 import * as output from '../utils/output.js';
@@ -83,10 +85,10 @@ export async function depsCommand(targetPath = '.', options = {}) {
 
   // ── 2. Run audit ──────────────────────────────────────────────────────────
   const spinner = jsonMode ? null : ora({ text: `Running ${pm.name} audit...`, color: 'cyan' }).start();
-  let vulns = [];
+  let vulns;
 
   try {
-    vulns = runAudit(pm, absolutePath);
+    vulns = await runAudit(pm, absolutePath);
     if (spinner) spinner.stop();
   } catch (err) {
     if (spinner) spinner.stop();
@@ -181,7 +183,17 @@ export async function depsCommand(targetPath = '.', options = {}) {
       console.log();
       console.log(chalk.cyan(`  Running: ${pm.fixCommand}`));
       try {
-        execSync(pm.fixCommand, { cwd: absolutePath, stdio: 'inherit' }); // praxis-ignore — command is a hardcoded package manager command, not user input
+        if (pm.name === 'yarn') {
+          output.warning('Automatic Yarn fixes are disabled for safety; update dependencies manually.');
+        } else {
+          const fixArgs = pm.type === 'npm-v2' ? ['audit', 'fix', '--ignore-scripts'] : ['audit', '--fix'];
+          execFileSafe(pm.name, fixArgs, {
+            cwd: absolutePath,
+            stdio: 'inherit',
+            env: sanitizedPackageManagerEnv(),
+            timeout: 300000,
+          });
+        }
       } catch {
         output.warning('Fix command exited with errors — some vulnerabilities may require manual updates.');
       }
@@ -262,25 +274,159 @@ function detectPackageManager(rootPath) {
  * Run the package manager audit and return normalized vulnerability list.
  * Catches exit code 1 (vulnerabilities found) which is NOT a real error.
  */
-function runAudit(pm, cwd) {
-  let stdout;
-  try {
-    stdout = execSync(pm.auditCommand, { cwd, stdio: ['pipe', 'pipe', 'pipe'] }).toString(); // praxis-ignore — command is a hardcoded package manager audit command, not user input
-  } catch (err) {
-    // npm/yarn/pnpm exit with code 1 when vulns found — that's expected
-    if (err.stdout) {
-      stdout = err.stdout.toString();
-    } else {
-      throw err;
+const emptyNpmConfigPaths = new Map();
+function emptyNpmConfig(slot = 'user') {
+  if (!emptyNpmConfigPaths.has(slot)) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-npm-config-'));
+    const file = path.join(dir, `.empty-${slot}-npmrc`);
+    fs.writeFileSync(file, '');
+    emptyNpmConfigPaths.set(slot, file);
+  }
+  return emptyNpmConfigPaths.get(slot);
+}
+
+function sanitizedPackageManagerEnv() {
+  return {
+    ...process.env,
+    NPM_CONFIG_USERCONFIG: emptyNpmConfig('user'),
+    NPM_CONFIG_GLOBALCONFIG: emptyNpmConfig('global'),
+    npm_config_ignore_scripts: 'true',
+    npm_config_script_shell: process.execPath,
+  };
+}
+
+function createIsolatedAuditDir(rootPath) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-deps-audit-'));
+  try { fs.chmodSync(dir, 0o700); } catch { /* best effort */ }
+  for (const name of ['package.json', 'package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock']) {
+    const src = path.join(rootPath, name);
+    if (fs.existsSync(src)) fs.copyFileSync(src, path.join(dir, name));
+  }
+  const emptyUserConfig = path.join(dir, '.empty-user-npmrc');
+  const emptyGlobalConfig = path.join(dir, '.empty-global-npmrc');
+  fs.writeFileSync(emptyUserConfig, '');
+  fs.writeFileSync(emptyGlobalConfig, '');
+  return {
+    dir,
+    env: { ...sanitizedPackageManagerEnv(), NPM_CONFIG_USERCONFIG: emptyUserConfig, NPM_CONFIG_GLOBALCONFIG: emptyGlobalConfig },
+    cleanup: () => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ } },
+  };
+}
+
+function yarnSelectors(header) {
+  const text = header.slice(0, -1).trim();
+  const parts = text.match(/"[^"]+"|[^,\s]+/g) || [];
+  return parts.map(part => part.replace(/^"|"$/g, '')).filter(Boolean);
+}
+
+function packageFromSelector(selector) {
+  const at = selector.lastIndexOf('@');
+  if (at <= 0) return null;
+  const name = selector.slice(0, at);
+  if (!name || name === '@') return null;
+  return name;
+}
+
+function extractYarnDependencies(rootPath) {
+  const deps = [];
+  const seen = new Set();
+  const add = (name, version) => {
+    const key = `${name}@${version}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    deps.push({ name, version, ecosystem: 'npm', file: path.join(rootPath, 'yarn.lock') });
+  };
+
+  const lockPath = path.join(rootPath, 'yarn.lock');
+  if (fs.existsSync(lockPath)) {
+    const lines = fs.readFileSync(lockPath, 'utf8').split('\n');
+    let selectors = [];
+    for (const line of lines) {
+      if (/^\S/.test(line) && line.trimEnd().endsWith(':')) {
+        selectors = yarnSelectors(line);
+        continue;
+      }
+      if (!selectors.length) continue;
+      const version = line.match(/^\s+version\s+"?([^"\s]+)"?/) || line.match(/^\s+version:\s*([^\s]+)/);
+      if (!version) continue;
+      for (const selector of selectors) {
+        const name = packageFromSelector(selector);
+        if (name) add(name, version[1]);
+      }
+      selectors = [];
     }
   }
 
-  switch (pm.type) {
-    case 'npm-v2': return parseNpmAudit(stdout);
-    case 'yarn':   return parseYarnAudit(stdout);
-    case 'pip':    return parsePipAudit(stdout);
-    case 'bundler': return parseBundlerAudit(stdout);
-    default: return [];
+  const pkgPath = path.join(rootPath, 'package.json');
+  if (fs.existsSync(pkgPath)) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+      for (const [name, range] of Object.entries({ ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) })) {
+        const version = String(range).trim();
+        if (/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(version)) add(name, version);
+      }
+    } catch { /* malformed manifest: lockfile results remain usable */ }
+  }
+  return deps;
+}
+
+async function auditYarnViaOsv(rootPath) {
+  const deps = extractYarnDependencies(rootPath);
+  if (!deps.length) return [];
+  const advisories = await queryOSV(deps);
+  const seen = new Set();
+  const vulns = [];
+  for (const adv of advisories) {
+    const key = `${adv.package}:${adv.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    vulns.push({
+      name: adv.package,
+      range: `==${adv.version}`,
+      severity: adv.severity,
+      title: adv.summary || adv.id,
+      cve: adv.aliases?.find(a => a.startsWith('CVE-')) || (adv.id.startsWith('CVE-') ? adv.id : null),
+      url: `https://osv.dev/vulnerability/${adv.id}`,
+      fix: null,
+      isDirect: false,
+    });
+  }
+  return vulns;
+}
+
+async function runAudit(pm, cwd) {
+  if (pm.type === 'yarn') return auditYarnViaOsv(cwd);
+  if (pm.type === 'pip') {
+    const stdout = execFileSafe(pm.name, ['--format', 'json', '-r', 'requirements.txt'], {
+      cwd, encoding: 'utf8', timeout: 120000, maxBuffer: 32 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return parsePipAudit(stdout);
+  }
+  if (pm.type === 'bundler') {
+    const stdout = execFileSafe(pm.name, ['check'], {
+      cwd, encoding: 'utf8', timeout: 120000, maxBuffer: 32 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return parseBundlerAudit(stdout);
+  }
+  const isolated = createIsolatedAuditDir(cwd);
+  try {
+    const args = ['audit', '--json', '--ignore-scripts'];
+    const stdout = execFileSafe(pm.name, args, {
+      cwd: isolated.dir,
+      env: isolated.env,
+      encoding: 'utf8',
+      timeout: 120000,
+      maxBuffer: 32 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return parseNpmAudit(stdout);
+  } catch (err) {
+    if (err.stdout) return parseNpmAudit(err.stdout.toString());
+    throw err;
+  } finally {
+    isolated.cleanup();
   }
 }
 
@@ -354,43 +500,6 @@ function parseNpmAudit(jsonStr) {
     seen.add(key);
     return true;
   });
-}
-
-/**
- * Parse yarn audit output (NDJSON — one JSON object per line).
- */
-function parseYarnAudit(ndjsonStr) {
-  const vulns = [];
-  const seen = new Set();
-
-  for (const line of ndjsonStr.split('\n')) {
-    if (!line.trim()) continue;
-    let obj;
-    try { obj = JSON.parse(line); } catch { continue; }
-
-    if (obj.type !== 'auditAdvisory') continue;
-    const adv = obj.data?.advisory;
-    if (!adv) continue;
-
-    const key = `${adv.module_name}:${adv.severity}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-
-    vulns.push({
-      name: adv.module_name,
-      range: adv.vulnerable_versions,
-      severity: adv.severity,
-      title: adv.title,
-      cve: adv.cves?.[0] || null,
-      url: adv.url || null,
-      fix: adv.patched_versions !== '<0.0.0'
-        ? `yarn upgrade ${adv.module_name}`
-        : null,
-      isDirect: true
-    });
-  }
-
-  return vulns;
 }
 
 /**
@@ -582,7 +691,7 @@ export async function runDepsAudit(rootPath) {
   if (!pm) return { pm: null, vulns: [] };
 
   try {
-    const vulns = runAudit(pm, rootPath);
+    const vulns = await runAudit(pm, rootPath);
     return { pm, vulns };
   } catch {
     return { pm, vulns: [], error: `${pm.name} dependency audit could not be completed` };

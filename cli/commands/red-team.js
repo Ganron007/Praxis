@@ -73,10 +73,10 @@ export async function redTeamCommand(targetPath = '.', options = {}) {
   const cache = new CacheManager(absolutePath, { stateDir });
 
   if (!machineOutput) console.log();
-  let findings = [];
+  let findings;
   let skippedAgents = [];
-  let recon = {};
-  let agentResults = [];
+  let recon;
+  let agentResults;
 
   // ── 1a. Swarm mode (parallel execution via best available provider) ────────
   if (options.swarm) {

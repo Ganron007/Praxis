@@ -9,7 +9,7 @@
  *   npx praxis-sec doctor
  */
 
-import { execFileSync } from 'child_process';
+import { execFileSafe } from '../core/safe-exec.js';
 import fs from 'fs';
 import path from 'path';
 import chalk from 'chalk';
@@ -30,16 +30,17 @@ export async function doctorCommand() {
   // 1. Node.js version
   const nodeVersion = process.version;
   const nodeMajor = parseInt(nodeVersion.slice(1), 10);
-  if (nodeMajor >= 18) {
-    pass(`Node.js ${nodeVersion} (requires ≥18)`);
+  const nodeMinor = parseInt(nodeVersion.slice(1).split('.')[1], 10);
+  if (nodeMajor > 24 || (nodeMajor === 24 && nodeMinor >= 15)) {
+    pass(`Node.js ${nodeVersion} (requires ≥24.15)`);
   } else {
-    fail(`Node.js ${nodeVersion} — requires ≥18`);
+    fail(`Node.js ${nodeVersion} — requires ≥24.15`);
     allGood = false;
   }
 
   // 2. Git
   try {
-    const gitVersion = execFileSync('git', ['--version'], { encoding: 'utf-8' }).trim();
+    const gitVersion = execFileSafe('git', ['--version'], { encoding: 'utf-8' }).trim();
     pass(gitVersion.replace('git version ', 'git v'));
   } catch {
     fail('git not found (needed for guard, git-history-scanner)');
@@ -51,9 +52,9 @@ export async function doctorCommand() {
   let foundPm = false;
   for (const pm of managers) {
     try {
-      // Single-string shell form: passing an args array with shell:true emits
-      // DEP0190 on modern Node. pm comes from the fixed list above.
-      const ver = execFileSync(`${pm} --version`, { encoding: 'utf-8', shell: true }).trim();
+      // Fixed package-manager names only; safe-exec resolves the trusted
+      // executable and npm runs through node + npm-cli.js (no shell shim).
+      const ver = execFileSafe(pm, ['--version'], { encoding: 'utf-8' }).trim();
       pass(`${pm} v${ver}`);
       foundPm = true;
       break;
@@ -156,8 +157,8 @@ export async function doctorCommand() {
   // 10. Version check
   pass(`praxis v${PACKAGE_VERSION}`);
   try {
-    const latest = execFileSync('npm view praxis-sec version', {
-      encoding: 'utf-8', timeout: 5000, shell: true,
+    const latest = execFileSafe('npm', ['view', 'praxis-sec', 'version'], {
+      encoding: 'utf-8', timeout: 5000,
     }).trim();
     if (latest && latest !== PACKAGE_VERSION && isNewerVersion(latest, PACKAGE_VERSION)) {
       const msg = ['v', latest, ' available (current: v', PACKAGE_VERSION, ')'].join('');

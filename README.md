@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/Ganron007/Praxis/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Ganron007/Praxis/ci.yml?label=CI" alt="CI"></a> <a href="https://github.com/marketplace/actions/praxis-security-scan"><img src="https://img.shields.io/badge/Marketplace-Praxis%20Security%20Scan-blue" alt="GitHub Marketplace"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/Node.js-%E2%89%A518.0.0-blue.svg" alt="Node.js: >=18.0.0"> <img src="https://img.shields.io/npm/v/praxis-sec?label=npm" alt="npm version"> <img src="https://img.shields.io/badge/Status-Public%20Beta-yellow.svg" alt="Status: Public Beta">
+  <img src="https://img.shields.io/badge/Node.js-%E2%89%A524.15.0-blue.svg" alt="Node.js: >=24.15.0"> <img src="https://img.shields.io/npm/v/praxis-sec?label=npm" alt="npm version"> <img src="https://img.shields.io/badge/Status-Stable%20GA-green.svg" alt="Status: Stable GA">
 </p>
 
 **Praxis scans AI applications and codebases, helps you review fixes, and verifies the changes.** Its 28 built-in scanners cover LLM integrations, agents, MCP servers, RAG, model files, secrets, and supporting SAST. Static analysis runs locally; optional LLM analysis and live probes extend the workflow.
@@ -19,9 +19,9 @@ npm install -g praxis-sec
 praxis --version
 ```
 
-Requires Node.js 18 or newer. The npm package is **`praxis-sec`**; it installs the **`praxis`** command. Static scanning needs no account or API key. LLM features require a configured cloud or local provider.
+Requires Node.js 24.15 or newer. The npm package is **`praxis-sec`**; it installs the **`praxis`** command. Static scanning needs no account or API key. LLM features require a configured cloud or local provider.
 
-GitHub releases and npm publication are separate: the [2.3.0 release notes](docs/RELEASE-2.3.0.md) describe the current GitHub release, while the npm badge shows the published npm version. To use a GitHub release before npm publication, install its attached tarball — or check out the tag and run `npm ci` plus `node cli/bin/praxis.js --version`.
+GitHub releases and npm publication are separate: the [3.0.0 release notes](docs/RELEASE-3.0.0.md) describe the current GitHub release, while the npm badge shows the published npm version. To use a GitHub release before npm publication, install its attached tarball — or check out the tag and run `npm ci` plus `node cli/bin/praxis.js --version`.
 
 ## Quick start
 
@@ -53,14 +53,14 @@ praxis vibe|score|hooks  emoji-graded (A–F) / numeric (0–100) score · Claud
 
 <p align="center"><img src="assets/praxis-architecture.svg" alt="Praxis architecture" width="100%"></p>
 
-| Suite | Result (engine unchanged in 2.3.0; figures recorded at 2.2.0) |
+| Suite | Result (3.0.0; zero drift from v2.3.0) |
 | --- | --- |
 | OWASP BenchmarkPython | P89.3 · R68.1 · FPR 4.8% · Youden J 63.4 · off-cat 62 |
 | CyberSecEval prompt injection | 33.1% recall @ 0% FPR over 119 controls |
 | BenchProctor 2026.12.01 (scoped, 7 targets) | J 10.7–34.0 · naming precision 1.0 |
 | Paired AI ground-truth corpus (56 cases) | P100 · R100 · FPR 0% |
 
-See the [2.3.0 release notes](docs/RELEASE-2.3.0.md#measured-impact) for the full record.
+See the [3.0.0 release notes](docs/RELEASE-3.0.0.md#measured-impact) for the full record.
 
 ## Scope & Trust Model
 
@@ -100,7 +100,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: Ganron007/Praxis@v2.3.0
+      - uses: Ganron007/Praxis@v3.0.0
         with:
           threshold: '80'
           net-new: 'true'
@@ -113,7 +113,7 @@ jobs:
 
 - The Action runs the code selected by its Git ref, independently of the npm latest version.
 - On pull requests, `net-new` excludes existing findings from the introduced-finding gate; `always-fail-on` and scan failures still fail the job. Other events use the regular gate.
-- SARIF and PR comments need their respective write permissions (repository/fork settings can limit them). Pin a release tag or commit; floating `v2` tracks the 2.x line (`v1` stays pinned at 1.6.0). See [CI integration](docs/USAGE.md#cicd-integration).
+- SARIF and PR comments need their respective write permissions (repository/fork settings can limit them). Pin a release tag or commit; floating `v3` tracks the 3.x line, while `v2` stays at `2.3.0` and `v1` stays at `1.6.0`. See [CI integration](docs/USAGE.md#cicd-integration).
 
 ## Portable rules
 
@@ -129,7 +129,7 @@ The export manifest identifies pattern rules and explains limitations for AST/ta
 ## Documentation
 
 - [Usage guide](docs/USAGE.md): commands, options, configuration, and reports · [Release procedure](docs/RELEASING.md): versioning and gates
-- [2.3.0 release notes](docs/RELEASE-2.3.0.md): modular Web UI, safe global LLM config, HTML tier parity (see **Behavior Changes**)
+- [3.0.0 release notes](docs/RELEASE-3.0.0.md): Final GA, self-security hardening, runtime/toolchain modernization, and Stage 3 verification
 - [Threat intelligence](docs/THREAT_INTEL.md) and [third-party notices](docs/THIRD_PARTY_NOTICES.md) · [Claude Code plugin](claude-code-plugin/README.md) and [VS Code extension](vscode-extension/README.md)
 - [Contributing](.github/CONTRIBUTING.md) and [security reporting](.github/SECURITY.md) · License: MIT ([LICENSE](LICENSE))
 

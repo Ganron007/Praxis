@@ -29,6 +29,8 @@ import { JobQueue, runScanWithOrchestrator } from './jobs.js';
 import { renderFrontend, AGENT_ROSTER, STATIC_ASSETS } from './ui.js';
 import { describeLlmConfig } from '../../providers/llm-provider.js';
 import jsonReport from '../output/json.js';
+import { validatePlan, applyPlan } from '../fix-plan.js';
+import { logFix } from '../../commands/agent-fix.js';
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']); // praxis-ignore SSRF_INTERNAL_IP — loopback allow-list: binding only to loopback IS the mitigation
 const CLIENT_HEADER = 'x-praxis-client';
@@ -280,11 +282,14 @@ export function verifyPlanFileHashes(root, plan, hashes) {
 
 export function createServer({ host: _host = '127.0.0.1', port: _port = 7317, token = null, queue = null, rateLimiter = null, enableFix = false, fixPlanner = null, fixNonceTtlMs = 5 * 60 * 1000 } = {}) { // praxis-ignore MCP_NO_RATE_LIMIT — local scan orchestrator, not an MCP server; exhaustion bounded by MAX_CONCURRENCY/MAX_QUEUE
   const jobs = queue || new JobQueue({ runScan: runScanWithOrchestrator });
+  jobs.setMaxListeners?.(64);
   const checkRateLimit = rateLimiter || createRateLimiter();
   const planner = typeof fixPlanner === 'function' ? fixPlanner : defaultFixPlanner;
   // FEAT-01: pending fix previews keyed by nonce. In-memory by design —
   // a restart invalidates outstanding previews (fail-closed).
   const pendingPreviews = new Map();
+  const applyingProjects = new Set();
+  let sseConnections = 0;
   const hashFile = (abs) => crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex');
   const resolveContainedFile = (root, rel) => {
     if (typeof rel !== 'string' || !rel || rel.includes('\0')) return null;
@@ -392,7 +397,12 @@ export function createServer({ host: _host = '127.0.0.1', port: _port = 7317, to
           if (!found.project.present) {
             return sendJSON(res, 410, { error: 'registered project path no longer exists', project: found.project });
           }
-          const body = await readBody(req).catch(() => ({}));
+          let body;
+          try {
+            body = await readBody(req);
+          } catch (err) {
+            return sendJSON(res, err.statusCode || 400, { error: err.message });
+          }
           const queued = jobs.enqueue(found.project, { excludeTests: Boolean(body?.excludeTests) });
           if (!queued.ok) return sendJSON(res, 429, { error: queued.error });
           return sendJSON(res, 202, { job: queued.job });
@@ -421,7 +431,12 @@ export function createServer({ host: _host = '127.0.0.1', port: _port = 7317, to
           if (project.kind !== 'local') {
             return sendJSON(res, 409, { error: 'fix approval requires a local project (remote Git clones are read-only here)' });
           }
-          const body = await readBody(req).catch(() => ({}));
+          let body;
+          try {
+            body = await readBody(req);
+          } catch (err) {
+            return sendJSON(res, err.statusCode || 400, { error: err.message });
+          }
           const root = project.root;
 
           if (projectMatch[2] === '/fix-preview') {
@@ -449,7 +464,7 @@ export function createServer({ host: _host = '127.0.0.1', port: _port = 7317, to
               return sendJSON(res, 409, { error: planned?.error || 'fix planning produced no plan' });
             }
             const { validatePlan } = await import('../fix-plan.js');
-            const validation = validatePlan(root, planned.plan);
+            const validation = validatePlan(root, planned.plan, { targetFile: normRel });
             if (!validation.ok) {
               return sendJSON(res, 422, { error: `plan invalid: ${validation.reason}` });
             }
@@ -490,34 +505,51 @@ export function createServer({ host: _host = '127.0.0.1', port: _port = 7317, to
           if (!nonce) return sendJSON(res, 403, { error: 'missing fix nonce' });
           const entry = pendingPreviews.get(nonce);
           if (!entry) return sendJSON(res, 403, { error: 'unknown or already-consumed fix nonce' });
-          pendingPreviews.delete(nonce); // single-use: consumed on presentation
-          if (Date.now() > entry.expiresAt) return sendJSON(res, 403, { error: 'fix nonce expired; preview again' });
           if (entry.projectId !== project.id) return sendJSON(res, 403, { error: 'fix nonce was issued for a different project' });
-          const hashCheck = verifyPlanFileHashes(root, entry.plan, entry.fileHashes);
-          if (!hashCheck.ok) {
-            return sendJSON(res, 409, { error: `target file changed since preview (${hashCheck.file}); preview again` });
+          if (applyingProjects.has(project.id)) {
+            return sendJSON(res, 409, { error: 'fix already in progress for this project' });
           }
-          const { validatePlan: validatePlan2, applyPlan } = await import('../fix-plan.js');
-          const validation2 = validatePlan2(root, entry.plan);
-          if (!validation2.ok) return sendJSON(res, 422, { error: `plan invalid: ${validation2.reason}` });
+          applyingProjects.add(project.id);
           try {
-            applyPlan(root, entry.plan);
-          } catch (err) {
-            return sendJSON(res, 500, { error: `apply failed: ${err.message}` });
-          }
-          try {
-            const { logFix } = await import('../../commands/agent-fix.js');
-            logFix(root, {
-              timestamp: new Date().toISOString(),
+            pendingPreviews.delete(nonce); // single-use: consumed on presentation
+            if (Date.now() > entry.expiresAt) return sendJSON(res, 403, { error: 'fix nonce expired; preview again' });
+            const hashCheck = verifyPlanFileHashes(root, entry.plan, entry.fileHashes);
+            if (!hashCheck.ok) {
+              return sendJSON(res, 409, { error: `target file changed since preview (${hashCheck.file}); preview again` });
+            }
+            const validation2 = validatePlan(root, entry.plan, { targetFile: entry.relFile });
+            if (!validation2.ok) return sendJSON(res, 422, { error: `plan invalid: ${validation2.reason}` });
+            try {
+              applyPlan(root, entry.plan, { targetFile: entry.relFile });
+            } catch (err) {
+              return sendJSON(res, 500, { error: `apply failed: ${err.message}` });
+            }
+            let ledgerWritten = true;
+            let ledgerWarning = null;
+            try {
+              logFix(root, {
+                timestamp: new Date().toISOString(),
+                file: entry.relFile,
+                findings: [entry.finding],
+                plan: entry.plan,
+                verified: false,
+                verificationClass: 'web-fix',
+                source: 'web',
+              });
+            } catch (err) {
+              ledgerWritten = false;
+              ledgerWarning = `fix applied but undo ledger was not written: ${err.message}`;
+            }
+            return sendJSON(res, 200, {
+              applied: true,
               file: entry.relFile,
-              findings: [entry.finding],
-              plan: entry.plan,
-              verified: false,
-              verificationClass: 'web-fix',
-              source: 'web',
+              ledger: '.praxis/fixes.jsonl',
+              ledgerWritten,
+              ...(ledgerWarning ? { ledgerWarning } : {}),
             });
-          } catch { /* ledger best-effort; backup/undo via CLI remains available for interactive fixes */ }
-          return sendJSON(res, 200, { applied: true, file: entry.relFile, ledger: '.praxis/fixes.jsonl' });
+          } finally {
+            applyingProjects.delete(project.id);
+          }
         }
       }
 
@@ -587,25 +619,45 @@ export function createServer({ host: _host = '127.0.0.1', port: _port = 7317, to
       if (eventsMatch && method === 'GET') {
         const job = jobs.get(eventsMatch[1]);
         if (!job) return sendJSON(res, 404, { error: 'unknown job' });
+        if (sseConnections >= 32) return sendJSON(res, 429, { error: 'too many live event connections' });
 
+        sseConnections++;
         res.writeHead(200, {
           'Content-Type': 'text/event-stream',
           'Cache-Control': 'no-store',
           Connection: 'keep-alive',
         });
+        let cleaned = false;
+        let keepalive = null;
+        let onUpdate = null;
+        const cleanup = () => {
+          if (cleaned) return;
+          cleaned = true;
+          if (keepalive) clearInterval(keepalive);
+          if (onUpdate) jobs.off('update', onUpdate);
+          sseConnections = Math.max(0, sseConnections - 1);
+        };
         const send = j => res.write(`data: ${JSON.stringify(j)}\n\n`);
+        keepalive = setInterval(() => {
+          if (!res.writableEnded) res.write(': keepalive\n\n');
+        }, 15000);
+        keepalive.unref?.();
+        req.on('close', cleanup);
+        res.on('close', cleanup);
         send(jobs._public(job));
-        if (['done', 'failed', 'cancelled'].includes(job.status)) return res.end();
-        const onUpdate = j => {
+        if (['done', 'failed', 'cancelled'].includes(job.status)) {
+          cleanup();
+          return res.end();
+        }
+        onUpdate = j => {
           if (j.id !== job.id) return;
           send(j);
           if (['done', 'failed', 'cancelled'].includes(j.status)) {
-            jobs.off('update', onUpdate);
+            cleanup();
             res.end();
           }
         };
         jobs.on('update', onUpdate);
-        req.on('close', () => jobs.off('update', onUpdate));
         return undefined;
       }
 
@@ -623,7 +675,7 @@ export function createServer({ host: _host = '127.0.0.1', port: _port = 7317, to
         return sendStaticAsset(res, entry);
       }
       if (route === '/' || route === '/index.html') {
-        return sendHTML(res, 200, renderFrontend());
+        return sendHTML(res, 200, renderFrontend({ authRequired: Boolean(token) }));
       }
 
       return sendJSON(res, 404, { error: 'not found' });

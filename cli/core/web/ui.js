@@ -115,9 +115,10 @@ const NAV = [
  * ES-module frontend under /assets/; this document carries only the
  * app shell skeleton plus non-sensitive bootstrap JSON.
  */
-export function renderFrontend() {
+export function renderFrontend({ authRequired = false } = {}) {
   const bootstrap = {
     version: toolVersion(),
+    authRequired: Boolean(authRequired),
     agents: AGENT_ROSTER,
     standards: standardsCatalog(),
   };

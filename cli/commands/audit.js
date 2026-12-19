@@ -42,6 +42,7 @@ import { applyInlineAnnotations } from './autofix.js';
 import { buildScanFingerprint } from '../utils/scan-fingerprint.js';
 import { isGitUrl, cloneGitRepo, redactGitUrl } from '../core/git-clone.js';
 import { resolveScanDirs, resolveReportFilePath } from '../core/results-dir.js';
+import { redactFinding } from '../core/output/redact.js';
 
 // =============================================================================
 // CONSTANTS
@@ -292,7 +293,7 @@ function emitAuditOutputs({ options, machineOutput, filteredFindings, depVulns, 
 function resolveExitCode({ scanComplete, verificationComplete, options, machineOutput, scoreResult, absolutePath }) {
   if (!scanComplete || !verificationComplete) return 1;
   if (scanComplete && verificationComplete && options.failBelow !== undefined) {
-    let threshold = 75;
+    let threshold;
     if (options.failBelow === 'baseline') {
       // Read baseline score from .praxis/hermes-baseline.json
       const baselinePath = path.join(absolutePath, '.praxis', 'hermes-baseline.json');
@@ -1006,6 +1007,7 @@ function buildRemediationPlan(findings, depVulns, rootPath) {
 
     // Individual items for non-.env secrets
     for (const f of nonEnvSecrets) {
+      const safe = redactFinding(f);
       plan.push({
         priority: priority++,
         severity: sev,
@@ -1013,7 +1015,7 @@ function buildRemediationPlan(findings, depVulns, rootPath) {
         categoryLabel: 'SECRETS',
         title: f.title || f.rule,
         file: `${displayPath(f.file, rootPath)}:${f.line}`,
-        action: f.aiFix || f.fix || f.description,
+        action: safe.aiFix || safe.fix || safe.description,
         effort: 'low',
       });
     }
@@ -1173,30 +1175,31 @@ function buildAuditJSONString(scoreResult, findings, depVulns, recon, agentResul
       }])
     ),
     findings: findings.map(f => {
+      const safe = redactFinding(f);
       return {
         // Secret findings are built here rather than by an agent, so they never
         // pass through the orchestrator's normalisation. Do it at the source —
         // see cli/core/paths.js. This used to be the fourth copy of the same
         // strippers, which is how an absolute path reached the JSON report with
         // its drive letter removed and the username left behind.
-        file: displayPath(f.file, absolutePath),
-        line: f.line, severity: f.severity, category: f.category,
-        rule: f.rule, title: f.title, description: f.description, fix: f.fix,
-        cwe: f.cwe, owasp: f.owasp,
-        ...(f.eaa ? { eaa: f.eaa } : {}),
-        ...(f.source ? { source: f.source } : {}),
-        ...(f.confidence ? { confidence: f.confidence } : {}),
-        ...(f.evidenceTier ? { evidenceTier: f.evidenceTier } : {}),
-        ...(f.verified !== undefined ? { verified: f.verified } : {}),
-        ...(f.verifierNote ? { verifierNote: f.verifierNote } : {}),
-        ...(f.standards ? { standards: f.standards } : {}),
-        ...(f.deepAnalysis ? { deepAnalysis: f.deepAnalysis } : {}),
-        ...(f.aiClassification ? {
-          aiClassification: f.aiClassification,
-          ...(f.aiReason ? { aiReason: f.aiReason } : {}),
-          ...(f.aiFix ? { aiFix: f.aiFix } : {}),
+        file: displayPath(safe.file, absolutePath),
+        line: safe.line, severity: safe.severity, category: safe.category,
+        rule: safe.rule, title: safe.title, description: safe.description, fix: safe.fix,
+        cwe: safe.cwe, owasp: safe.owasp,
+        ...(safe.eaa ? { eaa: safe.eaa } : {}),
+        ...(safe.source ? { source: safe.source } : {}),
+        ...(safe.confidence ? { confidence: safe.confidence } : {}),
+        ...(safe.evidenceTier ? { evidenceTier: safe.evidenceTier } : {}),
+        ...(safe.verified !== undefined ? { verified: safe.verified } : {}),
+        ...(safe.verifierNote ? { verifierNote: safe.verifierNote } : {}),
+        ...(safe.standards ? { standards: safe.standards } : {}),
+        ...(safe.deepAnalysis ? { deepAnalysis: safe.deepAnalysis } : {}),
+        ...(safe.aiClassification ? {
+          aiClassification: safe.aiClassification,
+          ...(safe.aiReason ? { aiReason: safe.aiReason } : {}),
+          ...(safe.aiFix ? { aiFix: safe.aiFix } : {}),
         } : {}),
-        ...(f.aiAdvisory ? { aiAdvisory: f.aiAdvisory } : {}),
+        ...(safe.aiAdvisory ? { aiAdvisory: safe.aiAdvisory } : {}),
       };
     }),
     depVulns: depVulns.map(d => ({
@@ -1217,15 +1220,18 @@ function buildAuditJSONString(scoreResult, findings, depVulns, recon, agentResul
     ...(scoreResult.aiStats ? { aiStats: scoreResult.aiStats } : {}),
     ...(Array.isArray(scoreResult.aiSuppressedFindings) && scoreResult.aiSuppressedFindings.length > 0
       ? {
-        aiSuppressedFindings: scoreResult.aiSuppressedFindings.map(f => ({
-          file: displayPath(f.file, absolutePath),
-          line: f.line,
-          severity: f.severity,
-          rule: f.rule,
-          title: f.title,
-          aiClassification: f.aiClassification || f.deepAnalysis?.exploitability || f.deepAnalysis?.verdict || 'false_positive',
-          ...(f.aiReason ? { aiReason: f.aiReason } : {}),
-        })),
+        aiSuppressedFindings: scoreResult.aiSuppressedFindings.map(f => {
+          const safe = redactFinding(f);
+          return {
+            file: displayPath(safe.file, absolutePath),
+            line: safe.line,
+            severity: safe.severity,
+            rule: safe.rule,
+            title: safe.title,
+            aiClassification: safe.aiClassification || safe.deepAnalysis?.exploitability || safe.deepAnalysis?.verdict || 'false_positive',
+            ...(safe.aiReason ? { aiReason: safe.aiReason } : {}),
+          };
+        }),
       }
       : {}),
   };
@@ -1436,6 +1442,8 @@ function outputMarkdown(scoreResult, findings, depVulns, remediationPlan, rootPa
 // =============================================================================
 // COMPARISON OUTPUT
 // =============================================================================
+
+export const _internals = { buildRemediationPlan, buildAuditJSONString };
 
 function printComparison(scoringEngine, rootPath, scoreResult, stateDir = null) {
   const history = scoringEngine.loadHistory(rootPath, stateDir ? { stateDir } : {});

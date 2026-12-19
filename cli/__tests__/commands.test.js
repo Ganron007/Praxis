@@ -46,6 +46,23 @@ function runCli(args, { cwd = ROOT, input } = {}) {
   });
 }
 
+describe('init remote setup URL handling', () => {
+  it('rejects non-HTTPS --from URLs without initializing local files', () => {
+    const dir = mkTmpDir('praxis-init-from-');
+    try {
+      const res = runCli(['init', '--from', 'http://example.com/config.json'], { cwd: dir });
+      const out = `${res.stdout || ''}\n${res.stderr || ''}`;
+      assert.equal(res.status, 1, out);
+      assert.match(out, /Setup URL must use HTTPS/);
+      assert.doesNotMatch(out, /\n\s+at\s.*:\d+:\d+/, 'must not print a stack trace');
+      assert.equal(fs.existsSync(path.join(dir, '.gitignore')), false);
+      assert.equal(fs.existsSync(path.join(dir, 'security-headers.config.js')), false);
+    } finally {
+      cleanup(dir);
+    }
+  });
+});
+
 // =============================================================================
 // watch — polling watcher (CODE-12)
 // =============================================================================
@@ -315,10 +332,11 @@ describe('report checklist piped input (final-QA)', () => {
 });
 
 describe('project doctor spawn hygiene (final-QA)', () => {
-  it('uses single-string shell forms (no DEP0190 args-array + shell spawns)', () => {
+  it('uses trusted executable resolution and never shell/execSync', () => {
     const src = fs.readFileSync(path.join(ROOT, 'cli', 'commands', 'doctor.js'), 'utf8');
-    assert.ok(!src.includes("['--version'], { encoding: 'utf-8', shell: true }"), 'pm --version must not pass an args array with shell:true');
-    assert.ok(!src.includes("['view', 'praxis-sec', 'version']"), 'npm view must not pass an args array with shell:true');
+    assert.ok(!src.includes('shell: true'), 'doctor must not spawn through a shell');
+    assert.ok(!/\bexecSync\s*\(/.test(src), 'doctor must not use execSync');
+    assert.ok(src.includes("from '../core/safe-exec.js'"), 'doctor must use the shared safe-exec helper');
   });
 
   it('doctor runs clean of deprecation warnings', () => {
