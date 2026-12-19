@@ -119,10 +119,10 @@ export function resolveRuntimeCommand(command, args = [], options = {}) {
   const finalArgs = command === 'git' && !options.skipGitHardening
     ? safeGitArgs(args, { allowFileProtocol: Boolean(options.allowFileProtocol) })
     : args;
-  if (isWindows && ['npm', 'npm.cmd'].includes(String(command).toLowerCase())) {
+  if (['npm', 'npm.cmd'].includes(String(command).toLowerCase())) {
     return resolveNpmCommand(finalArgs, options);
   }
-  if (isWindows && ['npx', 'npx.cmd'].includes(String(command).toLowerCase())) {
+  if (['npx', 'npx.cmd'].includes(String(command).toLowerCase())) {
     const script = nodeCliScript('npx-cli.js');
     if (script) return { command: process.execPath, args: [script, ...finalArgs] };
   }
