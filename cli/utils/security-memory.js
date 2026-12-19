@@ -250,10 +250,16 @@ export class SecurityMemory {
 
 import chalk from 'chalk';
 import * as output from './output.js';
+import { resolveScanDirs } from '../core/results-dir.js';
 
 export async function memoryCommand(subcommand, args = [], options = {}) {
   const rootPath = path.resolve(options.path || '.');
-  const memory   = new SecurityMemory(rootPath);
+  // Scans externalize memory under resolveScanDirs(...).stateDir. Resolve the
+  // same location here so `project memory list/forget/clear` operates on the
+  // entries scans actually write instead of an unused <root>/.praxis file.
+  let stateDir;
+  try { stateDir = resolveScanDirs(rootPath).stateDir; } catch { stateDir = undefined; }
+  const memory = new SecurityMemory(rootPath, { stateDir });
 
   switch (subcommand) {
     case 'list':

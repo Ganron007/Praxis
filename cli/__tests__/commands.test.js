@@ -387,6 +387,30 @@ describe('scan standard format handling (final-QA)', () => {
   });
 });
 
+describe('project memory state resolution (final-QA)', () => {
+  it('lists entries written under the externalized scan state directory', async () => {
+    const dir = mkTmpDir('praxis-memory-cli-');
+    const results = mkTmpDir('praxis-memory-results-');
+    const prev = process.env.PRAXIS_RESULTS_DIR;
+    try {
+      process.env.PRAXIS_RESULTS_DIR = results;
+      const { SecurityMemory } = await import('../utils/security-memory.js');
+      const { resolveScanDirs } = await import('../core/results-dir.js');
+      const stateDir = resolveScanDirs(dir).stateDir;
+      new SecurityMemory(dir, { stateDir }).suppress({ rule: 'QA_RULE', file: 'app.js', title: 'QA finding', severity: 'high' }, 'QA memory proof');
+      const res = runCli(['project', 'memory', 'list'], { cwd: dir });
+      assert.equal(res.status, 0, res.stderr);
+      assert.match(res.stdout, /QA_RULE/);
+      assert.match(res.stdout, /QA memory proof/);
+    } finally {
+      if (prev === undefined) delete process.env.PRAXIS_RESULTS_DIR;
+      else process.env.PRAXIS_RESULTS_DIR = prev;
+      cleanup(dir);
+      cleanup(results);
+    }
+  });
+});
+
 describe('scan human output paths (final-QA)', () => {
   it('relativizes cached paths via displayPath, not path.relative', () => {
     const src = fs.readFileSync(path.join(ROOT, 'cli', 'commands', 'scan.js'), 'utf8');
