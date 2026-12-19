@@ -47,7 +47,7 @@ after(() => {
 const { resolveProject, addProject, getProject, listProjects, removeProject, MAX_PROJECTS } =
   await import('../core/web/projects.js');
 const { resolveBind, isLoopback, isStrictLoopback, createServer } = await import('../core/web/server.js');
-const { JobQueue } = await import('../core/web/jobs.js');
+const { JobQueue, runScanWithOrchestrator } = await import('../core/web/jobs.js');
 
 // =============================================================================
 // T4 — bind guard
@@ -278,6 +278,27 @@ describe('web — job queue (T7)', () => {
     assert.ok(withProgress.length > 0, 'the runner hook must surface progress');
     assert.ok(withProgress.some(p => p.current === 'A1'));
     assert.ok(q.get(job.id).progress.total > 0);
+  });
+});
+
+// =============================================================================
+// CLI ↔ Web numerical parity
+// =============================================================================
+
+describe('web — CLI parity', () => {
+  it('marks secret-scanner findings proven so tier counts match the CLI', async () => {
+    const dir = mkTmp();
+    fs.writeFileSync(path.join(dir, 'app.js'), 'const apiKey = "sk-abcdefghijklmnopqrstuvwx";\n');
+    const result = await runScanWithOrchestrator(dir, () => {}, {
+      outputDir: path.join(tmpResultsRoot, 'web-tier-parity'),
+    });
+    const secret = result.findings.find(f => f.source === 'Secret Scanner');
+    assert.ok(secret, 'the fixture must produce a secret-scanner finding');
+    assert.equal(secret.evidenceTier, 'proven');
+    assert.equal(
+      result.tierCounts.proven,
+      result.findings.filter(f => f.evidenceTier === 'proven').length,
+    );
   });
 });
 

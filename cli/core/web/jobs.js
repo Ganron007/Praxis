@@ -240,6 +240,7 @@ export async function runScanWithOrchestrator(rootPath, onProgress, options = {}
           description: f.description,
           matched: f.matched,
           confidence: f.confidence,
+          evidenceTier: 'proven',
           fix: 'Move secret to an environment variable and rotate if exposed.',
         });
       }
