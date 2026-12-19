@@ -85,7 +85,7 @@ export function showTokenModal(resolve) {
     <div class="modal-head">
       <img class="modal-brand-mark" src="/assets/praxis-mark.svg" alt="Praxis" width="28" height="36">
       <div>
-        <div class="modal-eyebrow">Praxis Security Studio</div>
+        <div class="modal-eyebrow">Praxis</div>
         <h2 class="drawer-title">Remote Auth Required</h2>
       </div>
     </div>

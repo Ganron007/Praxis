@@ -128,7 +128,7 @@ export function renderFrontend({ authRequired = false } = {}) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Praxis Security Studio</title>
+<title>Praxis</title>
 <link rel="icon" type="image/svg+xml" href="/assets/praxis-mark.svg">
 <link rel="stylesheet" href="/assets/tokens.css">
 <link rel="stylesheet" href="/assets/layout.css">
@@ -141,8 +141,10 @@ export function renderFrontend({ authRequired = false } = {}) {
     <div class="brand">
       <img class="brand-logo" src="/assets/praxis-mark.svg" alt="Praxis" width="34" height="42">
       <div class="brand-text">
-        <div class="brand-name">Praxis</div>
-        <div class="brand-sub">Security Studio <span id="app-version" class="version-pill">v${toolVersion()}</span></div>
+        <div class="brand-line">
+          <div class="brand-name">Praxis</div>
+          <span id="app-version" class="version-pill">v${toolVersion()}</span>
+        </div>
       </div>
     </div>
     <nav id="main-nav" aria-label="Primary">

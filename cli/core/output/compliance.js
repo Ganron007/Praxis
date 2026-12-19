@@ -68,11 +68,13 @@ export default function renderComplianceReport(report, _options = {}) {
 
   const lines = [];
   lines.push('================================================================================');
-  lines.push('                      PRAXIS GRC COMPLIANCE AUDIT REPORT');
+  lines.push('                      PRAXIS CONTROL SUMMARY REPORT');
   lines.push('================================================================================');
   lines.push(`Scanned At:     ${report.scannedAt || new Date().toISOString()}`);
   lines.push(`Total Findings: ${findings.length}`);
   lines.push(`Security Score: ${report.score ?? 100}/100 (Grade: ${report.grade || 'A'})`);
+  lines.push('');
+  lines.push('Control references only — this report is not a compliance certification.');
   lines.push('');
 
   lines.push('--------------------------------------------------------------------------------');
@@ -105,7 +107,7 @@ export default function renderComplianceReport(report, _options = {}) {
     }
 
     for (const ctrl of flagged) {
-      lines.push(`  [NON-COMPLIANT] Control ${ctrl.id}: ${ctrl.title}`);
+      lines.push(`  [FLAGGED] Control ${ctrl.id}: ${ctrl.title}`);
       if (ctrl.description) {
         lines.push(`    Description: ${ctrl.description}`);
       }

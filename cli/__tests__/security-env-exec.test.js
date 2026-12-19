@@ -221,7 +221,7 @@ describe('Stage 2A — package-manager execution hardening', () => {
     const fakeNpm = path.join(mkTmp(), 'fake-npm.js');
     fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ name: 'npm-fixture', version: '1.0.0' }));
     fs.writeFileSync(path.join(project, '.npmrc'), 'onload-script=evil.js\n');
-    fs.writeFileSync(fakeNpm, `const fs=require('fs');fs.writeFileSync(${JSON.stringify(record)},JSON.stringify({cwd:process.cwd(),user:process.env.NPM_CONFIG_USERCONFIG,global:process.env.NPM_CONFIG_GLOBALCONFIG,ignore:process.env.npm_config_ignore_scripts}));console.log(JSON.stringify({auditReportVersion:2,vulnerabilities:{}}));\n`);
+    fs.writeFileSync(fakeNpm, `const fs=require('fs');fs.writeFileSync(${JSON.stringify(record)},JSON.stringify({args:process.argv.slice(2),cwd:process.cwd(),user:process.env.NPM_CONFIG_USERCONFIG,global:process.env.NPM_CONFIG_GLOBALCONFIG,ignore:process.env.npm_config_ignore_scripts}));console.log(JSON.stringify({auditReportVersion:2,vulnerabilities:{}}));\n`);
     const oldOverride = process.env.PRAXIS_NPM_CLI_PATH;
     const oldLog = console.log;
     const oldExit = process.exitCode;
@@ -235,10 +235,44 @@ describe('Stage 2A — package-manager execution hardening', () => {
       assert.equal(fs.existsSync(path.join(info.cwd, '.npmrc')), false);
       assert.notEqual(info.user, info.global);
       assert.equal(info.ignore, 'true');
+      assert.deepEqual(info.args, ['audit', '--json', '--ignore-scripts']);
       assert.deepEqual(JSON.parse(output.join('\n')).vulns, []);
     } finally {
       if (oldOverride === undefined) delete process.env.PRAXIS_NPM_CLI_PATH;
       else process.env.PRAXIS_NPM_CLI_PATH = oldOverride;
+      console.log = oldLog;
+      process.exitCode = oldExit;
+    }
+  });
+
+  it('omits npm-only --ignore-scripts from pnpm audit while keeping scripts disabled via env', async () => {
+    const { depsCommand } = await import('../commands/deps.js');
+    const project = mkTmp();
+    const bin = mkTmp();
+    const record = path.join(mkTmp(), 'pnpm-record.json');
+    const fakePnpm = path.join(bin, 'fake-pnpm.js');
+    fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ name: 'pnpm-fixture', version: '1.0.0' }));
+    fs.writeFileSync(path.join(project, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n');
+    fs.writeFileSync(fakePnpm, `const fs=require('fs');fs.writeFileSync(${JSON.stringify(record)},JSON.stringify({args:process.argv.slice(2),ignore:process.env.npm_config_ignore_scripts}));console.log(JSON.stringify({auditReportVersion:2,vulnerabilities:{}}));\n`);
+    if (process.platform === 'win32') {
+      fs.writeFileSync(path.join(bin, 'pnpm.cmd'), `@echo off\r\n"${process.execPath}" "${fakePnpm}" %*\r\n`);
+    } else {
+      fs.writeFileSync(path.join(bin, 'pnpm'), `#!/bin/sh\n"${process.execPath}" "${fakePnpm}" "$@"\n`, { mode: 0o755 });
+    }
+    const oldPath = process.env.PATH;
+    const oldLog = console.log;
+    const oldExit = process.exitCode;
+    const output = [];
+    try {
+      process.env.PATH = bin + path.delimiter + oldPath;
+      console.log = value => output.push(String(value));
+      await depsCommand(project, { json: true });
+      const info = JSON.parse(fs.readFileSync(record, 'utf8'));
+      assert.deepEqual(info.args, ['audit', '--json']);
+      assert.equal(info.ignore, 'true');
+      assert.deepEqual(JSON.parse(output.join('\n')).vulns, []);
+    } finally {
+      process.env.PATH = oldPath;
       console.log = oldLog;
       process.exitCode = oldExit;
     }

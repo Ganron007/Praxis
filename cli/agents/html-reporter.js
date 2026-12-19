@@ -38,6 +38,8 @@ import { displayPath } from '../core/paths.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PKG_VERSION = toolVersion();
+const PRAXIS_FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 116 150"><defs><linearGradient id="praxisShieldGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#c084fc"/><stop offset="55%" stop-color="#7c3aed"/><stop offset="100%" stop-color="#4c1d95"/></linearGradient></defs><g transform="translate(3,2.5)"><path d="M55 0 L110 18 V62 C110 100 86 128 55 145 C24 128 0 100 0 62 V18 Z" fill="url(#praxisShieldGrad)" stroke="#3b0764" stroke-width="2"/><path d="M55 35 A35 35 0 1 1 20 70 H32 A23 23 0 1 0 55 47 V60 L75 41 L55 22 V35 Z" fill="#ffffff" opacity="0.95"/><path d="M55 52 Q55 70 73 70 Q55 70 55 88 Q55 70 37 70 Q55 70 55 52 Z" fill="#ffffff" opacity="0.95"/></g></svg>`;
+const PRAXIS_FAVICON = `data:image/svg+xml;base64,${Buffer.from(PRAXIS_FAVICON_SVG).toString('base64')}`;
 
 export class HTMLReporter {
   /** HTML escaping — re-exported from the shared theme so every report agrees. */
@@ -108,12 +110,12 @@ export class HTMLReporter {
     return baseStyles() + `
       .app-header{background:#0d1527;border-bottom:1px solid #1e293b;position:sticky;top:0;z-index:50;padding:0.75rem 2rem}
       .header-inner{max-width:1440px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:1.5rem}
-      .brand-group{display:flex;align-items:center;gap:1rem}
+      .brand-group{display:flex;align-items:center;gap:0.75rem}
       .brand-link{display:flex;align-items:center;gap:0.65rem;text-decoration:none}
       .brand-shield{width:28px;height:36px;flex:0 0 auto;display:block}
-      .brand-title{font-size:1.35rem;font-weight:900;letter-spacing:1px;color:#f8fafc}
-      .brand-title span{color:#c084fc}
-      .brand-badge{background:#1e1b4b;color:#c084fc;border:1px solid #4338ca;padding:2px 8px;border-radius:6px;font-size:0.72rem;font-weight:700}
+      .brand-lockup{display:flex;align-items:baseline;gap:0.55rem;white-space:nowrap}
+      .brand-title{font-size:1.35rem;font-weight:800;line-height:1;letter-spacing:-0.02em;background:linear-gradient(90deg,#e879f9 0%,#7c3aed 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
+      .brand-badge{background:#1e1b4b;color:#c084fc;border:1px solid #4338ca;padding:2px 8px;border-radius:6px;font-size:0.72rem;font-weight:700;line-height:1.2}
       .nav-tabs{display:flex;gap:0.4rem;align-items:center}
       .tab-link{padding:0.45rem 0.9rem;border-radius:8px;font-size:0.85rem;font-weight:600;color:#94a3b8;transition:all 0.15s;border:1px solid transparent}
       .tab-link:hover{background:#1e293b;color:#f8fafc;text-decoration:none}
@@ -203,8 +205,7 @@ export class HTMLReporter {
       <header class="app-header">
         <div class="header-inner">
           <div class="brand-group">
-            <a class="brand-link" href="${getHref('overview')}"${isMultiPage ? '' : ' data-tab="overview"'}><svg class="brand-shield" viewBox="0 0 116 150" width="28" height="36" role="img" aria-label="Praxis shield"><defs><linearGradient id="praxisShieldGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#c084fc"/><stop offset="55%" stop-color="#7c3aed"/><stop offset="100%" stop-color="#4c1d95"/></linearGradient></defs><g transform="translate(3,2.5)"><path d="M55 0 L110 18 V62 C110 100 86 128 55 145 C24 128 0 100 0 62 V18 Z" fill="url(#praxisShieldGrad)" stroke="#3b0764" stroke-width="2"/><path d="M55 35 A35 35 0 1 1 20 70 H32 A23 23 0 1 0 55 47 V60 L75 41 L55 22 V35 Z" fill="#ffffff" opacity="0.95"/><path d="M55 52 Q55 70 73 70 Q55 70 55 88 Q55 70 37 70 Q55 70 55 52 Z" fill="#ffffff" opacity="0.95"/></g></svg><div class="brand-title">PRAXIS <span>CORE</span></div></a>
-            <span class="brand-badge">v${PKG_VERSION}</span>
+            <a class="brand-link" href="${getHref('overview')}"${isMultiPage ? '' : ' data-tab="overview"'}><svg class="brand-shield" viewBox="0 0 116 150" width="28" height="36" role="img" aria-label="Praxis shield"><defs><linearGradient id="praxisShieldGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#c084fc"/><stop offset="55%" stop-color="#7c3aed"/><stop offset="100%" stop-color="#4c1d95"/></linearGradient></defs><g transform="translate(3,2.5)"><path d="M55 0 L110 18 V62 C110 100 86 128 55 145 C24 128 0 100 0 62 V18 Z" fill="url(#praxisShieldGrad)" stroke="#3b0764" stroke-width="2"/><path d="M55 35 A35 35 0 1 1 20 70 H32 A23 23 0 1 0 55 47 V60 L75 41 L55 22 V35 Z" fill="#ffffff" opacity="0.95"/><path d="M55 52 Q55 70 73 70 Q55 70 55 88 Q55 70 37 70 Q55 70 55 52 Z" fill="#ffffff" opacity="0.95"/></g></svg><span class="brand-lockup"><span class="brand-title">Praxis</span><span class="brand-badge">v${PKG_VERSION}</span></span></a>
           </div>
           <nav class="nav-tabs">
             ${['overview', 'agents', 'findings', 'standards', 'abom', 'remediation'].map(t => {
@@ -267,7 +268,8 @@ export class HTMLReporter {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Praxis Security Report — ${this.esc(projectName)} — ${p.tab.toUpperCase()}</title>
+<title>Praxis Report — ${this.esc(projectName)} — ${p.tab.toUpperCase()}</title>
+<link rel="icon" type="image/svg+xml" href="${PRAXIS_FAVICON}">
 <style>${this.getSharedStyles(gradeColor, scoreResult.score)}</style>
 </head>
 <body>
@@ -275,7 +277,7 @@ ${this.generateHeaderHTML(p.tab, projectName, scoreResult, true)}
 <main class="container">
   ${p.content}
   <footer class="footer">
-    Praxis AI Security Framework v${PKG_VERSION} · Target: <code>${this.esc(projectName)}</code> · 100% Relative Path Normalization
+    Praxis v${PKG_VERSION} · Target: <code>${this.esc(projectName)}</code> · 100% Relative Path Normalization
     <br><span style="font-size:0.72rem">${this.esc(this.getFingerprintLine(filesScanned))}</span>
   </footer>
 </main>${pageScripts}
@@ -303,7 +305,8 @@ ${this.generateHeaderHTML(p.tab, projectName, scoreResult, true)}
     const remediationHTML = this.renderRemediationSection(findings, remediationPlan, rootPath);
 
     return documentShell({
-      title: `Praxis Security Assessment — ${projectName}`,
+      title: `Praxis Report — ${projectName}`,
+      favicon: PRAXIS_FAVICON,
       styles: this.getSharedStyles(gradeColor, scoreResult.score),
       body: `${this.generateHeaderHTML('overview', projectName, scoreResult, false)}
 
@@ -316,7 +319,7 @@ ${this.generateHeaderHTML(p.tab, projectName, scoreResult, true)}
   <div id="section-remediation" class="tab-pane" style="display:none">${remediationHTML}</div>
 
   <footer class="footer">
-    Praxis AI Security Framework v${PKG_VERSION} · Target: <code>${this.esc(projectName)}</code> · 100% Relative Path Normalization
+    Praxis v${PKG_VERSION} · Target: <code>${this.esc(projectName)}</code> · 100% Relative Path Normalization
     <br><span style="font-size:0.72rem">${this.esc(this.getFingerprintLine(filesScanned))}</span>
   </footer>
 </main>

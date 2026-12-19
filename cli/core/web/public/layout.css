@@ -36,8 +36,8 @@ button { color: inherit; }
 .brand {
   display: flex;
   align-items: center;
-  gap: var(--sp-3);
-  padding: var(--sp-1) var(--sp-2) var(--sp-4);
+  gap: 10px;
+  padding: var(--sp-1) var(--sp-1) var(--sp-4);
   min-width: 0;
 }
 .brand-logo {
@@ -49,7 +49,15 @@ button { color: inherit; }
   filter: drop-shadow(0 4px 12px rgba(124, 58, 237, 0.4));
 }
 .brand-text { min-width: 0; }
+.brand-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  white-space: nowrap;
+}
 .brand-name {
+  flex: 0 0 auto;
   font-weight: 800;
   font-size: 20px;
   line-height: 1.05;
@@ -59,16 +67,8 @@ button { color: inherit; }
   background-clip: text;
   color: transparent;
 }
-.brand-sub {
-  color: var(--text-muted);
-  font-size: 11px;
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  margin-top: 3px;
-  white-space: nowrap;
-}
 .version-pill {
+  flex: 0 0 auto;
   background: var(--accent-soft);
   color: var(--accent-strong);
   border: 1px solid var(--border-strong);

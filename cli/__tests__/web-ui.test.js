@@ -684,6 +684,28 @@ describe('web — HTTP guards and read-only guarantee', () => {
     assert.deepEqual(missing, {}, `static UI classes missing from CSS bundle: ${JSON.stringify(missing)}`);
   });
 
+  it('keeps Praxis branding unified across the Web UI, HTML reports, and architecture diagram', async () => {
+    const { renderFrontend, STATIC_ASSETS } = await import('../core/web/ui.js');
+    const { HTMLReporter } = await import('../agents/html-reporter.js');
+    const shell = renderFrontend();
+    const modals = fs.readFileSync(STATIC_ASSETS['/assets/views/modals.js'].file, 'utf8');
+    const reporterSource = fs.readFileSync(new URL('../agents/html-reporter.js', import.meta.url), 'utf8');
+    const architecture = fs.readFileSync(new URL('../../assets/praxis-architecture.svg', import.meta.url), 'utf8');
+    for (const [name, source] of Object.entries({ shell, modals, reporterSource, architecture })) {
+      assert.doesNotMatch(source, /Security Studio|PRAXIS CORE/, `${name} must use the unified Praxis brand`);
+    }
+    assert.match(shell, /<title>Praxis<\/title>/);
+    assert.match(shell, /<div class="brand-name">Praxis<\/div>/);
+    assert.match(shell, /<div class="brand-line">[\s\S]*id="app-version"/);
+    assert.ok(modals.includes('<div class="modal-eyebrow">Praxis</div>'));
+    assert.ok(architecture.includes('6-view Web UI'));
+    assert.match(reporterSource, /class="brand-title">Praxis<\/span>/);
+    const report = new HTMLReporter().generate({ score: 100, grade: 'A', categories: {} }, [], {}, '/proj');
+    assert.ok(report.includes('<svg class="brand-shield"'));
+    assert.ok(report.includes('class="brand-title">Praxis</span>'));
+    assert.ok(report.includes('class="brand-badge">v3.0.0</span>'));
+  });
+
   it('pins GA browser-verified UX fixes (drill-down, standards search focus, modal Enter/dismiss, portfolio Scan)', async () => {
     const { STATIC_ASSETS } = await import('../core/web/ui.js');
     const readAsset = (urlPath) => fs.readFileSync(STATIC_ASSETS[urlPath].file, 'utf8');

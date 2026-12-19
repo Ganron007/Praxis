@@ -704,6 +704,41 @@ describe('HTMLReporter — file output', () => {
     }
   });
 
+  it('uses unified Praxis branding, titles, footers, and offline favicons in both report forms', () => {
+    const reporter = new HTMLReporter();
+    const source = fs.readFileSync(new URL('../agents/html-reporter.js', import.meta.url), 'utf8');
+    assert.doesNotMatch(source, /Security Studio|PRAXIS CORE/);
+    const full = reporter.generate(SCORE_RESULT, FINDINGS, {}, '/proj', AGENT_RESULTS);
+    assert.match(full, /<title>Praxis Report — proj<\/title>/);
+    assert.match(full, /class="brand-title">Praxis<\/span>/);
+    assert.match(full, /class="brand-badge">v3\.0\.0<\/span>/);
+    assert.match(full, /Praxis v3\.0\.0 · Target: <code>proj<\/code>/);
+    assert.doesNotMatch(full, /Security Studio|PRAXIS CORE|Praxis AI Security Framework/);
+    const favicon = full.match(/<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml;base64,([^"]+)">/);
+    assert.ok(favicon, 'single-file report must carry an inline SVG favicon');
+    const faviconSvg = Buffer.from(favicon[1], 'base64').toString('utf8');
+    assert.ok(faviconSvg.includes('M55 0 L110 18 V62 C110 100 86 128 55 145 C24 128 0 100 0 62 V18 Z'));
+    assert.ok(faviconSvg.includes('M55 35 A35 35 0 1 1 20 70 H32 A23 23 0 1 0 55 47 V60 L75 41 L55 22 V35 Z'));
+    assert.ok(faviconSvg.includes('M55 52 Q55 70 73 70 Q55 70 55 88 Q55 70 37 70 Q55 70 55 52 Z'));
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-suite-brand-'));
+    try {
+      const outDir = path.join(tmp, 'report');
+      reporter.generateReportSuite(SCORE_RESULT, FINDINGS, [], {}, [], '/proj', outDir, AGENT_RESULTS);
+      for (const file of fs.readdirSync(outDir)) {
+        const html = fs.readFileSync(path.join(outDir, file), 'utf8');
+        assert.match(html, /<title>Praxis Report — proj — [A-Z]+<\/title>/, file);
+        assert.match(html, /class="brand-title">Praxis<\/span>/, file);
+        assert.match(html, /class="brand-badge">v3\.0\.0<\/span>/, file);
+        assert.match(html, /Praxis v3\.0\.0 · Target: <code>proj<\/code>/, file);
+        assert.match(html, /<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml;base64,/, file);
+        assert.doesNotMatch(html, /Security Studio|PRAXIS CORE|Praxis AI Security Framework/, file);
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it('generateReportSuite writes one page per tab', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-suite-'));
     try {

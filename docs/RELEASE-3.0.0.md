@@ -46,6 +46,9 @@ Praxis 3.0.0 graduates the platform from Public Beta to Stable GA. This major re
 - `scan standard --format compliance` now honors the selected standard and renders honest 3-state control statuses instead of the legacy OWASP-LLM/NIST summary.
 - `project memory` now reads and mutates the same externalized scan-state directory used by scans, so persisted false-positive memory is visible and manageable.
 - Web scans now label secret-scanner findings as proven evidence, matching CLI tier counts and strict CLI↔Web numerical parity.
+- Unified Web UI and HTML report branding strictly to `Praxis`, including the sidebar lockup, report titles/footers, and offline SVG favicons.
+- `pnpm audit` no longer receives the npm-only `--ignore-scripts` flag; lifecycle scripts remain disabled through the sanitized package-manager environment.
+- Legacy compliance output now uses control-summary and `[FLAGGED]` wording with the same non-certification notice as selected-standard reports.
 - CLI action failures, including insecure provider endpoint refusal, now print clean error messages without raw stack traces.
 - Node 24/runtime, ESLint 10, TypeScript 7, and upgraded atomic-write compatibility.
 
@@ -63,13 +66,13 @@ All benchmark figures are fresh Stage 3 measurements and show **zero drift** fro
 
 ## Verification Record
 
-- **Tests:** **960** total — **959 passed**, **1 POSIX-only skip on Windows**, **0 failed**, **0 deprecation warnings** under `NODE_OPTIONS=--trace-deprecation`.
+- **Tests:** **965** total — **964 passed**, **1 POSIX-only skip on Windows**, **0 failed**, **0 deprecation warnings** under `NODE_OPTIONS=--trace-deprecation`.
 - **Lint:** ESLint 10 clean — **0 errors, 0 warnings**.
 - **Audits:** **0 vulnerabilities** across root and VS Code extension, full and `--omit=dev` trees.
 - **Determinism:** **0% drift**.
 - **`release:check`:** **PASS**, including packed-tarball install smoke, zero-critical self-scan, extension compile/tests, and package exclusions.
 - **External-user E2E:** installed `--omit=dev` tarball, cold profile, real targets, LLM classify/deep/review/swarm, local Ollama, DarkAI HTTP/stdio MCP, seven-tool MCP server, six report formats, hooks, policy, portable rules, guard/watch, Action simulation, and Browser MCP desktop flows.
-- **Browser MCP note:** the available Browser MCP could not expose exact `390×844` device-metrics emulation; its fixed layout viewport remained `1205×1201`. No CSS changes were made since v2.3.0. Desktop flows, remote auth, fix approval, replay/concurrency/TOCTOU negatives, and DFIR-Nexus byte-identical scan integrity passed.
+- **Browser MCP note:** the available Browser MCP could not expose exact `390×844` device-metrics emulation; its fixed layout viewport remained `1205×1201`. The authorized same-origin `390×844` CSS/DOM fallback passed. Desktop views, remote auth, fix approval, replay/concurrency/TOCTOU negatives, and DFIR-Nexus byte-identical scan integrity passed. The final packed-tarball branding pass also verified the `Praxis` tab title, 232px sidebar lockup, all six views, Remote Auth eyebrow, HTML report shield/wordmark/badge, inline favicons, and `Praxis v3.0.0` footers with zero console errors or failed requests.
 
 ## Distribution
 

@@ -412,7 +412,7 @@ async function runAudit(pm, cwd) {
   }
   const isolated = createIsolatedAuditDir(cwd);
   try {
-    const args = ['audit', '--json', '--ignore-scripts'];
+    const args = pm.name === 'npm' ? ['audit', '--json', '--ignore-scripts'] : ['audit', '--json'];
     const stdout = execFileSafe(pm.name, args, {
       cwd: isolated.dir,
       env: isolated.env,

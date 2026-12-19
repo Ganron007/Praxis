@@ -206,6 +206,39 @@ test('getStandardsSummary aggregates findings by control', () => {
   assert.equal(llm03.findingCount, 1);
 });
 
+test('compliance formatter uses non-certification control wording in the legacy fallback', async () => {
+  const { default: renderCompliance } = await import('../core/output/compliance.js');
+  const findings = [{
+    category: 'llm', rule: 'prompt-injection', title: 'Prompt injection', severity: 'high',
+    file: 'app.js', line: 1, fix: 'Validate untrusted input', standards: { 'owasp-llm': ['LLM01'] },
+  }];
+  const text = renderCompliance({ findings, score: 80, grade: 'B', scannedAt: '2026-12-19T00:00:00.000Z' });
+  assert.match(text, /PRAXIS CONTROL SUMMARY REPORT/);
+  assert.match(text, /Control references only — this report is not a compliance certification\./);
+  assert.match(text, /\[FLAGGED\] Control LLM01/);
+  assert.doesNotMatch(text, /NON-COMPLIANT|GRC COMPLIANCE AUDIT REPORT/);
+});
+
+test('compliance formatter never emits NON-COMPLIANT in the selected-standard branch', async () => {
+  const { default: renderCompliance } = await import('../core/output/compliance.js');
+  const standard = getStandard('owasp-llm');
+  const findings = [{
+    category: 'llm', rule: 'prompt-injection', title: 'Prompt injection', severity: 'high',
+    file: 'app.js', line: 1, fix: 'Validate untrusted input', standards: { 'owasp-llm': ['LLM01'] },
+  }];
+  const text = renderCompliance({
+    standard,
+    controls: [{ id: 'LLM01', title: 'Prompt Injection', status: 'flagged', findingCount: 1 }],
+    findings,
+    score: 80,
+    grade: 'B',
+    scannedAt: '2026-12-19T00:00:00.000Z',
+  });
+  assert.match(text, /\[FLAGGED\] LLM01/);
+  assert.match(text, /not a compliance certification/i);
+  assert.doesNotMatch(text, /NON-COMPLIANT/);
+});
+
 test('filterFindingsByStandard filters to matching standard, optional control', () => {
   const findings = [
     { category: 'llm', rule: 'prompt-injection', title: 'pi', severity: 'high', owasp: 'ASI01', cwe: null },
